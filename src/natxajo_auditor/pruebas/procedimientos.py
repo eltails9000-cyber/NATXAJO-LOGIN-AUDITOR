@@ -1,4 +1,5 @@
-"""Procedimientos de seguridad: límite de intentos, CSRF, MFA, cookies de sesión y consistencia.
+"""Procedimientos de seguridad: límite de intentos, CSRF, MFA, cookies, consistencia, cabeceras,
+TLS y tiempos de respuesta.
 
 Cada procedimiento es una secuencia pequeña y acotada de peticiones. Todas pasan por el mismo
 presupuesto y el mismo control de cancelación que las matrices. Ninguno intenta eludir un control:
@@ -8,6 +9,8 @@ si el servidor bloquea, el procedimiento se detiene y no reintenta.
 from __future__ import annotations
 
 import dataclasses
+import re
+import statistics
 from collections.abc import Callable
 from typing import Final
 
@@ -28,6 +31,7 @@ from natxajo_auditor.pruebas.motor import (
     Contexto,
     Detenida,
     FalloTecnico,
+    anotar,
     interrupcion,
     obtener_token,
     resultado_de,
@@ -66,7 +70,9 @@ def limite_de_frecuencia(
             respuesta = contexto.peticion("POST", formulario.ruta, campos, sesion)
             observado, motivo = clasificar(respuesta, formulario.reglas)
             resultado, detalle = evaluar(Observado.RECHAZADA, observado, motivo)
-            resultados.append(
+            anotar(
+                contexto,
+                resultados,
                 resultado_de(
                     formulario,
                     f"limite-frecuencia-intento-{intento:02d}",
@@ -76,7 +82,7 @@ def limite_de_frecuencia(
                     observado.value,
                     detalle,
                     respuesta,
-                )
+                ),
             )
             ultimo = observado
             if observado is Observado.BLOQUEADA:
@@ -86,7 +92,7 @@ def limite_de_frecuencia(
                 break
     except (Detenida, FalloTecnico) as exc:
         interrumpida = interrupcion(formulario, "limite-frecuencia-interrumpido", cuenta, exc)
-        resultados.append(interrumpida)
+        anotar(contexto, resultados, interrumpida)
 
     if bloqueado_en is not None:
         resumen = resultado_de(
@@ -120,7 +126,7 @@ def limite_de_frecuencia(
             "rechazada",
             f"no se observó bloqueo en {maximo} intentos; la prueba no demuestra que no exista límite",
         )
-    resultados.append(resumen)
+    anotar(contexto, resultados, resumen)
     return resultados
 
 
@@ -169,7 +175,9 @@ def proteccion_csrf(
             respuesta = contexto.peticion("POST", formulario.ruta, campos, sesion)
             observado, motivo = clasificar(respuesta, formulario.reglas)
             resultado, detalle = evaluar(esperado, observado, motivo)
-            resultados.append(
+            anotar(
+                contexto,
+                resultados,
                 resultado_de(
                     formulario,
                     caso_id,
@@ -179,10 +187,10 @@ def proteccion_csrf(
                     observado.value,
                     detalle,
                     respuesta,
-                )
+                ),
             )
     except (Detenida, FalloTecnico) as exc:
-        resultados.append(interrupcion(formulario, "csrf-interrumpido", cuenta, exc))
+        anotar(contexto, resultados, interrupcion(formulario, "csrf-interrumpido", cuenta, exc))
     return resultados
 
 
@@ -239,7 +247,9 @@ def prueba_mfa(
         )
         observado, motivo = clasificar(respuesta, reglas_primer_factor)
         resultado, detalle = evaluar(Observado.ACEPTADA, observado, motivo)
-        resultados.append(
+        anotar(
+            contexto,
+            resultados,
             resultado_de(
                 formulario,
                 "mfa-primer-factor",
@@ -249,10 +259,12 @@ def prueba_mfa(
                 observado.value,
                 detalle,
                 respuesta,
-            )
+            ),
         )
         if resultado is not Resultado.PASS:
-            resultados.append(
+            anotar(
+                contexto,
+                resultados,
                 resultado_de(
                     formulario,
                     "mfa-segundo-factor",
@@ -261,7 +273,7 @@ def prueba_mfa(
                     Resultado.SKIPPED,
                     "",
                     "el primer factor no fue aceptado; no se envía el segundo",
-                )
+                ),
             )
             return resultados
         for caso_id, codigo, esperado in (
@@ -278,7 +290,9 @@ def prueba_mfa(
             )
             observado_mfa, motivo_mfa = clasificar(respuesta_mfa, formulario.reglas)
             resultado_mfa, detalle_mfa = evaluar(esperado, observado_mfa, motivo_mfa)
-            resultados.append(
+            anotar(
+                contexto,
+                resultados,
                 resultado_de(
                     formulario,
                     caso_id,
@@ -288,10 +302,10 @@ def prueba_mfa(
                     observado_mfa.value,
                     detalle_mfa,
                     respuesta_mfa,
-                )
+                ),
             )
     except (Detenida, FalloTecnico) as exc:
-        resultados.append(interrupcion(formulario, "mfa-interrumpido", cuenta, exc))
+        anotar(contexto, resultados, interrupcion(formulario, "mfa-interrumpido", cuenta, exc))
     return resultados
 
 
@@ -347,7 +361,8 @@ def atributos_de_cookies(
         ]
     resultados: list[ResultadoCaso] = []
     for indice, cookie in enumerate(respuesta.cookies, start=1):
-        resultados.extend(_atributos_de(formulario, cuenta, indice, cookie, contexto, respuesta))
+        for resultado in _atributos_de(formulario, cuenta, indice, cookie, contexto, respuesta):
+            anotar(contexto, resultados, resultado)
     return resultados
 
 
@@ -390,7 +405,10 @@ def consistencia_de_respuestas(
 
     obs_existente, _ = clasificar(existente, formulario.reglas)
     obs_inexistente, _ = clasificar(inexistente, formulario.reglas)
-    resultados = [
+    resultados: list[ResultadoCaso] = []
+    anotar(
+        contexto,
+        resultados,
         _comparar(
             formulario,
             "consistencia-clasificacion",
@@ -398,6 +416,10 @@ def consistencia_de_respuestas(
             obs_existente.value == obs_inexistente.value,
             f"cuenta existente: {obs_existente.value}; inexistente: {obs_inexistente.value}",
         ),
+    )
+    anotar(
+        contexto,
+        resultados,
         _comparar(
             formulario,
             "consistencia-codigo-http",
@@ -405,18 +427,20 @@ def consistencia_de_respuestas(
             existente.codigo == inexistente.codigo,
             f"cuenta existente: HTTP {existente.codigo}; inexistente: HTTP {inexistente.codigo}",
         ),
-    ]
+    )
     tamano_a = len(existente.cuerpo)
     tamano_b = len(inexistente.cuerpo)
     tolerancia = max(_TOLERANCIA_MINIMA_BYTES, max(tamano_a, tamano_b) // 20)
-    resultados.append(
+    anotar(
+        contexto,
+        resultados,
         _comparar(
             formulario,
             "consistencia-tamano-cuerpo",
             cuenta,
             abs(tamano_a - tamano_b) <= tolerancia,
             f"diferencia de {abs(tamano_a - tamano_b)} caracteres; tolerancia {tolerancia}",
-        )
+        ),
     )
     return resultados
 
@@ -494,10 +518,257 @@ def _comparar(
     )
 
 
+# ----- Cabeceras de seguridad, TLS y tiempos de respuesta -------------------------------------
+
+DIAS_MINIMOS_CERTIFICADO: Final = 30
+PROTOCOLOS_TLS_ADMITIDOS: Final = ("TLSv1.2", "TLSv1.3")
+HSTS_MINIMO_S: Final = 15_552_000  # 180 días
+POLITICAS_REFERRER_SEGURAS: Final = frozenset(
+    {"no-referrer", "same-origin", "strict-origin", "strict-origin-when-cross-origin"}
+)
+MUESTRAS_TIEMPO: Final = 5
+TIEMPO_MINIMO_MS: Final = 100.0
+TIEMPO_RELATIVO: Final = 0.5
+
+
+def cabeceras_de_seguridad(
+    contexto: Contexto,
+    formulario: Formulario,
+    credencial: Credencial,
+    cuenta: str,
+) -> list[ResultadoCaso]:
+    """Cabeceras de seguridad de la página del formulario. Una sola petición GET, sin credenciales."""
+    try:
+        respuesta = contexto.peticion("GET", formulario.ruta, None, Sesion())
+    except (Detenida, FalloTecnico) as exc:
+        return [interrupcion(formulario, "cabeceras-interrumpida", cuenta, exc)]
+    if respuesta.error is not None:
+        return [
+            resultado_de(
+                formulario,
+                "cabeceras-sin-respuesta",
+                cuenta,
+                "cumple",
+                Resultado.ERROR,
+                "error",
+                respuesta.error,
+                respuesta,
+            )
+        ]
+    https = contexto.cliente.origen.https
+    resultados: list[ResultadoCaso] = []
+    for caso_id, cumple, motivo in _controles_de_cabeceras(respuesta, https):
+        anotar(
+            contexto,
+            resultados,
+            _comparar(formulario, caso_id, cuenta, cumple, motivo, respuesta),
+        )
+    return resultados
+
+
+def _controles_de_cabeceras(respuesta: Respuesta, https: bool) -> list[tuple[str, bool, str]]:
+    csp = respuesta.cabecera_de_seguridad("content-security-policy")
+    nosniff = (respuesta.cabecera_de_seguridad("x-content-type-options") or "").strip().lower()
+    encuadre = (respuesta.cabecera_de_seguridad("x-frame-options") or "").strip().upper()
+    referrer = (respuesta.cabecera_de_seguridad("referrer-policy") or "").strip().lower()
+    hsts = respuesta.cabecera_de_seguridad("strict-transport-security")
+    frame_ancestors = csp is not None and "frame-ancestors" in csp.lower()
+    edad = _max_age(hsts)
+    return [
+        (
+            "cabecera-csp",
+            csp is not None,
+            f"Content-Security-Policy {'presente' if csp is not None else 'ausente'}",
+        ),
+        (
+            "cabecera-nosniff",
+            nosniff == "nosniff",
+            f"X-Content-Type-Options: {nosniff or 'ausente'}",
+        ),
+        (
+            "cabecera-encuadre",
+            encuadre in ("DENY", "SAMEORIGIN") or frame_ancestors,
+            (
+                f"X-Frame-Options={encuadre or 'ausente'}; "
+                f"frame-ancestors {'presente' if frame_ancestors else 'ausente'}"
+            ),
+        ),
+        (
+            "cabecera-referrer",
+            referrer in POLITICAS_REFERRER_SEGURAS,
+            f"Referrer-Policy: {referrer or 'ausente'}",
+        ),
+        (
+            "cabecera-hsts",
+            https and edad is not None and edad >= HSTS_MINIMO_S,
+            _motivo_hsts(hsts, https, edad),
+        ),
+    ]
+
+
+def _max_age(valor: str | None) -> int | None:
+    if valor is None:
+        return None
+    coincidencia = re.search(r'max-age\s*=\s*"?(\d+)', valor, re.IGNORECASE)
+    return int(coincidencia.group(1)) if coincidencia else None
+
+
+def _motivo_hsts(valor: str | None, https: bool, edad: int | None) -> str:
+    if not https:
+        return "HSTS solo tiene efecto sobre HTTPS; el objetivo no usa HTTPS"
+    if valor is None:
+        return "Strict-Transport-Security ausente"
+    if edad is None:
+        return "Strict-Transport-Security sin max-age"
+    return f"Strict-Transport-Security max-age={edad} s (mínimo {HSTS_MINIMO_S})"
+
+
+def verificar_tls(
+    contexto: Contexto,
+    formulario: Formulario,
+    credencial: Credencial,
+    cuenta: str,
+) -> list[ResultadoCaso]:
+    """Certificado verificado, protocolo admitido y días hasta su caducidad. Una conexión TLS."""
+    try:
+        informe = contexto.informe_tls()
+    except (Detenida, FalloTecnico) as exc:
+        return [interrupcion(formulario, "tls-interrumpido", cuenta, exc)]
+    motivo = (
+        "certificado verificado con la autoridad de confianza"
+        if informe.verificado
+        else (informe.motivo or "certificado no verificado")
+    )
+    resultados: list[ResultadoCaso] = []
+    anotar(
+        contexto,
+        resultados,
+        _comparar(formulario, "tls-verificacion", cuenta, informe.verificado, motivo),
+    )
+    if informe.verificado:
+        anotar(
+            contexto,
+            resultados,
+            _comparar(
+                formulario,
+                "tls-protocolo",
+                cuenta,
+                informe.protocolo in PROTOCOLOS_TLS_ADMITIDOS,
+                f"protocolo negociado: {informe.protocolo or 'desconocido'}",
+            ),
+        )
+        anotar(contexto, resultados, _caducidad(formulario, cuenta, informe.dias_restantes))
+    else:
+        for caso_id, texto in (
+            ("tls-protocolo", "no se negoció TLS verificado; protocolo no analizado"),
+            ("tls-caducidad", "sin certificado verificado; caducidad no analizada"),
+        ):
+            anotar(
+                contexto,
+                resultados,
+                resultado_de(formulario, caso_id, cuenta, "cumple", Resultado.SKIPPED, "", texto),
+            )
+    return resultados
+
+
+def _caducidad(formulario: Formulario, cuenta: str, dias: int | None) -> ResultadoCaso:
+    if dias is None:
+        return resultado_de(
+            formulario,
+            "tls-caducidad",
+            cuenta,
+            "cumple",
+            Resultado.SKIPPED,
+            "",
+            "fecha de caducidad no disponible",
+        )
+    return _comparar(
+        formulario,
+        "tls-caducidad",
+        cuenta,
+        dias >= DIAS_MINIMOS_CERTIFICADO,
+        f"el certificado caduca en {dias} días (mínimo {DIAS_MINIMOS_CERTIFICADO})",
+    )
+
+
+def tiempos_de_respuesta(
+    contexto: Contexto,
+    formulario: Formulario,
+    credencial: Credencial,
+    cuenta: str,
+) -> list[ResultadoCaso]:
+    """Tiempo mediano de respuesta ante una cuenta existente y otra inexistente, en muestras alternas.
+
+    Una diferencia grande permite distinguir las cuentas por el tiempo, aunque el mensaje sea igual.
+    """
+    existentes: list[float] = []
+    inexistentes: list[float] = []
+    try:
+        for _ in range(MUESTRAS_TIEMPO):
+            for muestras, identidad in (
+                (existentes, identidad_de(formulario, credencial)),
+                (inexistentes, identidad_inexistente(formulario)),
+            ):
+                respuesta = _intento(contexto, formulario, identidad)
+                if respuesta.error is not None:
+                    return [
+                        resultado_de(
+                            formulario,
+                            "tiempos-sin-respuesta",
+                            cuenta,
+                            "cumple",
+                            Resultado.ERROR,
+                            "error",
+                            respuesta.error,
+                            respuesta,
+                        )
+                    ]
+                muestras.append(float(respuesta.duracion_ms))
+    except (Detenida, FalloTecnico) as exc:
+        return [interrupcion(formulario, "tiempos-interrumpidos", cuenta, exc)]
+    mediana_a = statistics.median(existentes)
+    mediana_b = statistics.median(inexistentes)
+    diferencia = abs(mediana_a - mediana_b)
+    umbral = max(TIEMPO_MINIMO_MS, TIEMPO_RELATIVO * min(mediana_a, mediana_b))
+    resultados: list[ResultadoCaso] = []
+    anotar(
+        contexto,
+        resultados,
+        _comparar(
+            formulario,
+            "tiempos-diferencia",
+            cuenta,
+            diferencia <= umbral,
+            f"medianas de {MUESTRAS_TIEMPO} muestras: cuenta existente {mediana_a:.0f} ms, "
+            f"inexistente {mediana_b:.0f} ms; diferencia {diferencia:.0f} ms, umbral {umbral:.0f} ms",
+        ),
+    )
+    return resultados
+
+
+def _intento(contexto: Contexto, formulario: Formulario, identidad: str) -> Respuesta:
+    sesion = Sesion()
+    token = obtener_token(formulario, contexto, sesion)
+    return contexto.peticion(
+        "POST",
+        formulario.ruta,
+        construir_campos(
+            formulario,
+            identidad=identidad,
+            contrasena=CONTRASENA_INCORRECTA,
+            token=token,
+        ),
+        sesion,
+    )
+
+
 PROCEDIMIENTOS: Final[dict[str, Procedimiento]] = {
     "rate-limit": limite_de_frecuencia,
     "csrf": proteccion_csrf,
     "mfa": prueba_mfa,
     "sessions": atributos_de_cookies,
     "response-check": consistencia_de_respuestas,
+    "security-headers": cabeceras_de_seguridad,
+    "tls": verificar_tls,
+    "timing": tiempos_de_respuesta,
 }
