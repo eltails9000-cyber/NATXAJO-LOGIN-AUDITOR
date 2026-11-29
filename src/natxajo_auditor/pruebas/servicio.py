@@ -17,7 +17,7 @@ import os
 import ssl
 import threading
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -73,6 +73,12 @@ _TEXTO_MOTIVO: Final = {
     "cancelada_por_operador": "cancelación del operador",
     "fallo_tecnico": "fallo técnico",
 }
+
+
+# Ejecuciones que este proceso está ejecutando ahora. Es compartido por todas las instancias del
+# servicio, de modo que la recuperación nunca cierra una ejecución viva en otro hilo del mismo proceso.
+_EJECUCIONES_VIVAS: set[str] = set()
+_CERROJO_VIVAS = threading.Lock()
 
 
 class _Sumidero:
@@ -171,7 +177,6 @@ class PruebasService:
         self._contexto_tls = contexto_tls
         self._cerrojo = threading.Lock()
         # Ejecuciones vivas en este proceso. La recuperación no las toca.
-        self._activas: set[str] = set()
 
     # ----- Objetivos permitidos -------------------------------------------------------------
 
@@ -300,11 +305,13 @@ class PruebasService:
         cuentas: Sequence[str],
         confirmed: bool,
         cancelacion: threading.Event | None = None,
+        al_abrir: Callable[[str], None] | None = None,
     ) -> dict[str, object]:
         suites_que_componen(suite)
         return self._ejecutar(
             token,
             nombre=suite,
+            al_abrir=al_abrir,
             procedimiento=False,
             objetivo=objetivo,
             formulario_id=formulario_id,
@@ -323,6 +330,7 @@ class PruebasService:
         cuenta: str,
         confirmed: bool,
         cancelacion: threading.Event | None = None,
+        al_abrir: Callable[[str], None] | None = None,
     ) -> dict[str, object]:
         if nombre not in PROCEDIMIENTOS:
             opciones = ", ".join(sorted(PROCEDIMIENTOS))
@@ -330,6 +338,7 @@ class PruebasService:
         return self._ejecutar(
             token,
             nombre=nombre,
+            al_abrir=al_abrir,
             procedimiento=True,
             objetivo=objetivo,
             formulario_id=formulario_id,
@@ -349,7 +358,7 @@ class PruebasService:
         def operacion() -> list[dict[str, object]]:
             usuario = self._gate.username_for(token)
             with self._cerrojo:
-                vivas = set(self._activas)
+                vivas = set(_EJECUCIONES_VIVAS)
             recuperadas: list[dict[str, object]] = []
             for run_id, solicitudes in self._repo.ejecuciones_en_curso():
                 if run_id in vivas:
@@ -384,6 +393,14 @@ class PruebasService:
             return recuperadas
 
         return self._gate.run(token, HTTP_RUN_PERMISSION, operacion, confirmed=confirmed)
+
+    def comprobar_ejecucion(self, token: str, *, confirmed: bool) -> None:
+        """Comprueba permiso, confirmación y reautenticación de una ejecución sin iniciarla."""
+        self._gate.check(token, HTTP_RUN_PERMISSION, confirmed=confirmed)
+
+    def comprobar_objetivo(self, token: str, *, confirmed: bool) -> None:
+        """Comprueba permiso, confirmación y reautenticación de un alta de objetivo sin registrarlo."""
+        self._gate.check(token, HTTP_TARGET_PERMISSION, confirmed=confirmed)
 
     def historial(self, token: str, limite: int = 20) -> list[dict[str, object]]:
         if not 1 <= limite <= MAX_HISTORIAL:
@@ -507,6 +524,7 @@ class PruebasService:
         cuentas: Sequence[str],
         confirmed: bool,
         cancelacion: threading.Event | None,
+        al_abrir: Callable[[str], None] | None = None,
     ) -> dict[str, object]:
         def operacion() -> dict[str, object]:
             usuario = self._gate.username_for(token)
@@ -561,8 +579,10 @@ class PruebasService:
                     conexion,
                     actor=usuario,
                 )
-            with self._cerrojo:
-                self._activas.add(run_id)
+            with _CERROJO_VIVAS:
+                _EJECUCIONES_VIVAS.add(run_id)
+            if al_abrir is not None:
+                al_abrir(run_id)
             try:
                 presupuesto = Presupuesto(limites.max_solicitudes)
                 cancelacion_activa = cancelacion if cancelacion is not None else threading.Event()
@@ -596,8 +616,8 @@ class PruebasService:
                 self._cerrar(run_id, usuario, estado, presupuesto.usadas, motivo_final)
                 return self._ejecucion_o_error(run_id)
             finally:
-                with self._cerrojo:
-                    self._activas.discard(run_id)
+                with _CERROJO_VIVAS:
+                    _EJECUCIONES_VIVAS.discard(run_id)
 
         return self._gate.run(
             token,

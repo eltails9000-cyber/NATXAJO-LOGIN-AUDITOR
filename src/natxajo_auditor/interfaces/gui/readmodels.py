@@ -16,7 +16,7 @@ import sqlite3
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any, Final, TypeVar
 
 from natxajo_auditor.core.contracts import (
     ACCOUNT_READ_PERMISSION,
@@ -88,6 +88,9 @@ def _guarded(read: Callable[[], T]) -> tuple[T | None, str | None]:
         return None, exc.message
     except AuthorizationError as exc:
         return None, str(exc)
+
+
+PRUEBAS_HISTORIAL: Final = 20
 
 
 def _require_platform(viewer: Viewer) -> None:
@@ -395,6 +398,27 @@ class ReadModels:
             ),
             "empresa": scope,
         }
+
+    def pruebas(self, token: str) -> dict[str, object]:
+        """Configuración y estado de las pruebas HTTP. El servicio aplica el permiso de lectura."""
+        _require_platform(self.viewer(token))
+        pruebas = self._kernel.pruebas
+        return {
+            "formularios": pruebas.formularios(token),
+            "cuentas": pruebas.cuentas(token),
+            "objetivos": pruebas.objetivos(token),
+            "historial": pruebas.historial(token, PRUEBAS_HISTORIAL),
+            "catalogo": pruebas.catalogo(token),
+        }
+
+    def pruebas_validacion(self, token: str, formulario: str) -> dict[str, object]:
+        """Controles de configuración de un formulario, sin enviar ninguna petición."""
+        _require_platform(self.viewer(token))
+        return {"controles": self._kernel.pruebas.validar(token, formulario)}
+
+    def pruebas_ejecucion(self, token: str, run_id: str) -> dict[str, object]:
+        _require_platform(self.viewer(token))
+        return self._kernel.pruebas.inspeccionar(token, run_id)
 
     def maintenance(self, token: str) -> dict[str, object]:
         _require_platform(self.viewer(token))

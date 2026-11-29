@@ -18,6 +18,7 @@ from natxajo_auditor.core.contracts import (
     ACCOUNT_READ_PERMISSION,
     DIAGNOSTIC_PERMISSION,
     EVENT_READ_PERMISSION,
+    HTTP_READ_PERMISSION,
     MODULE_READ_PERMISSION,
     PLATFORM_COMPANY,
     PLUGIN_READ_PERMISSION,
@@ -73,6 +74,7 @@ from natxajo_auditor.interfaces.gui.preferences import (
     save as save_preferences,
 )
 from natxajo_auditor.interfaces.gui.readmodels import ReadModels
+from natxajo_auditor.interfaces.gui.trabajos import GestorTrabajos
 from natxajo_auditor.kernel.kernel import Kernel
 
 LOG = logging.getLogger(__name__)
@@ -100,6 +102,7 @@ PAGE_RULES: dict[str, tuple[str | None, bool]] = {
     "eventos": (EVENT_READ_PERMISSION, False),
     "seguridad": (EVENT_READ_PERMISSION, False),
     "mantenimiento": (DIAGNOSTIC_PERMISSION, True),
+    "pruebas": (HTTP_READ_PERMISSION, True),
     "configuracion": (None, False),
 }
 
@@ -135,6 +138,7 @@ class GuiApp:
         self._port = port
         self._reads = ReadModels(kernel)
         self._actions = Actions(kernel)
+        self._trabajos = GestorTrabajos(kernel.context.project_root)
         self._sessions: dict[str, WebSession] = {}
         self._routes: dict[tuple[str, str], Route] = {
             ("GET", "/api/sesion"): Route(self._session_state, auth=False),
@@ -186,6 +190,24 @@ class GuiApp:
             ("POST", "/api/acciones/informes/exportar"): Route(self._export_report),
             ("POST", "/api/acciones/informes/verificar"): Route(self._verify_reports),
             ("POST", "/api/acciones/mantenimiento/limpiar"): Route(self._apply_cleanup),
+            ("GET", "/api/pruebas"): Route(lambda c: self._reads.pruebas(c.token())),
+            ("GET", "/api/pruebas/ejecucion"): Route(
+                lambda c: self._reads.pruebas_ejecucion(
+                    c.token(), text_field(c.params, "run", maximum=64)
+                )
+            ),
+            ("GET", "/api/pruebas/validacion"): Route(
+                lambda c: self._reads.pruebas_validacion(
+                    c.token(), text_field(c.params, "formulario", maximum=40)
+                )
+            ),
+            ("GET", "/api/pruebas/trabajo"): Route(self._job_state),
+            ("POST", "/api/pruebas/trabajo/cancelar"): Route(self._job_cancel),
+            ("POST", "/api/acciones/pruebas/objetivo"): Route(self._target_register),
+            ("POST", "/api/acciones/pruebas/ejecutar"): Route(self._run_start),
+            ("POST", "/api/acciones/pruebas/exportar"): Route(self._export_test_report),
+            ("POST", "/api/acciones/pruebas/verificar"): Route(self._verify_test_reports),
+            ("POST", "/api/acciones/pruebas/recuperar"): Route(self._recover_test_runs),
         }
 
     def handle(self, request: Request) -> Response:
@@ -515,6 +537,56 @@ class GuiApp:
             ctx.token(), _hours(ctx.params), confirmed=flag_field(ctx.params, "confirmado")
         )
 
+    def _job_state(self, ctx: Context) -> dict[str, object]:
+        usuario = self._reads.viewer(ctx.token()).username
+        estado = self._trabajos.estado(text_field(ctx.params, "id", maximum=64), usuario)
+        if estado is None:
+            raise GuiError(404, "no_encontrado", "No hay ninguna ejecución con ese identificador")
+        return estado
+
+    def _job_cancel(self, ctx: Context) -> dict[str, object]:
+        usuario = self._reads.viewer(ctx.token()).username
+        cancelado = self._trabajos.cancelar(text_field(ctx.params, "id", maximum=64), usuario)
+        return {"cancelacion_pedida": cancelado}
+
+    def _target_register(self, ctx: Context) -> dict[str, object]:
+        return self._actions.registrar_objetivo(
+            ctx.token(),
+            text_field(ctx.params, "origen", maximum=200),
+            confirmed=flag_field(ctx.params, "confirmado"),
+        )
+
+    def _run_start(self, ctx: Context) -> dict[str, object]:
+        return self._actions.iniciar_ejecucion(
+            ctx.token(),
+            self._trabajos,
+            tipo=_choice(ctx.params, "tipo", ("suite", "procedimiento")),
+            nombre=text_field(ctx.params, "nombre", maximum=40),
+            objetivo=text_field(ctx.params, "objetivo", maximum=200),
+            formulario=text_field(ctx.params, "formulario", maximum=40),
+            cuentas=_lista_textos(ctx.params, "cuentas", maximo=10, longitud=40),
+            confirmed=flag_field(ctx.params, "confirmado"),
+        )
+
+    def _export_test_report(self, ctx: Context) -> dict[str, object]:
+        return self._actions.exportar_pruebas(
+            ctx.token(),
+            text_field(ctx.params, "run", maximum=64),
+            _choice(ctx.params, "formato", REPORT_FORMATS),
+        )
+
+    def _verify_test_reports(self, ctx: Context) -> dict[str, object]:
+        return self._actions.verificar_pruebas(ctx.token())
+
+    def _recover_test_runs(self, ctx: Context) -> dict[str, object]:
+        return self._actions.recuperar_pruebas(
+            ctx.token(), confirmed=flag_field(ctx.params, "confirmado")
+        )
+
+    def cerrar(self) -> None:
+        """Pide la cancelación de las ejecuciones en curso y espera a que terminen."""
+        self._trabajos.cerrar()
+
     def _required_company(self, ctx: Context) -> str:
         viewer = self._reads.viewer(ctx.token())
         scope = self._reads.scope(viewer, _optional(ctx.params, "empresa"))
@@ -535,6 +607,20 @@ def _params(request: Request, query: str) -> dict[str, object]:
 
 def _optional(params: dict[str, object], key: str) -> str | None:
     return text_field(params, key, required=False, maximum=120) or None
+
+
+def _lista_textos(params: dict[str, object], key: str, *, maximo: int, longitud: int) -> list[str]:
+    bruto = params.get(key, [])
+    if not isinstance(bruto, list):
+        raise GuiError(422, "validacion", f"{key} debe ser una lista")
+    if len(bruto) > maximo:
+        raise GuiError(422, "validacion", f"{key} admite como máximo {maximo} valores")
+    valores: list[str] = []
+    for elemento in bruto:
+        if not isinstance(elemento, str) or not elemento.strip() or len(elemento) > longitud:
+            raise GuiError(422, "validacion", f"Valor no válido en {key}")
+        valores.append(elemento.strip())
+    return valores
 
 
 def _choice(params: dict[str, object], key: str, allowed: tuple[str, ...]) -> str:

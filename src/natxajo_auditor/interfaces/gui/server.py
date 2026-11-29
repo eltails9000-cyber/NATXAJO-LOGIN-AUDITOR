@@ -36,6 +36,11 @@ class GuiServer(HTTPServer):
     def url(self) -> str:
         return f"http://{HOST}:{self.server_port}/"
 
+    def server_close(self) -> None:
+        """Cancela las ejecuciones de pruebas en curso y espera a que terminen antes de cerrar."""
+        self.app.cerrar()
+        super().server_close()
+
 
 class GuiRequestHandler(BaseHTTPRequestHandler):
     server_version = "NatxajoGUI"

@@ -1232,6 +1232,337 @@
     );
   }
 
+  /* ---- Pruebas HTTP ------------------------------------------------------------------------ */
+
+  const TONO_RESULTADO = { PASS: "ok", FAIL: "peligro", BLOCKED: "aviso", ERROR: "peligro", SKIPPED: "neutro" };
+  const ETIQUETA_TRABAJO = { en_curso: "En curso", completado: "Completada", cancelado: "Cancelada", fallido: "Fallida" };
+  const TONO_TRABAJO = { en_curso: "aviso", completado: "ok", cancelado: "aviso", fallido: "peligro" };
+
+  function badgeResultado(valor) {
+    return N.badge(N.texto(valor), TONO_RESULTADO[valor] || "neutro");
+  }
+
+  function opcion(valor, texto) {
+    return N.el("option", { value: String(valor), text: String(texto) });
+  }
+
+  registrar("pruebas", {
+    titulo: "Pruebas HTTP",
+    icono: "pruebas",
+    descripcion: "Formularios de autenticación contra objetivos registrados, con cuentas sintéticas. Ejecutar una prueba y registrar un objetivo exigen confirmación y reautenticación.",
+    render(main, ctx) {
+      const zona = N.el("div", { class: "columna" });
+      N.pintar(main, [
+        cabecera("Pruebas HTTP", "Envía formularios reales a un objetivo autorizado y evalúa cada respuesta. No prueba contraseñas reales ni adivina nada.", N.el("div", { class: "acciones" }, botonRefrescar(ctx))),
+        zona,
+      ]);
+      cargarEn(zona, () => N.api("GET", "/api/pruebas"), (datos) => {
+        const progreso = N.el("div", { class: "columna", role: "status" }, N.el("p", { class: "muted", text: "Aún no hay ninguna ejecución en esta sesión." }));
+        const historial = N.el("div", { class: "columna" });
+        return [
+          N.el("div", { class: "rejilla" },
+            N.panel({ titulo: "Formularios", sub: "Definidos en la configuración de pruebas", sinRelleno: true, cuerpo: vistaFormularios(datos) }),
+            N.panel({ titulo: "Objetivos autorizados", sub: "Solo se prueban orígenes registrados", cuerpo: vistaObjetivos(ctx, datos) })),
+          N.panel({ titulo: "Ejecutar una prueba", sub: "Acción crítica: pide confirmación y reautenticación", cuerpo: vistaEjecutar(ctx, datos, progreso) }),
+          N.panel({ titulo: "Progreso y resultados", sub: "Se actualiza mientras la prueba se ejecuta", cuerpo: progreso }),
+          N.panel({ titulo: "Historial", sub: "Detalle, informes y verificación", cuerpo: vistaHistorial(ctx, datos, historial) }),
+          N.panel({ titulo: "Recuperación", sub: "Cierra las ejecuciones que quedaron en curso tras una caída", cuerpo: vistaRecuperacion(ctx) }),
+        ];
+      });
+    },
+  });
+
+  function tablaFormularios(datos) {
+    return N.tabla({
+      id: "pruebas-formularios",
+      buscar: false,
+      columnas: [
+        { clave: "id", titulo: "Formulario" },
+        { clave: "tipo", titulo: "Tipo" },
+        { clave: "ruta", titulo: "Ruta" },
+        { clave: "csrf", titulo: "CSRF", render: (f) => N.texto(f.csrf ? "Sí" : "No") },
+        { clave: "mfa", titulo: "MFA", render: (f) => N.texto(f.mfa ? "Sí" : "No") },
+      ],
+      filas: datos.formularios,
+      vacio: "No hay formularios configurados.",
+    });
+  }
+
+  function vistaFormularios(datos) {
+    const elegido = N.el("select", { id: "validar-formulario" }, datos.formularios.map((f) => opcion(f.id, f.id)));
+    const resultado = N.el("div", { class: "columna", role: "status" });
+    const validar = async () => {
+      try {
+        const respuesta = await N.api("GET", "/api/pruebas/validacion", { query: { formulario: elegido.value } });
+        N.pintar(resultado, [
+          N.tabla({
+            id: "pruebas-validacion",
+            buscar: false,
+            columnas: [
+              { clave: "control", titulo: "Control" },
+              { clave: "estado", titulo: "Estado", render: (c) => badgeResultado(c.estado) },
+              { clave: "detalle", titulo: "Detalle", envolver: true },
+            ],
+            filas: respuesta.controles,
+          }),
+        ]);
+      } catch (fallo) {
+        if (!esSesionCaducada(fallo)) N.pintar(resultado, [N.alerta("peligro", fallo.message)]);
+      }
+    };
+    return N.el("div", { class: "columna" },
+      tablaFormularios(datos),
+      N.el("div", { class: "filtros" },
+        N.el("div", { class: "campo" }, N.el("label", { for: "validar-formulario", text: "Validar sin enviar peticiones" }), elegido),
+        N.el("button", { class: "btn", type: "button", text: "Validar", onclick: validar })),
+      resultado);
+  }
+
+  function vistaObjetivos(ctx, datos) {
+    const origen = N.el("input", { id: "objetivo-origen", type: "url", placeholder: "http://127.0.0.1:8080", maxlength: "200", autocomplete: "off" });
+    const registrar = () => {
+      const valor = origen.value.trim();
+      N.accionCritica((confirmado) => N.api("POST", "/api/acciones/pruebas/objetivo", { cuerpo: { origen: valor, confirmado } }), {
+        titulo: "Registrar objetivo autorizado",
+        texto: `Solo registre un origen sobre el que tenga autorización por escrito. Se resolverá su dirección y quedará fijada: un cambio posterior de DNS detiene las pruebas.`,
+        etiqueta: "Registrar",
+      }).then((resultado) => {
+        if (!resultado) return;
+        N.aviso("ok", "Objetivo registrado", resultado.origen || valor);
+        ctx.refrescar();
+      }).catch((fallo) => {
+        if (!esSesionCaducada(fallo)) N.aviso("error", "No se pudo registrar el objetivo", fallo.message);
+      });
+    };
+    return N.el("div", { class: "columna" },
+      N.tabla({
+        id: "pruebas-objetivos",
+        buscar: false,
+        columnas: [
+          { clave: "origen", titulo: "Origen", envolver: true },
+          { clave: "registrado_en", titulo: "Registrado", render: (o) => N.fecha(o.registrado_en) },
+          { clave: "registrado_por", titulo: "Por" },
+        ],
+        filas: datos.objetivos,
+        vacio: "Aún no hay objetivos registrados.",
+      }),
+      N.el("div", { class: "filtros" },
+        N.el("div", { class: "campo" }, N.el("label", { for: "objetivo-origen", text: "Nuevo objetivo" }), origen),
+        N.el("button", { class: "btn btn-peligro", type: "button", text: "Registrar (crítica)", onclick: registrar })));
+  }
+
+  function vistaEjecutar(ctx, datos, progreso) {
+    const catalogo = datos.catalogo || {};
+    const suites = Object.keys(catalogo.suites || {});
+    const procedimientos = Object.keys(catalogo.procedimientos || {});
+    const tipo = N.el("select", { id: "prueba-tipo" }, opcion("suite", "Suite de formularios o credenciales"), opcion("procedimiento", "Procedimiento de seguridad"));
+    const nombre = N.el("select", { id: "prueba-nombre" });
+    const formulario = N.el("select", { id: "prueba-formulario" }, datos.formularios.map((f) => opcion(f.id, f.id)));
+    const objetivo = N.el("select", { id: "prueba-objetivo" }, datos.objetivos.length
+      ? datos.objetivos.map((o) => opcion(o.origen, o.origen))
+      : [N.el("option", { value: "", text: "Registre un objetivo primero", disabled: true })]);
+    const cuentas = N.el("div", { class: "casillas", role: "group", "aria-label": "Cuentas sintéticas" },
+      datos.cuentas.map((c) => N.el("label", { class: "casilla" },
+        N.el("input", { type: "checkbox", name: "cuenta", value: c.id, checked: c.contrasena_en_entorno }),
+        ` ${c.id} (${c.usuario})${c.contrasena_en_entorno ? "" : " · variable no definida"}`)));
+    const rellenarNombres = () => {
+      const lista = tipo.value === "procedimiento" ? procedimientos : suites;
+      N.pintar(nombre, lista.map((n) => opcion(n, n)));
+    };
+    tipo.addEventListener("change", rellenarNombres);
+    rellenarNombres();
+    const ejecutar = async () => {
+      const cuerpo = {
+        tipo: tipo.value,
+        nombre: nombre.value,
+        formulario: formulario.value,
+        objetivo: objetivo.value,
+        cuentas: [...cuentas.querySelectorAll("input[name=cuenta]:checked")].map((c) => c.value),
+      };
+      try {
+        const respuesta = await N.accionCritica((confirmado) => N.api("POST", "/api/acciones/pruebas/ejecutar", { cuerpo: { ...cuerpo, confirmado } }), {
+          titulo: "Ejecutar prueba HTTP",
+          texto: `Se enviarán solicitudes de prueba a ${cuerpo.objetivo || "el objetivo elegido"} con las cuentas sintéticas indicadas. Puede cancelarla desde el panel de progreso.`,
+          etiqueta: "Ejecutar",
+        });
+        if (respuesta) seguir(progreso, respuesta.trabajo, ctx);
+      } catch (fallo) {
+        if (!esSesionCaducada(fallo)) N.aviso("error", "No se pudo iniciar la prueba", fallo.message);
+      }
+    };
+    return N.el("div", { class: "columna" },
+      N.el("div", { class: "filtros" },
+        N.el("div", { class: "campo" }, N.el("label", { for: "prueba-tipo", text: "Tipo" }), tipo),
+        N.el("div", { class: "campo" }, N.el("label", { for: "prueba-nombre", text: "Suite o procedimiento" }), nombre),
+        N.el("div", { class: "campo" }, N.el("label", { for: "prueba-formulario", text: "Formulario" }), formulario),
+        N.el("div", { class: "campo" }, N.el("label", { for: "prueba-objetivo", text: "Objetivo" }), objetivo)),
+      N.el("fieldset", { class: "campo" }, N.el("legend", { text: "Cuentas sintéticas" }), cuentas),
+      N.el("p", { class: "ayuda muted", text: "Los procedimientos usan una sola cuenta. Las contraseñas se leen de variables de entorno: nunca se muestran." }),
+      N.el("div", { class: "acciones" }, N.el("button", { class: "btn btn-peligro", type: "button", text: "Ejecutar (crítica)", onclick: ejecutar })));
+  }
+
+  /* Sigue una ejecución en segundo plano hasta que termina. Una ventana nueva descarta la anterior. */
+  function seguir(progreso, trabajo, ctx) {
+    const marca = {};
+    progreso.__seguimiento = marca;
+    const tick = async () => {
+      if (progreso.__seguimiento !== marca || !progreso.isConnected) return;
+      try {
+        const estado = await N.api("GET", "/api/pruebas/trabajo", { query: { id: trabajo } });
+        const ejecucion = estado.run_id ? await N.api("GET", "/api/pruebas/ejecucion", { query: { run: estado.run_id } }) : null;
+        if (progreso.__seguimiento !== marca) return;
+        N.pintar(progreso, vistaProgreso(estado, ejecucion, trabajo, ctx));
+        if (estado.estado === "en_curso") setTimeout(tick, 1000);
+      } catch (fallo) {
+        if (!esSesionCaducada(fallo) && progreso.__seguimiento === marca) N.pintar(progreso, [N.alerta("peligro", `No se pudo consultar la ejecución. ${fallo.message}`)]);
+      }
+    };
+    tick();
+  }
+
+  function vistaProgreso(estado, ejecucion, trabajo, ctx) {
+    const resultados = (ejecucion && ejecucion.resultados) || [];
+    const recuento = ["PASS", "FAIL", "BLOCKED", "ERROR", "SKIPPED"].map((clave) => {
+      const n = resultados.filter((r) => r.resultado === clave).length;
+      return N.el("span", { class: "chip" }, N.el("strong", { text: String(n) }), ` ${clave}`);
+    });
+    const cancelar = N.el("button", {
+      class: "btn", type: "button", text: "Cancelar", disabled: estado.estado !== "en_curso",
+      onclick: async () => {
+        try {
+          await N.api("POST", "/api/pruebas/trabajo/cancelar", { cuerpo: { id: trabajo } });
+          N.aviso("ok", "Cancelación solicitada", "Los resultados ya evaluados se conservan.");
+        } catch (fallo) {
+          if (!esSesionCaducada(fallo)) N.aviso("error", "No se pudo cancelar", fallo.message);
+        }
+      },
+    });
+    const cabeceraEstado = N.el("div", { class: "filtros" },
+      N.badge(ETIQUETA_TRABAJO[estado.estado] || estado.estado, TONO_TRABAJO[estado.estado] || "neutro"),
+      ejecucion ? N.el("span", { class: "muted", text: `Ejecución ${ejecucion.id} · ${N.numero(resultados.length)} resultados · ${N.numero(ejecucion.solicitudes)} solicitudes` }) : N.el("span", { class: "muted", text: "Iniciando la ejecución…" }),
+      cancelar);
+    return [
+      cabeceraEstado,
+      estado.error ? N.alerta("peligro", estado.error) : null,
+      N.el("div", { class: "chips" }, recuento),
+      resultados.length
+        ? N.tabla({
+          id: "pruebas-resultados",
+          columnas: [
+            { clave: "posicion", titulo: "#" },
+            { clave: "caso", titulo: "Caso", envolver: true },
+            { clave: "cuenta", titulo: "Cuenta" },
+            { clave: "resultado", titulo: "Resultado", render: (r) => badgeResultado(r.resultado) },
+            { clave: "observado", titulo: "Observado" },
+            { clave: "codigo_http", titulo: "HTTP", render: (r) => N.texto(r.codigo_http) },
+            { clave: "duracion_ms", titulo: "ms", render: (r) => N.texto(r.duracion_ms) },
+            { clave: "motivo", titulo: "Motivo", envolver: true },
+          ],
+          filas: resultados,
+        })
+        : null,
+    ];
+  }
+
+  function vistaHistorial(ctx, datos, zona) {
+    let elegida = null;
+    const formato = N.el("select", { id: "informe-formato" }, ["json", "csv", "html", "txt"].map((f) => opcion(f, f.toUpperCase())));
+    const salida = N.el("div", { class: "columna", role: "status" });
+    const detalle = async (run) => {
+      elegida = run;
+      try {
+        const ejecucion = await N.api("GET", "/api/pruebas/ejecucion", { query: { run } });
+        N.pintar(salida, [
+          N.el("p", { class: "muted", text: `Ejecución ${ejecucion.id} · ${ejecucion.estado} · ${N.numero(ejecucion.resultados.length)} resultados` }),
+          N.tabla({
+            id: "pruebas-detalle",
+            columnas: [
+              { clave: "caso", titulo: "Caso", envolver: true },
+              { clave: "cuenta", titulo: "Cuenta" },
+              { clave: "resultado", titulo: "Resultado", render: (r) => badgeResultado(r.resultado) },
+              { clave: "codigo_http", titulo: "HTTP", render: (r) => N.texto(r.codigo_http) },
+              { clave: "motivo", titulo: "Motivo / error", envolver: true },
+            ],
+            filas: ejecucion.resultados,
+          }),
+        ]);
+      } catch (fallo) {
+        if (!esSesionCaducada(fallo)) N.pintar(salida, [N.alerta("peligro", fallo.message)]);
+      }
+    };
+    const exportar = async () => {
+      if (!elegida) return N.aviso("aviso", "Elija una ejecución", "Pulse «Ver» en el historial antes de exportar.");
+      try {
+        const respuesta = await N.api("POST", "/api/acciones/pruebas/exportar", { cuerpo: { run: elegida, formato: formato.value } });
+        N.aviso("ok", "Informe exportado", `${respuesta.informe.ruta} · SHA-256 ${respuesta.informe.sha256.slice(0, 16)}…`);
+      } catch (fallo) {
+        if (!esSesionCaducada(fallo)) N.aviso("error", "No se pudo exportar", fallo.message);
+      }
+    };
+    const verificar = async () => {
+      try {
+        const respuesta = await N.api("POST", "/api/acciones/pruebas/verificar");
+        N.pintar(salida, [
+          N.tabla({
+            id: "pruebas-verificacion",
+            buscar: false,
+            columnas: [
+              { clave: "estado", titulo: "Estado", render: (d) => N.estadoComprobacion(d.estado) },
+              { clave: "formato", titulo: "Formato" },
+              { clave: "run_id", titulo: "Ejecución", envolver: true },
+              { clave: "creado_en", titulo: "Creado", render: (d) => N.fecha(d.creado_en) },
+            ],
+            filas: respuesta.verificacion,
+            vacio: "No hay informes exportados.",
+          }),
+        ]);
+      } catch (fallo) {
+        if (!esSesionCaducada(fallo)) N.aviso("error", "No se pudo verificar", fallo.message);
+      }
+    };
+    N.pintar(zona, [
+      N.tabla({
+        id: "pruebas-historial",
+        columnas: [
+          { clave: "iniciado_en", titulo: "Inicio", render: (e) => N.fecha(e.iniciado_en) },
+          { clave: "suite", titulo: "Suite" },
+          { clave: "origen", titulo: "Objetivo", envolver: true },
+          { clave: "estado", titulo: "Estado" },
+          { clave: "solicitudes", titulo: "Solicitudes", render: (e) => N.texto(e.solicitudes) },
+          { clave: "ver", titulo: "", render: (e) => N.el("button", { class: "btn", type: "button", text: "Ver", onclick: () => detalle(e.id) }) },
+        ],
+        filas: datos.historial,
+        vacio: "Todavía no hay ejecuciones registradas.",
+      }),
+      N.el("div", { class: "filtros" },
+        N.el("div", { class: "campo" }, N.el("label", { for: "informe-formato", text: "Formato del informe" }), formato),
+        N.el("button", { class: "btn", type: "button", text: "Exportar la ejecución elegida", onclick: exportar }),
+        N.el("button", { class: "btn", type: "button", text: "Verificar informes", onclick: verificar })),
+      salida,
+    ]);
+    return undefined;
+  }
+
+  function vistaRecuperacion(ctx) {
+    const recuperar = async () => {
+      try {
+        const respuesta = await N.accionCritica((confirmado) => N.api("POST", "/api/acciones/pruebas/recuperar", { cuerpo: { confirmado } }), {
+          titulo: "Recuperar ejecuciones interrumpidas",
+          texto: "Las ejecuciones en curso que no pertenecen a esta sesión se cierran como canceladas. Sus resultados se conservan.",
+          etiqueta: "Recuperar",
+        });
+        if (!respuesta) return;
+        N.aviso("ok", "Recuperación completada", `Ejecuciones recuperadas: ${respuesta.recuperadas.length}`);
+        ctx.refrescar();
+      } catch (fallo) {
+        if (!esSesionCaducada(fallo)) N.aviso("error", "No se pudo recuperar", fallo.message);
+      }
+    };
+    return N.el("div", { class: "columna" },
+      N.el("p", { class: "muted", text: "No borra nada. Use esta acción solo si no hay otra instancia de la plataforma ejecutando pruebas." }),
+      N.el("div", { class: "acciones" }, N.el("button", { class: "btn btn-peligro", type: "button", text: "Recuperar (crítica)", onclick: recuperar })));
+  }
+
   /* ---- Configuración ----------------------------------------------------------------------- */
 
   const ETIQUETAS_TEMA = { oscuro: "Oscuro (corporativo)", claro: "Claro" };

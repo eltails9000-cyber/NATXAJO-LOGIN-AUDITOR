@@ -66,6 +66,17 @@ class OperationGate(Protocol):
         """Cuenta de una sesión válida. Lanza una excepción si la sesión no es válida."""
         ...
 
+    def check(
+        self,
+        token: str,
+        permission: str,
+        *,
+        confirmed: bool = False,
+        company_id: str | None = None,
+    ) -> None:
+        """Comprueba la autorización de una operación sin ejecutarla. Lanza si no está permitida."""
+        ...
+
     def run(
         self,
         token: str,
