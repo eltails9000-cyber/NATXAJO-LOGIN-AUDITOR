@@ -688,6 +688,22 @@ MIGRATIONS: tuple[Migration, ...] = (
         ),
         down=("ALTER TABLE http_runs DROP COLUMN close_reason",),
     ),
+    Migration(
+        version=16,
+        name="pruebas_arrendamiento",
+        # Arrendamiento de cada ejecución en curso: el proceso que la ejecuta renueva esta fila con cada
+        # solicitud. Otro proceso solo puede recuperar una ejecución cuyo arrendamiento ha caducado, así
+        # que la GUI, la terminal y la CLI no se cierran las ejecuciones unas a otras.
+        # Tabla operativa: no guarda evidencia, por lo que no está protegida al revertir.
+        statements=(
+            (
+                "CREATE TABLE http_run_leases ("
+                "run_id TEXT PRIMARY KEY REFERENCES http_runs(id), "
+                "renewed_at TEXT NOT NULL)"
+            ),
+        ),
+        down=("DROP TABLE http_run_leases",),
+    ),
 )
 
 # Tablas cuyas filas se pierden al revertir una migración. Con filas dentro, la reversión se niega

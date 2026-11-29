@@ -171,6 +171,19 @@ def solicitudes_inspeccionar(ctx: Contexto, args: argparse.Namespace) -> Salida:
 # ----- Informes --------------------------------------------------------------------------------
 
 
+def solicitudes_recuperar(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    recuperadas = ctx.kernel.pruebas.recuperar_interrumpidas(
+        ctx.token, confirmed=bool(args.confirmar)
+    )
+    if not recuperadas:
+        return Salida([], "No hay ejecuciones interrumpidas que recuperar.")
+    texto = salida.tabla(
+        ("ejecución", "resultados", "solicitudes"),
+        [(r["run_id"], r["resultados"], r["solicitudes"]) for r in recuperadas],
+    )
+    return Salida(recuperadas, texto)
+
+
 def informes_generar(ctx: Contexto, args: argparse.Namespace) -> Salida:
     run = args.run or _ultima_cerrada(ctx)
     exportados = [ctx.kernel.pruebas.exportar(ctx.token, run, formato) for formato in FORMATOS]

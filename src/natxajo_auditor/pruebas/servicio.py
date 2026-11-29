@@ -13,11 +13,14 @@ confirmación y reautenticación. Leer resultados y exportar informes no lo son.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import os
+import sqlite3
 import ssl
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from datetime import timedelta
 from pathlib import Path
 from typing import Final
 
@@ -28,7 +31,7 @@ from natxajo_auditor.core.contracts import (
     HTTP_TARGET_PERMISSION,
     OperationGate,
 )
-from natxajo_auditor.core.exceptions import AuthorizationError, ValidationError
+from natxajo_auditor.core.exceptions import AuthorizationError, StorageError, ValidationError
 from natxajo_auditor.core.utilities import Clock, atomic_write_bytes, sha256_bytes, to_iso
 from natxajo_auditor.pruebas.cliente import (
     CambioDnsError,
@@ -66,8 +69,13 @@ from natxajo_auditor.pruebas.repositorio import RepositorioPruebas
 from natxajo_auditor.storage.audit import AuditLog
 from natxajo_auditor.storage.database import Database
 
+LOG = logging.getLogger(__name__)
 MAX_HISTORIAL: Final = 200
 MAX_NOMBRE_INFORME: Final = 80
+# Una ejecución sin señal de vida durante este tiempo se considera interrumpida por otro proceso.
+ARRENDAMIENTO_SEGUNDOS: Final = 600
+# Cada cuánto renueva el arrendamiento el hilo de latido mientras la ejecución está en curso.
+ARRENDAMIENTO_LATIDO_SEGUNDOS: Final = 30.0
 # Texto de cada motivo de cierre, para explicar por qué un caso no llegó a registrarse.
 _TEXTO_MOTIVO: Final = {
     "cambio_dns": "cambio de dirección del objetivo",
@@ -80,6 +88,51 @@ _TEXTO_MOTIVO: Final = {
 # servicio, de modo que la recuperación nunca cierra una ejecución viva en otro hilo del mismo proceso.
 _EJECUCIONES_VIVAS: set[str] = set()
 _CERROJO_VIVAS = threading.Lock()
+
+
+class _Latido:
+    """Renueva el arrendamiento de una ejecución en un hilo propio, con su propia conexión.
+
+    Las conexiones SQLite solo se usan en el hilo que las creó, así que el hilo de latido abre la suya.
+    Escribe el instante en la base al empezar y después cada ARRENDAMIENTO_LATIDO_SEGUNDOS, hasta que
+    se detiene. Si una escritura falla, el error queda en `fallo` y se registra en el log: la ejecución
+    no se cancela por ello, pero el arrendamiento puede caducar y otro proceso recuperarla.
+    """
+
+    def __init__(self, ruta: Path, run_id: str, reloj: Clock) -> None:
+        self._ruta = ruta
+        self._run_id = run_id
+        self._reloj = reloj
+        self._parar = threading.Event()
+        self._hilo = threading.Thread(target=self._bucle, name=f"latido-{run_id}", daemon=True)
+        self.fallo: BaseException | None = None
+
+    def iniciar(self) -> None:
+        self._hilo.start()
+
+    def detener(self) -> None:
+        self._parar.set()
+        self._hilo.join()
+
+    def _bucle(self) -> None:
+        database = Database(self._ruta)
+        database.open()
+        repo = RepositorioPruebas(database)
+        try:
+            while True:
+                try:
+                    with database.transaction() as conexion:
+                        repo.renovar_arrendamiento(
+                            conexion, run_id=self._run_id, instante=to_iso(self._reloj())
+                        )
+                except (sqlite3.Error, StorageError) as exc:
+                    self.fallo = exc
+                    LOG.error("latido de la ejecución %s: %s", self._run_id, exc)
+                    return
+                if self._parar.wait(ARRENDAMIENTO_LATIDO_SEGUNDOS):
+                    return
+        finally:
+            database.close()
 
 
 class _Sumidero:
@@ -369,10 +422,16 @@ class PruebasService:
             with self._cerrojo:
                 vivas = set(_EJECUCIONES_VIVAS)
             recuperadas: list[dict[str, object]] = []
+            limite = to_iso(self._clock() - timedelta(seconds=ARRENDAMIENTO_SEGUNDOS))
             for run_id, solicitudes in self._repo.ejecuciones_en_curso():
                 if run_id in vivas:
                     continue
                 with self._db.transaction() as conexion:
+                    # El arrendamiento se lee dentro de la transacción de escritura: si otro proceso
+                    # lo renueva después de la lista, la ejecución sigue viva y no se cierra.
+                    renovada = self._repo.arrendamiento(conexion, run_id)
+                    if renovada is not None and renovada >= limite:
+                        continue
                     conteos = self._repo.conteo_resultados(conexion, run_id)
                     self._repo.cerrar_ejecucion(
                         conexion,
@@ -651,6 +710,8 @@ class PruebasService:
                     iniciado_en=iniciado,
                     casos=planificados,
                 )
+                # El arrendamiento va después de la ejecución: su fila referencia a la ejecución.
+                self._repo.renovar_arrendamiento(conexion, run_id=run_id, instante=iniciado)
                 self._audit.record(
                     "pruebas.ejecucion_iniciada",
                     {
@@ -667,6 +728,8 @@ class PruebasService:
                 _EJECUCIONES_VIVAS.add(run_id)
             if al_abrir is not None:
                 al_abrir(run_id)
+            latido = _Latido(self._db.path, run_id, self._clock)
+            latido.iniciar()
             try:
                 presupuesto = Presupuesto(limites.max_solicitudes)
                 cancelacion_activa = cancelacion if cancelacion is not None else threading.Event()
@@ -700,6 +763,7 @@ class PruebasService:
                 self._cerrar(run_id, usuario, estado, presupuesto.usadas, motivo_final)
                 return self._ejecucion_o_error(run_id)
             finally:
+                latido.detener()
                 with _CERROJO_VIVAS:
                     _EJECUCIONES_VIVAS.discard(run_id)
 

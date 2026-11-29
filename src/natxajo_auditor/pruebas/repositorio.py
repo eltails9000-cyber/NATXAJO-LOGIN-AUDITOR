@@ -132,6 +132,23 @@ class RepositorioPruebas:
             (estado, terminado_en, solicitudes, motivo, run_id),
         )
 
+    def renovar_arrendamiento(
+        self, conexion: sqlite3.Connection, *, run_id: str, instante: str
+    ) -> None:
+        """Marca la ejecución como viva en este instante. Solo la usa el proceso que la ejecuta."""
+        conexion.execute(
+            "INSERT INTO http_run_leases (run_id, renewed_at) VALUES (?, ?) "
+            "ON CONFLICT(run_id) DO UPDATE SET renewed_at = excluded.renewed_at",
+            (run_id, instante),
+        )
+
+    def arrendamiento(self, conexion: sqlite3.Connection, run_id: str) -> str | None:
+        """Último instante en que el proceso que ejecuta la ejecución dio señales de vida."""
+        filas = conexion.execute(
+            "SELECT renewed_at FROM http_run_leases WHERE run_id = ?", (run_id,)
+        ).fetchall()
+        return str(filas[0][0]) if filas else None
+
     def ejecuciones_en_curso(self) -> list[tuple[str, int]]:
         """Ejecuciones sin cerrar, con las solicitudes registradas hasta su último resultado."""
         return [
