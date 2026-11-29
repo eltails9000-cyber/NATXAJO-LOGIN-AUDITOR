@@ -1,0 +1,61 @@
+# Pruebas en Windows real. Cada entrada de la matriz ejecuta la suite y el humo de los comandos
+# natxajo.cmd y natxajo.ps1 con su propio intérprete: Windows PowerShell 5.1, PowerShell 7 y CMD.
+# No usa secretos ni credenciales: las pruebas usan cuentas y contraseñas sintéticas.
+name: windows
+
+on:
+  push:
+    branches: [main, "etapa-*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas-windows:
+    name: Windows · ${{ matrix.shell }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh, cmd]
+
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@v4
+
+      - name: Instalar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencias de desarrollo
+        shell: cmd
+        run: python -m pip install -c requirements-dev.lock -e ".[dev]"
+
+      - name: Suite completa (${{ matrix.shell }})
+        shell: ${{ matrix.shell }}
+        run: python -m pytest -rs
+
+      - name: Humo de natxajo.cmd (CMD)
+        if: matrix.shell == 'cmd'
+        shell: cmd
+        run: |
+          natxajo.cmd --version
+          natxajo.cmd forms list --help
+
+      - name: Humo de natxajo.ps1 (Windows PowerShell 5.1)
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        run: |
+          .\natxajo.ps1 --version
+          .\natxajo.ps1 forms list --help
+
+      - name: Humo de natxajo.ps1 (PowerShell 7)
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        run: |
+          .\natxajo.ps1 --version
+          .\natxajo.ps1 forms list --help
