@@ -51,6 +51,7 @@ from natxajo_auditor.pruebas.modelo import (
     PROCEDURES,
     SUITES,
     Caso,
+    Credencial,
     CuentaSintetica,
     Formulario,
     Limites,
@@ -120,6 +121,18 @@ class _Sumidero:
         """Cada caso planificado tiene un resultado: los que no llegaron se registran como SKIPPED."""
         for caso in casos[self.emitidos :]:
             self(_resultado_no_registrado(caso, motivo))
+
+
+@dataclasses.dataclass(frozen=True)
+class _Plan:
+    """Plan validado: todo lo necesario para abrir una ejecución, sin haber abierto nada."""
+
+    origen: Origen
+    formulario: Formulario
+    limites: Limites
+    seleccion: list[CuentaSintetica]
+    credenciales: Mapping[str, Credencial]
+    casos: list[Caso]
 
 
 def _motivo_de_cierre(exc: BaseException, cancelacion: threading.Event) -> str:
@@ -307,7 +320,6 @@ class PruebasService:
         cancelacion: threading.Event | None = None,
         al_abrir: Callable[[str], None] | None = None,
     ) -> dict[str, object]:
-        suites_que_componen(suite)
         return self._ejecutar(
             token,
             nombre=suite,
@@ -332,9 +344,6 @@ class PruebasService:
         cancelacion: threading.Event | None = None,
         al_abrir: Callable[[str], None] | None = None,
     ) -> dict[str, object]:
-        if nombre not in PROCEDIMIENTOS:
-            opciones = ", ".join(sorted(PROCEDIMIENTOS))
-            raise ValidationError(f"procedimiento no conocido; use uno de: {opciones}")
         return self._ejecutar(
             token,
             nombre=nombre,
@@ -393,6 +402,41 @@ class PruebasService:
             return recuperadas
 
         return self._gate.run(token, HTTP_RUN_PERMISSION, operacion, confirmed=confirmed)
+
+    def validar_plan(
+        self,
+        token: str,
+        *,
+        tipo: str,
+        nombre: str,
+        objetivo: str,
+        formulario_id: str,
+        cuentas: Sequence[str],
+        confirmed: bool,
+    ) -> dict[str, object]:
+        """Valida un plan completo sin abrir ejecución ni enviar solicitudes.
+
+        El permiso, la confirmación y la reautenticación se comprueban antes que el contenido del
+        plan: quien no puede ejecutar no recibe ninguna información sobre si el plan sería válido.
+        Después se aplican las mismas reglas que una ejecución real. No resuelve DNS ni abre
+        conexiones: eso ocurre al iniciar la ejecución.
+        """
+        if tipo not in ("suite", "procedimiento"):
+            raise ValidationError("el tipo de plan debe ser «suite» o «procedimiento»")
+        self._gate.check(token, HTTP_RUN_PERMISSION, confirmed=confirmed)
+        plan = self._plan_validado(
+            procedimiento=tipo == "procedimiento",
+            nombre=nombre,
+            objetivo=objetivo,
+            formulario_id=formulario_id,
+            cuentas=cuentas,
+        )
+        return {
+            "origen": plan.origen.texto,
+            "formulario": plan.formulario.id,
+            "cuentas": [c.id for c in plan.seleccion],
+            "casos": len(plan.casos),
+        }
 
     def comprobar_ejecucion(self, token: str, *, confirmed: bool) -> None:
         """Comprueba permiso, confirmación y reautenticación de una ejecución sin iniciarla."""
@@ -513,6 +557,54 @@ class PruebasService:
 
     # ----- Internos -------------------------------------------------------------------------
 
+    def _plan_validado(
+        self,
+        *,
+        procedimiento: bool,
+        nombre: str,
+        objetivo: str,
+        formulario_id: str,
+        cuentas: Sequence[str],
+    ) -> _Plan:
+        """Aplica las reglas de un plan sin abrir ejecución. Lo usan la validación previa y la ejecución."""
+        if procedimiento:
+            if nombre not in PROCEDIMIENTOS:
+                opciones = ", ".join(sorted(PROCEDIMIENTOS))
+                raise ValidationError(f"procedimiento no conocido; use uno de: {opciones}")
+            if len(cuentas) != 1:
+                raise ValidationError("este procedimiento usa una sola cuenta")
+        else:
+            suites_que_componen(nombre)
+        origen = normalizar_origen(objetivo)
+        if not esta_permitido(origen, self._repo.objetivos_registrados()):
+            raise AuthorizationError("el objetivo no está registrado como permitido")
+        formulario = self._formulario(formulario_id)
+        limites = cargar_limites(self._config_dir)
+        seleccion = self._seleccion(cuentas, limites)
+        for cuenta in seleccion:
+            if self._repo.es_cuenta_de_plataforma(cuenta.usuario):
+                raise ValidationError(
+                    f"la cuenta '{cuenta.id}' coincide con una cuenta de la plataforma"
+                )
+        credenciales = resolver_credenciales(
+            seleccion, self._entorno, con_mfa=procedimiento and nombre == "mfa"
+        )
+        casos: list[Caso] = []
+        if not procedimiento:
+            casos = generar_casos(
+                nombre,
+                _con_marcador_mfa(formulario),
+                [(c.id, credenciales[c.id]) for c in seleccion],
+            )
+        return _Plan(
+            origen=origen,
+            formulario=formulario,
+            limites=limites,
+            seleccion=seleccion,
+            credenciales=credenciales,
+            casos=casos,
+        )
+
     def _ejecutar(
         self,
         token: str,
@@ -528,27 +620,19 @@ class PruebasService:
     ) -> dict[str, object]:
         def operacion() -> dict[str, object]:
             usuario = self._gate.username_for(token)
-            origen = normalizar_origen(objetivo)
-            if not esta_permitido(origen, self._repo.objetivos_registrados()):
-                raise AuthorizationError("el objetivo no está registrado como permitido")
-            formulario = self._formulario(formulario_id)
-            limites = cargar_limites(self._config_dir)
-            seleccion = self._seleccion(cuentas, limites)
-            for cuenta in seleccion:
-                if self._repo.es_cuenta_de_plataforma(cuenta.usuario):
-                    raise ValidationError(
-                        f"la cuenta '{cuenta.id}' coincide con una cuenta de la plataforma"
-                    )
-            credenciales = resolver_credenciales(
-                seleccion, self._entorno, con_mfa=procedimiento and nombre == "mfa"
+            plan = self._plan_validado(
+                procedimiento=procedimiento,
+                nombre=nombre,
+                objetivo=objetivo,
+                formulario_id=formulario_id,
+                cuentas=cuentas,
             )
-            casos: list[Caso] = []
-            if not procedimiento:
-                casos = generar_casos(
-                    nombre,
-                    _con_marcador_mfa(formulario),
-                    [(c.id, credenciales[c.id]) for c in seleccion],
-                )
+            origen = plan.origen
+            formulario = plan.formulario
+            limites = plan.limites
+            seleccion = plan.seleccion
+            credenciales = plan.credenciales
+            casos = plan.casos
             # Un objetivo que no resuelve no es un plan válido: se comprueba antes de abrir nada.
             cliente = self._cliente(origen, limites)
             cliente.fijar_direcciones()

@@ -15,7 +15,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 from natxajo_auditor.core.contracts import MODULE_EXECUTE_PERMISSION, PLATFORM_COMPANY
-from natxajo_auditor.core.exceptions import ValidationError
 from natxajo_auditor.interfaces.gui.trabajos import GestorTrabajos
 from natxajo_auditor.kernel.kernel import Kernel
 
@@ -94,23 +93,18 @@ class Actions:
         cuentas: list[str],
         confirmed: bool,
     ) -> dict[str, object]:
-        """Valida el plan contra el servicio, comprueba la autorización y lanza la ejecución en segundo
-        plano. La ejecución real aplica otra vez el guardián dentro de su hilo."""
+        """Valida el plan con el servicio antes de crear el trabajo: si el plan no es válido, no hay
+        trabajo ni respuesta de éxito. La ejecución real aplica otra vez el guardián dentro del hilo."""
         pruebas = self._kernel.pruebas
-        catalogo = pruebas.catalogo(token)
-        suites = _claves(catalogo.get("suites"))
-        procedimientos = _claves(catalogo.get("procedimientos"))
-        if tipo == "suite" and nombre not in suites:
-            raise ValidationError(f"suite no conocida: {nombre}")
-        if tipo == "procedimiento" and nombre not in procedimientos:
-            raise ValidationError(f"procedimiento no conocido: {nombre}")
-        if formulario not in {str(f["id"]) for f in pruebas.formularios(token)}:
-            raise ValidationError(f"formulario no encontrado: {formulario}")
-        if not cuentas:
-            raise ValidationError("indique al menos una cuenta sintética")
-        if tipo == "procedimiento" and len(cuentas) != 1:
-            raise ValidationError("este procedimiento usa una sola cuenta")
-        pruebas.comprobar_ejecucion(token, confirmed=confirmed)
+        pruebas.validar_plan(
+            token,
+            tipo=tipo,
+            nombre=nombre,
+            objetivo=objetivo,
+            formulario_id=formulario,
+            cuentas=cuentas,
+            confirmed=confirmed,
+        )
         usuario = self._kernel.security.guard.username_for(token)
 
         def ejecutar(
@@ -149,7 +143,3 @@ class Actions:
     def recuperar_pruebas(self, token: str, *, confirmed: bool) -> dict[str, object]:
         recuperadas = self._kernel.pruebas.recuperar_interrumpidas(token, confirmed=confirmed)
         return {"recuperadas": recuperadas}
-
-
-def _claves(valor: object) -> set[str]:
-    return set(valor.keys()) if isinstance(valor, dict) else set()

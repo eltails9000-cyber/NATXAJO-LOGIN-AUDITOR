@@ -169,6 +169,14 @@ def secret_field(params: Mapping[str, object], key: str) -> str:
     return value
 
 
+def reject_unknown(params: Mapping[str, object], allowed: frozenset[str]) -> None:
+    """Rechaza los campos no previstos. Un campo mal escrito no debe ignorarse en silencio: un plan
+    de pruebas con `cuenta` en lugar de `cuentas` ejecutaría otra cosa de la que se pidió."""
+    unknown = sorted(set(params) - allowed)
+    if unknown:
+        raise GuiError(422, "validacion", f"campo no admitido: {unknown[0]}")
+
+
 def flag_field(params: Mapping[str, object], key: str) -> bool:
     value = params.get(key, False)
     if not isinstance(value, bool):

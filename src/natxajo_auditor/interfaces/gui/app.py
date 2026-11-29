@@ -9,9 +9,10 @@ de sesión).
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 from urllib.parse import parse_qs
 
 from natxajo_auditor.core.contracts import (
@@ -50,6 +51,7 @@ from natxajo_auditor.interfaces.gui.http_security import (
     new_secret,
     parse_json_body,
     read_cookie,
+    reject_unknown,
     same_secret,
     secret_field,
     session_cookie,
@@ -90,6 +92,11 @@ REPORT_FORMATS = ("json", "csv", "html", "txt")
 DEFAULT_EVENT_LIMIT = 200
 MAX_HOURS = 720
 PLATFORM_ONLY = "solo_plataforma"
+# Campos admitidos en las acciones de pruebas. Cualquier otro se rechaza (ver reject_unknown).
+_CAMPOS_OBJETIVO: Final = frozenset({"origen", "confirmado"})
+_CAMPOS_EJECUCION: Final = frozenset(
+    {"tipo", "nombre", "objetivo", "formulario", "cuentas", "confirmado"}
+)
 # página -> (permiso de lectura o None, solo plataforma)
 PAGE_RULES: dict[str, tuple[str | None, bool]] = {
     "panel": (None, False),
@@ -124,6 +131,12 @@ class Context:
         if self.web.token is None:
             raise GuiError(401, "no_autenticado", "Inicie sesión para continuar")
         return self.web.token
+
+
+def _solo_campos(params: Mapping[str, object], permitidos: frozenset[str], valor: str) -> str:
+    """Comprueba que la consulta solo trae los campos previstos y devuelve el valor ya leído."""
+    reject_unknown(params, permitidos)
+    return valor
 
 
 @dataclass(frozen=True)
@@ -193,12 +206,20 @@ class GuiApp:
             ("GET", "/api/pruebas"): Route(lambda c: self._reads.pruebas(c.token())),
             ("GET", "/api/pruebas/ejecucion"): Route(
                 lambda c: self._reads.pruebas_ejecucion(
-                    c.token(), text_field(c.params, "run", maximum=64)
+                    c.token(),
+                    _solo_campos(
+                        c.params, frozenset({"run"}), text_field(c.params, "run", maximum=64)
+                    ),
                 )
             ),
             ("GET", "/api/pruebas/validacion"): Route(
                 lambda c: self._reads.pruebas_validacion(
-                    c.token(), text_field(c.params, "formulario", maximum=40)
+                    c.token(),
+                    _solo_campos(
+                        c.params,
+                        frozenset({"formulario"}),
+                        text_field(c.params, "formulario", maximum=40),
+                    ),
                 )
             ),
             ("GET", "/api/pruebas/trabajo"): Route(self._job_state),
@@ -550,6 +571,7 @@ class GuiApp:
         return {"cancelacion_pedida": cancelado}
 
     def _target_register(self, ctx: Context) -> dict[str, object]:
+        reject_unknown(ctx.params, _CAMPOS_OBJETIVO)
         return self._actions.registrar_objetivo(
             ctx.token(),
             text_field(ctx.params, "origen", maximum=200),
@@ -557,6 +579,7 @@ class GuiApp:
         )
 
     def _run_start(self, ctx: Context) -> dict[str, object]:
+        reject_unknown(ctx.params, _CAMPOS_EJECUCION)
         return self._actions.iniciar_ejecucion(
             ctx.token(),
             self._trabajos,
