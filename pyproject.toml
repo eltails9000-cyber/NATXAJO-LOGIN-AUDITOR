@@ -35,6 +35,8 @@ pythonpath = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# Worktrees de agentes y estado local de herramientas: no son código del proyecto.
+extend-exclude = [".claude"]
 
 [tool.mypy]
 python_version = "3.11"
