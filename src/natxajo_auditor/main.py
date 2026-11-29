@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Final
 
 from natxajo_auditor import __version__
 from natxajo_auditor.core.exceptions import NatxajoError
@@ -35,6 +37,43 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+# Carpeta de la instalación cuando el comando se ejecuta desde cualquier directorio. El instalador de
+# Windows la define en el atajo `natxajo`. Sin ella, el comando solo funciona desde la carpeta del
+# proyecto: nunca crea datos en el directorio actual, porque eso parecería una base vacía.
+VARIABLE_RAIZ: Final = "NATXAJO_HOME"
+
+
+def resolver_raiz(project_root: Path | None) -> Path:
+    """Carpeta que contiene config/, storage/ y reports/ de la instalación.
+
+    `python main.py` pasa su propia carpeta y no depende de la variable de entorno. El comando de
+    consola (`natxajo`, `natxajo-auditor`) usa NATXAJO_HOME; si no existe, acepta el directorio actual
+    solo cuando es la raíz del proyecto.
+    """
+    if project_root is not None:
+        return project_root.resolve()
+    indicada = os.environ.get(VARIABLE_RAIZ, "").strip()
+    if indicada:
+        raiz = Path(indicada).expanduser().resolve()
+        if not _es_raiz_del_proyecto(raiz):
+            raise NatxajoError(
+                f"{VARIABLE_RAIZ} no apunta a una instalación de NATXAJO: {raiz}. "
+                "Debe contener main.py y src/natxajo_auditor."
+            )
+        return raiz
+    actual = Path.cwd().resolve()
+    if _es_raiz_del_proyecto(actual):
+        return actual
+    raise NatxajoError(
+        "no se encuentra la instalación de NATXAJO. Ejecute el comando desde la carpeta del proyecto "
+        f"o defina la variable {VARIABLE_RAIZ} con su ruta."
+    )
+
+
+def _es_raiz_del_proyecto(carpeta: Path) -> bool:
+    return (carpeta / "main.py").is_file() and (carpeta / "src" / "natxajo_auditor").is_dir()
+
+
 def main(argv: Sequence[str] | None = None, project_root: Path | None = None) -> int:
     lista = list(sys.argv[1:] if argv is None else argv)
     if lista and es_comando_cli(lista[0]):
@@ -44,7 +83,11 @@ def main(argv: Sequence[str] | None = None, project_root: Path | None = None) ->
     args = parser.parse_args(lista)
     if args.sin_navegador and not args.gui:
         parser.error("--sin-navegador solo tiene efecto junto con --gui")
-    root = (project_root or Path.cwd()).resolve()
+    try:
+        root = resolver_raiz(project_root)
+    except NatxajoError as exc:
+        print(f"natxajo: {exc}", file=sys.stderr)
+        return 1
     kernel = Kernel(RuntimeContext(project_root=root))
     try:
         kernel.start()
@@ -61,7 +104,11 @@ def main(argv: Sequence[str] | None = None, project_root: Path | None = None) ->
 
 def _cli(argv: Sequence[str], project_root: Path | None) -> int:
     """Comandos `natxajo <grupo> <acción>`: mismo núcleo, mismas reglas que la GUI y la terminal."""
-    root = (project_root or Path.cwd()).resolve()
+    try:
+        root = resolver_raiz(project_root)
+    except NatxajoError as exc:
+        print(f"natxajo: {exc}", file=sys.stderr)
+        return 4
     kernel = Kernel(RuntimeContext(project_root=root))
     try:
         kernel.start()
