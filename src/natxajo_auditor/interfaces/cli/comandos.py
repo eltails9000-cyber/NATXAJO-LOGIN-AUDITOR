@@ -245,9 +245,24 @@ def objetivos_listar(ctx: Contexto, args: argparse.Namespace) -> Salida:
 
 def objetivos_registrar(ctx: Contexto, args: argparse.Namespace) -> Salida:
     datos = ctx.kernel.pruebas.registrar_objetivo(
-        ctx.token, args.origen, confirmed=bool(args.confirmar)
+        ctx.token,
+        args.origen,
+        confirmed=bool(args.confirmar),
+        excepcion_publica=args.excepcion_publica,
     )
-    return Salida(datos, f"Objetivo registrado: {datos['origen']}")
+    aviso = (
+        " (con excepción autorizada para direcciones públicas)"
+        if datos["excepcion_publica"]
+        else ""
+    )
+    return Salida(datos, f"Objetivo registrado: {datos['origen']}{aviso}")
+
+
+def objetivos_autorizar_publico(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    datos = ctx.kernel.pruebas.autorizar_excepcion_publica(
+        ctx.token, args.origen, args.motivo, confirmed=bool(args.confirmar)
+    )
+    return Salida(datos, f"Excepción autorizada para {datos['origen']}: {datos['motivo']}")
 
 
 def cuentas_listar(ctx: Contexto, args: argparse.Namespace) -> Salida:

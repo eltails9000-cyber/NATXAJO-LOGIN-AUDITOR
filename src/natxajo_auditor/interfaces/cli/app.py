@@ -232,6 +232,16 @@ def construir_parser() -> argparse.ArgumentParser:
         [comunes],
         critico=True,
         posicional=("origen",),
+        excepcion=True,
+    )
+    arbol.hoja(
+        ("targets", "allow-public"),
+        "autoriza una excepción para un objetivo ya registrado con direcciones públicas",
+        c.objetivos_autorizar_publico,
+        [comunes],
+        critico=True,
+        posicional=("origen",),
+        motivo=True,
     )
     arbol.hoja(
         ("accounts", "list"),
@@ -394,6 +404,8 @@ class _Arbol:
         posicional: tuple[str, ...] = (),
         limite: bool = False,
         formato: bool = False,
+        excepcion: bool = False,
+        motivo: bool = False,
     ) -> None:
         parser = self._nivel(ruta[:-1]).add_parser(ruta[-1], help=ayuda, parents=padres)
         for nombre in posicional:
@@ -402,6 +414,19 @@ class _Arbol:
             parser.add_argument("--suite", required=True, help="nombre de la suite")
         if limite:
             parser.add_argument("--limite", type=int, default=20, help="número de ejecuciones")
+        if excepcion:
+            parser.add_argument(
+                "--excepcion-publica",
+                default=None,
+                metavar="MOTIVO",
+                help="autoriza direcciones públicas para este objetivo (10 a 300 caracteres)",
+            )
+        if motivo:
+            parser.add_argument(
+                "--motivo",
+                required=True,
+                help="motivo de la excepción autorizada (10 a 300 caracteres)",
+            )
         if formato:
             parser.add_argument(
                 "--format",

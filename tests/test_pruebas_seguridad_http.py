@@ -149,7 +149,8 @@ def test_certificado_no_confiable_no_se_acepta(
 
     controles = _controles(ejecucion)
     assert controles["tls-verificacion"]["resultado"] == "FAIL"
-    assert "certificado no verificable" in controles["tls-verificacion"]["motivo"]
+    assert "certificado no verificado" in controles["tls-verificacion"]["motivo"]
+    assert "autofirmado" in controles["tls-verificacion"]["motivo"]
     assert controles["tls-protocolo"]["resultado"] == "SKIPPED"
 
 

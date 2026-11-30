@@ -143,6 +143,9 @@ def test_un_cambio_de_dns_cierra_la_ejecucion_y_conserva_lo_evaluado(
     monkeypatch.setattr(kernel.pruebas, "_resolver", resolver)
     with LaboratorioHttp() as lab:
         token = _objetivo(kernel, lab)
+        llamadas["n"] = (
+            0  # El registro del objetivo no cuenta: solo las resoluciones de la ejecución.
+        )
         with pytest.raises(CambioDnsError, match="otra dirección"):
             _suite(kernel, token, lab, "validation")
 
@@ -188,6 +191,7 @@ def test_un_fallo_de_resolucion_durante_la_ejecucion_produce_ERROR(
     monkeypatch.setattr(kernel.pruebas, "_resolver", resolver_intermitente)
     with LaboratorioHttp() as lab:
         token = _objetivo(kernel, lab)
+        llamadas["n"] = 0  # Solo cuenta la resolución de la ejecución, no la del registro.
         ejecucion = _suite(kernel, token, lab, "validation")
         peticiones = lab.peticiones
 

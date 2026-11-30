@@ -704,12 +704,43 @@ MIGRATIONS: tuple[Migration, ...] = (
         ),
         down=("DROP TABLE http_run_leases",),
     ),
+    Migration(
+        version=17,
+        name="pruebas_excepciones_publicas",
+        # Excepción autorizada para contactar un objetivo con direcciones públicas. Es evidencia de quién
+        # la autorizó y por qué: no se modifica ni se borra, y revertirla exige discard_data=True.
+        statements=(
+            (
+                "CREATE TABLE http_public_exceptions ("
+                "origin TEXT PRIMARY KEY REFERENCES http_targets(origin), "
+                "reason TEXT NOT NULL CHECK (length(reason) BETWEEN 10 AND 300), "
+                "authorized_by TEXT NOT NULL CHECK (length(authorized_by) BETWEEN 3 AND 40), "
+                "authorized_at TEXT NOT NULL)"
+            ),
+            (
+                "CREATE TRIGGER http_public_exceptions_are_immutable "
+                "BEFORE UPDATE ON http_public_exceptions "
+                "BEGIN SELECT RAISE(ABORT, 'las excepciones autorizadas no se modifican'); END"
+            ),
+            (
+                "CREATE TRIGGER http_public_exceptions_are_not_deleted "
+                "BEFORE DELETE ON http_public_exceptions "
+                "BEGIN SELECT RAISE(ABORT, 'las excepciones autorizadas no se borran'); END"
+            ),
+        ),
+        down=(
+            "DROP TRIGGER http_public_exceptions_are_not_deleted",
+            "DROP TRIGGER http_public_exceptions_are_immutable",
+            "DROP TABLE http_public_exceptions",
+        ),
+    ),
 )
 
 # Tablas cuyas filas se pierden al revertir una migración. Con filas dentro, la reversión se niega
 # salvo que se pida explícitamente con discard_data=True.
 PROTECTED_BY_MIGRATION: dict[int, tuple[str, ...]] = {
     10: ("audit_runs", "audit_findings", "report_exports"),
+    17: ("http_public_exceptions",),
     11: ("plugin_quarantine", "plugin_history"),
     12: ("plugin_reviews",),
     14: ("http_targets", "http_runs", "http_results", "http_exports"),
