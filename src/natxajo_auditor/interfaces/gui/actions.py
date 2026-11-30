@@ -10,9 +10,12 @@ gestor de plugins y se quedan en la API interna hasta la etapa de terminal de pl
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from natxajo_auditor.core.contracts import MODULE_EXECUTE_PERMISSION, PLATFORM_COMPANY
+from natxajo_auditor.interfaces.gui.trabajos import GestorTrabajos
 from natxajo_auditor.kernel.kernel import Kernel
 
 
@@ -70,3 +73,73 @@ class Actions:
         return self._kernel.maintenance.apply_cleanup(
             token, older_than_hours=hours, confirmed=confirmed
         )
+
+    # ----- Pruebas HTTP y formularios -------------------------------------------------------
+
+    def registrar_objetivo(self, token: str, origen: str, *, confirmed: bool) -> dict[str, object]:
+        pruebas = self._kernel.pruebas
+        pruebas.comprobar_objetivo(token, confirmed=confirmed)
+        return pruebas.registrar_objetivo(token, origen, confirmed=confirmed)
+
+    def iniciar_ejecucion(
+        self,
+        token: str,
+        trabajos: GestorTrabajos,
+        *,
+        tipo: str,
+        nombre: str,
+        objetivo: str,
+        formulario: str,
+        cuentas: list[str],
+        confirmed: bool,
+    ) -> dict[str, object]:
+        """Valida el plan con el servicio antes de crear el trabajo: si el plan no es válido, no hay
+        trabajo ni respuesta de éxito. La ejecución real aplica otra vez el guardián dentro del hilo."""
+        pruebas = self._kernel.pruebas
+        pruebas.validar_plan(
+            token,
+            tipo=tipo,
+            nombre=nombre,
+            objetivo=objetivo,
+            formulario_id=formulario,
+            cuentas=cuentas,
+            confirmed=confirmed,
+        )
+        usuario = self._kernel.security.guard.username_for(token)
+
+        def ejecutar(
+            kernel: Kernel, al_abrir: Callable[[str], None], cancelacion: threading.Event
+        ) -> dict[str, object]:
+            if tipo == "procedimiento":
+                return kernel.pruebas.ejecutar_procedimiento(
+                    token,
+                    nombre=nombre,
+                    objetivo=objetivo,
+                    formulario_id=formulario,
+                    cuenta=cuentas[0],
+                    confirmed=True,
+                    cancelacion=cancelacion,
+                    al_abrir=al_abrir,
+                )
+            return kernel.pruebas.ejecutar_suite(
+                token,
+                suite=nombre,
+                objetivo=objetivo,
+                formulario_id=formulario,
+                cuentas=cuentas,
+                confirmed=True,
+                cancelacion=cancelacion,
+                al_abrir=al_abrir,
+            )
+
+        return {"trabajo": trabajos.iniciar(usuario, ejecutar)}
+
+    def exportar_pruebas(self, token: str, run_id: str, formato: str) -> dict[str, object]:
+        return {"informe": self._kernel.pruebas.exportar(token, run_id, formato)}
+
+    def verificar_pruebas(self, token: str) -> dict[str, object]:
+        return {"verificacion": self._kernel.pruebas.verificar_informes(token)}
+
+    def recuperar_pruebas(self, token: str, *, confirmed: bool) -> dict[str, object]:
+        recuperadas = self._kernel.pruebas.recuperar_interrumpidas(token, confirmed=confirmed)
+        return {"recuperadas": recuperadas}

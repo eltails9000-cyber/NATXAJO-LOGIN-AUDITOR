@@ -275,3 +275,20 @@ Pruebas manuales pendientes en Windows. No se han ejecutado todavía.
 - [ ] Ctrl+C en la consola detiene la interfaz y libera el puerto.
 - [ ] `config\interfaz.json` con un valor no válido no impide arrancar y muestra un aviso.
 - [ ] El menú lateral se abre y se cierra con el botón de menú en una ventana estrecha.
+
+## 9. Motor HTTP, terminal, GUI y CI en Windows (etapa 5.1)
+
+No ejecutado. Estas comprobaciones necesitan un equipo Windows o el runner `windows-latest`.
+
+- [ ] La CI `windows.yml` pasa en `windows-latest` con `powershell`, `pwsh` y `cmd`.
+- [ ] `natxajo.cmd forms list` desde CMD, desde otra carpeta, con la ruta completa del archivo.
+- [ ] `natxajo.ps1 forms list` en Windows PowerShell 5.1.
+- [ ] `natxajo.ps1 forms list` en PowerShell 7.
+- [ ] `security headers` y `security tls` contra un laboratorio local: HTTP da FAIL en HSTS y HTTPS con certificado
+      autofirmado da FAIL en TLS.
+- [ ] Ctrl+C durante una suite: la ejecución queda `cancelada` y lo ya evaluado se conserva.
+- [ ] `scripts\instalar-natxajo.ps1 -Accion instalar`, después `estado`, `actualizar` y `desinstalar`: los datos
+      de `config`, `storage` y `reports` no cambian.
+- [ ] Tras instalar, `natxajo` aparece en una ventana nueva solo si su carpeta de scripts está en el PATH.
+- [ ] Windows Terminal y la terminal de VS Code: `python main.py` abre el menú y el submenú de pruebas HTTP.
+- [ ] Riesgos conocidos: permisos POSIX (modo 0600 de la clave de firma) y enlaces simbólicos en tres pruebas.

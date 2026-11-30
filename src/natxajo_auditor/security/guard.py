@@ -32,7 +32,7 @@ from natxajo_auditor.core.contracts import (
 from natxajo_auditor.core.exceptions import AuthorizationError
 from natxajo_auditor.security.accounts import AccountStore
 from natxajo_auditor.security.authorization import Authorizer
-from natxajo_auditor.security.sessions import SessionStore
+from natxajo_auditor.security.sessions import Session, SessionStore
 from natxajo_auditor.security.tenancy import Actor, may_act_on
 from natxajo_auditor.storage.audit import AuditLog
 
@@ -127,6 +127,44 @@ class OperationGuard:
         session = self._sessions.validate(token)
         actor = self._actor(session.username, session.session_id)
         critical = permission in CRITICAL_PERMISSIONS
+        self._authorize(session, actor, permission, confirmed=confirmed, company_id=company_id)
+        try:
+            result = operation()
+        except BaseException as exc:
+            if not _is_marked(exc):
+                self._note_failure(actor, permission, critical, company_id, exc)
+                _mark(exc)
+            raise
+        self._note_success(actor, permission, critical, company_id)
+        return result
+
+    def check(
+        self,
+        token: str,
+        permission: str,
+        *,
+        confirmed: bool = False,
+        company_id: str | None = None,
+    ) -> None:
+        """Comprueba sesión, permiso, ámbito, confirmación y reautenticación sin ejecutar nada.
+
+        Usa exactamente las mismas reglas que `run`. Una denegación queda registrada; una
+        comprobación correcta no escribe en la auditoría, porque no hay operación que registrar.
+        """
+        session = self._sessions.validate(token)
+        actor = self._actor(session.username, session.session_id)
+        self._authorize(session, actor, permission, confirmed=confirmed, company_id=company_id)
+
+    def _authorize(
+        self,
+        session: Session,
+        actor: Actor,
+        permission: str,
+        *,
+        confirmed: bool,
+        company_id: str | None,
+    ) -> None:
+        critical = permission in CRITICAL_PERMISSIONS
         try:
             self._authorizer.require(actor.username, permission)
             if not _may_run_in(actor, company_id):
@@ -139,15 +177,6 @@ class OperationGuard:
             self._record_denied(actor, permission, str(exc), company_id)
             _mark(exc)
             raise
-        try:
-            result = operation()
-        except BaseException as exc:
-            if not _is_marked(exc):
-                self._note_failure(actor, permission, critical, company_id, exc)
-                _mark(exc)
-            raise
-        self._note_success(actor, permission, critical, company_id)
-        return result
 
     def _actor(self, username: str, session_id: int) -> Actor:
         return Actor(

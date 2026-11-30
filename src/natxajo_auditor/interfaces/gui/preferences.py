@@ -32,6 +32,7 @@ START_PAGES = (
     "eventos",
     "seguridad",
     "mantenimiento",
+    "pruebas",
     "configuracion",
 )
 REFRESH_SECONDS = (0, 30, 60, 300)

@@ -228,3 +228,6 @@ __marimo__/
 /logs/
 /reports/
 /data/
+
+# Estado local de herramientas (worktrees de agentes): nunca se versiona.
+.claude/

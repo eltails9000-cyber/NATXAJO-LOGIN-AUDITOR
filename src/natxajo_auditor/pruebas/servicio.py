@@ -13,11 +13,14 @@ confirmación y reautenticación. Leer resultados y exportar informes no lo son.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import os
+import sqlite3
 import ssl
 import threading
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from datetime import timedelta
 from pathlib import Path
 from typing import Final
 
@@ -28,7 +31,7 @@ from natxajo_auditor.core.contracts import (
     HTTP_TARGET_PERMISSION,
     OperationGate,
 )
-from natxajo_auditor.core.exceptions import AuthorizationError, ValidationError
+from natxajo_auditor.core.exceptions import AuthorizationError, StorageError, ValidationError
 from natxajo_auditor.core.utilities import Clock, atomic_write_bytes, sha256_bytes, to_iso
 from natxajo_auditor.pruebas.cliente import (
     CambioDnsError,
@@ -51,6 +54,7 @@ from natxajo_auditor.pruebas.modelo import (
     PROCEDURES,
     SUITES,
     Caso,
+    Credencial,
     CuentaSintetica,
     Formulario,
     Limites,
@@ -65,14 +69,70 @@ from natxajo_auditor.pruebas.repositorio import RepositorioPruebas
 from natxajo_auditor.storage.audit import AuditLog
 from natxajo_auditor.storage.database import Database
 
+LOG = logging.getLogger(__name__)
 MAX_HISTORIAL: Final = 200
 MAX_NOMBRE_INFORME: Final = 80
+# Una ejecución sin señal de vida durante este tiempo se considera interrumpida por otro proceso.
+ARRENDAMIENTO_SEGUNDOS: Final = 600
+# Cada cuánto renueva el arrendamiento el hilo de latido mientras la ejecución está en curso.
+ARRENDAMIENTO_LATIDO_SEGUNDOS: Final = 30.0
 # Texto de cada motivo de cierre, para explicar por qué un caso no llegó a registrarse.
 _TEXTO_MOTIVO: Final = {
     "cambio_dns": "cambio de dirección del objetivo",
     "cancelada_por_operador": "cancelación del operador",
     "fallo_tecnico": "fallo técnico",
 }
+
+
+# Ejecuciones que este proceso está ejecutando ahora. Es compartido por todas las instancias del
+# servicio, de modo que la recuperación nunca cierra una ejecución viva en otro hilo del mismo proceso.
+_EJECUCIONES_VIVAS: set[str] = set()
+_CERROJO_VIVAS = threading.Lock()
+
+
+class _Latido:
+    """Renueva el arrendamiento de una ejecución en un hilo propio, con su propia conexión.
+
+    Las conexiones SQLite solo se usan en el hilo que las creó, así que el hilo de latido abre la suya.
+    Escribe el instante en la base al empezar y después cada ARRENDAMIENTO_LATIDO_SEGUNDOS, hasta que
+    se detiene. Si una escritura falla, el error queda en `fallo` y se registra en el log: la ejecución
+    no se cancela por ello, pero el arrendamiento puede caducar y otro proceso recuperarla.
+    """
+
+    def __init__(self, ruta: Path, run_id: str, reloj: Clock) -> None:
+        self._ruta = ruta
+        self._run_id = run_id
+        self._reloj = reloj
+        self._parar = threading.Event()
+        self._hilo = threading.Thread(target=self._bucle, name=f"latido-{run_id}", daemon=True)
+        self.fallo: BaseException | None = None
+
+    def iniciar(self) -> None:
+        self._hilo.start()
+
+    def detener(self) -> None:
+        self._parar.set()
+        self._hilo.join()
+
+    def _bucle(self) -> None:
+        database = Database(self._ruta)
+        database.open()
+        repo = RepositorioPruebas(database)
+        try:
+            while True:
+                try:
+                    with database.transaction() as conexion:
+                        repo.renovar_arrendamiento(
+                            conexion, run_id=self._run_id, instante=to_iso(self._reloj())
+                        )
+                except (sqlite3.Error, StorageError) as exc:
+                    self.fallo = exc
+                    LOG.error("latido de la ejecución %s: %s", self._run_id, exc)
+                    return
+                if self._parar.wait(ARRENDAMIENTO_LATIDO_SEGUNDOS):
+                    return
+        finally:
+            database.close()
 
 
 class _Sumidero:
@@ -114,6 +174,18 @@ class _Sumidero:
         """Cada caso planificado tiene un resultado: los que no llegaron se registran como SKIPPED."""
         for caso in casos[self.emitidos :]:
             self(_resultado_no_registrado(caso, motivo))
+
+
+@dataclasses.dataclass(frozen=True)
+class _Plan:
+    """Plan validado: todo lo necesario para abrir una ejecución, sin haber abierto nada."""
+
+    origen: Origen
+    formulario: Formulario
+    limites: Limites
+    seleccion: list[CuentaSintetica]
+    credenciales: Mapping[str, Credencial]
+    casos: list[Caso]
 
 
 def _motivo_de_cierre(exc: BaseException, cancelacion: threading.Event) -> str:
@@ -171,7 +243,6 @@ class PruebasService:
         self._contexto_tls = contexto_tls
         self._cerrojo = threading.Lock()
         # Ejecuciones vivas en este proceso. La recuperación no las toca.
-        self._activas: set[str] = set()
 
     # ----- Objetivos permitidos -------------------------------------------------------------
 
@@ -300,11 +371,12 @@ class PruebasService:
         cuentas: Sequence[str],
         confirmed: bool,
         cancelacion: threading.Event | None = None,
+        al_abrir: Callable[[str], None] | None = None,
     ) -> dict[str, object]:
-        suites_que_componen(suite)
         return self._ejecutar(
             token,
             nombre=suite,
+            al_abrir=al_abrir,
             procedimiento=False,
             objetivo=objetivo,
             formulario_id=formulario_id,
@@ -323,13 +395,12 @@ class PruebasService:
         cuenta: str,
         confirmed: bool,
         cancelacion: threading.Event | None = None,
+        al_abrir: Callable[[str], None] | None = None,
     ) -> dict[str, object]:
-        if nombre not in PROCEDIMIENTOS:
-            opciones = ", ".join(sorted(PROCEDIMIENTOS))
-            raise ValidationError(f"procedimiento no conocido; use uno de: {opciones}")
         return self._ejecutar(
             token,
             nombre=nombre,
+            al_abrir=al_abrir,
             procedimiento=True,
             objetivo=objetivo,
             formulario_id=formulario_id,
@@ -349,12 +420,18 @@ class PruebasService:
         def operacion() -> list[dict[str, object]]:
             usuario = self._gate.username_for(token)
             with self._cerrojo:
-                vivas = set(self._activas)
+                vivas = set(_EJECUCIONES_VIVAS)
             recuperadas: list[dict[str, object]] = []
+            limite = to_iso(self._clock() - timedelta(seconds=ARRENDAMIENTO_SEGUNDOS))
             for run_id, solicitudes in self._repo.ejecuciones_en_curso():
                 if run_id in vivas:
                     continue
                 with self._db.transaction() as conexion:
+                    # El arrendamiento se lee dentro de la transacción de escritura: si otro proceso
+                    # lo renueva después de la lista, la ejecución sigue viva y no se cierra.
+                    renovada = self._repo.arrendamiento(conexion, run_id)
+                    if renovada is not None and renovada >= limite:
+                        continue
                     conteos = self._repo.conteo_resultados(conexion, run_id)
                     self._repo.cerrar_ejecucion(
                         conexion,
@@ -384,6 +461,49 @@ class PruebasService:
             return recuperadas
 
         return self._gate.run(token, HTTP_RUN_PERMISSION, operacion, confirmed=confirmed)
+
+    def validar_plan(
+        self,
+        token: str,
+        *,
+        tipo: str,
+        nombre: str,
+        objetivo: str,
+        formulario_id: str,
+        cuentas: Sequence[str],
+        confirmed: bool,
+    ) -> dict[str, object]:
+        """Valida un plan completo sin abrir ejecución ni enviar solicitudes.
+
+        El permiso, la confirmación y la reautenticación se comprueban antes que el contenido del
+        plan: quien no puede ejecutar no recibe ninguna información sobre si el plan sería válido.
+        Después se aplican las mismas reglas que una ejecución real. No resuelve DNS ni abre
+        conexiones: eso ocurre al iniciar la ejecución.
+        """
+        if tipo not in ("suite", "procedimiento"):
+            raise ValidationError("el tipo de plan debe ser «suite» o «procedimiento»")
+        self._gate.check(token, HTTP_RUN_PERMISSION, confirmed=confirmed)
+        plan = self._plan_validado(
+            procedimiento=tipo == "procedimiento",
+            nombre=nombre,
+            objetivo=objetivo,
+            formulario_id=formulario_id,
+            cuentas=cuentas,
+        )
+        return {
+            "origen": plan.origen.texto,
+            "formulario": plan.formulario.id,
+            "cuentas": [c.id for c in plan.seleccion],
+            "casos": len(plan.casos),
+        }
+
+    def comprobar_ejecucion(self, token: str, *, confirmed: bool) -> None:
+        """Comprueba permiso, confirmación y reautenticación de una ejecución sin iniciarla."""
+        self._gate.check(token, HTTP_RUN_PERMISSION, confirmed=confirmed)
+
+    def comprobar_objetivo(self, token: str, *, confirmed: bool) -> None:
+        """Comprueba permiso, confirmación y reautenticación de un alta de objetivo sin registrarlo."""
+        self._gate.check(token, HTTP_TARGET_PERMISSION, confirmed=confirmed)
 
     def historial(self, token: str, limite: int = 20) -> list[dict[str, object]]:
         if not 1 <= limite <= MAX_HISTORIAL:
@@ -496,6 +616,54 @@ class PruebasService:
 
     # ----- Internos -------------------------------------------------------------------------
 
+    def _plan_validado(
+        self,
+        *,
+        procedimiento: bool,
+        nombre: str,
+        objetivo: str,
+        formulario_id: str,
+        cuentas: Sequence[str],
+    ) -> _Plan:
+        """Aplica las reglas de un plan sin abrir ejecución. Lo usan la validación previa y la ejecución."""
+        if procedimiento:
+            if nombre not in PROCEDIMIENTOS:
+                opciones = ", ".join(sorted(PROCEDIMIENTOS))
+                raise ValidationError(f"procedimiento no conocido; use uno de: {opciones}")
+            if len(cuentas) != 1:
+                raise ValidationError("este procedimiento usa una sola cuenta")
+        else:
+            suites_que_componen(nombre)
+        origen = normalizar_origen(objetivo)
+        if not esta_permitido(origen, self._repo.objetivos_registrados()):
+            raise AuthorizationError("el objetivo no está registrado como permitido")
+        formulario = self._formulario(formulario_id)
+        limites = cargar_limites(self._config_dir)
+        seleccion = self._seleccion(cuentas, limites)
+        for cuenta in seleccion:
+            if self._repo.es_cuenta_de_plataforma(cuenta.usuario):
+                raise ValidationError(
+                    f"la cuenta '{cuenta.id}' coincide con una cuenta de la plataforma"
+                )
+        credenciales = resolver_credenciales(
+            seleccion, self._entorno, con_mfa=procedimiento and nombre == "mfa"
+        )
+        casos: list[Caso] = []
+        if not procedimiento:
+            casos = generar_casos(
+                nombre,
+                _con_marcador_mfa(formulario),
+                [(c.id, credenciales[c.id]) for c in seleccion],
+            )
+        return _Plan(
+            origen=origen,
+            formulario=formulario,
+            limites=limites,
+            seleccion=seleccion,
+            credenciales=credenciales,
+            casos=casos,
+        )
+
     def _ejecutar(
         self,
         token: str,
@@ -507,30 +675,23 @@ class PruebasService:
         cuentas: Sequence[str],
         confirmed: bool,
         cancelacion: threading.Event | None,
+        al_abrir: Callable[[str], None] | None = None,
     ) -> dict[str, object]:
         def operacion() -> dict[str, object]:
             usuario = self._gate.username_for(token)
-            origen = normalizar_origen(objetivo)
-            if not esta_permitido(origen, self._repo.objetivos_registrados()):
-                raise AuthorizationError("el objetivo no está registrado como permitido")
-            formulario = self._formulario(formulario_id)
-            limites = cargar_limites(self._config_dir)
-            seleccion = self._seleccion(cuentas, limites)
-            for cuenta in seleccion:
-                if self._repo.es_cuenta_de_plataforma(cuenta.usuario):
-                    raise ValidationError(
-                        f"la cuenta '{cuenta.id}' coincide con una cuenta de la plataforma"
-                    )
-            credenciales = resolver_credenciales(
-                seleccion, self._entorno, con_mfa=procedimiento and nombre == "mfa"
+            plan = self._plan_validado(
+                procedimiento=procedimiento,
+                nombre=nombre,
+                objetivo=objetivo,
+                formulario_id=formulario_id,
+                cuentas=cuentas,
             )
-            casos: list[Caso] = []
-            if not procedimiento:
-                casos = generar_casos(
-                    nombre,
-                    _con_marcador_mfa(formulario),
-                    [(c.id, credenciales[c.id]) for c in seleccion],
-                )
+            origen = plan.origen
+            formulario = plan.formulario
+            limites = plan.limites
+            seleccion = plan.seleccion
+            credenciales = plan.credenciales
+            casos = plan.casos
             # Un objetivo que no resuelve no es un plan válido: se comprueba antes de abrir nada.
             cliente = self._cliente(origen, limites)
             cliente.fijar_direcciones()
@@ -549,6 +710,8 @@ class PruebasService:
                     iniciado_en=iniciado,
                     casos=planificados,
                 )
+                # El arrendamiento va después de la ejecución: su fila referencia a la ejecución.
+                self._repo.renovar_arrendamiento(conexion, run_id=run_id, instante=iniciado)
                 self._audit.record(
                     "pruebas.ejecucion_iniciada",
                     {
@@ -561,8 +724,12 @@ class PruebasService:
                     conexion,
                     actor=usuario,
                 )
-            with self._cerrojo:
-                self._activas.add(run_id)
+            with _CERROJO_VIVAS:
+                _EJECUCIONES_VIVAS.add(run_id)
+            if al_abrir is not None:
+                al_abrir(run_id)
+            latido = _Latido(self._db.path, run_id, self._clock)
+            latido.iniciar()
             try:
                 presupuesto = Presupuesto(limites.max_solicitudes)
                 cancelacion_activa = cancelacion if cancelacion is not None else threading.Event()
@@ -596,8 +763,9 @@ class PruebasService:
                 self._cerrar(run_id, usuario, estado, presupuesto.usadas, motivo_final)
                 return self._ejecucion_o_error(run_id)
             finally:
-                with self._cerrojo:
-                    self._activas.discard(run_id)
+                latido.detener()
+                with _CERROJO_VIVAS:
+                    _EJECUCIONES_VIVAS.discard(run_id)
 
         return self._gate.run(
             token,

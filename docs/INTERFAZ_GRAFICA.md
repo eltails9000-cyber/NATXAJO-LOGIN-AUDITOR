@@ -44,6 +44,7 @@ que ya existía en el núcleo, con su mismo guardián de permisos, confirmación
 | Eventos | Catálogo de tipos de evento y ocurrencias recientes. |
 | Seguridad | Alertas y postura de la plataforma. |
 | Mantenimiento | Diagnóstico de ocho comprobaciones, exportación JSON y plan de limpieza de temporales. Aplicar la limpieza exige confirmación y reautenticación. |
+| Pruebas HTTP | Formularios, objetivos autorizados, suites y procedimientos, historial con detalle, informes y recuperación de ejecuciones interrumpidas. Cada ejecución corre en un trabajo en segundo plano con su propio núcleo; la página consulta su estado y permite cancelarlo. El administrador de formularios solo consulta y valida: los formularios se editan en `config/pruebas/formularios.json`. |
 | Configuración | Preferencias visuales e información del sistema. |
 
 ## Preferencias

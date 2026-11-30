@@ -180,6 +180,13 @@ def construir_parser() -> argparse.ArgumentParser:
         [comunes, informe],
     )
     arbol.hoja(
+        ("requests", "recover"),
+        "cierra las ejecuciones que una interrupción dejó en curso, sin borrar sus resultados",
+        c.solicitudes_recuperar,
+        [comunes],
+        critico=True,
+    )
+    arbol.hoja(
         ("reports", "generate"),
         "genera el informe de una ejecución en JSON, CSV, HTML y TXT",
         c.informes_generar,

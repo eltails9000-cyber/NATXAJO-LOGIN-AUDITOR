@@ -62,6 +62,6 @@ if (-not (Test-Path -LiteralPath $Entry -PathType Leaf)) {
     exit 1
 }
 
-Write-Host "Python $($Interpreter.Version) ($($Interpreter.Exe))"
+[Console]::Error.WriteLine("Python $($Interpreter.Version) ($($Interpreter.Exe))")
 & $Interpreter.Exe @($Interpreter.Prefix) $Entry @args
 exit $LASTEXITCODE

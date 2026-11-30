@@ -1,3 +1,4 @@
-# CLI `natxajo` desde PowerShell 5.1 o 7: reenvía los argumentos a main.py, en la carpeta de este archivo.
-& python (Join-Path $PSScriptRoot 'main.py') @args
+﻿# NATXAJO desde PowerShell 5.1 o 7. Delega en launcher.ps1 (mismo interprete y misma salida).
+# Los argumentos se reenvian tal cual; el codigo de salida es el de main.py.
+& (Join-Path $PSScriptRoot 'launcher.ps1') @args
 exit $LASTEXITCODE
