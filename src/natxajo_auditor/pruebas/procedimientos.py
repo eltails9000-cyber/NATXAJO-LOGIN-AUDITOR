@@ -615,7 +615,7 @@ def _max_age(valor: str | None) -> int | None:
 
 def _motivo_hsts(valor: str | None, https: bool, edad: int | None) -> str:
     if not https:
-        return "HSTS solo tiene efecto sobre HTTPS; el objetivo no usa HTTPS"
+        return "el objetivo no usa HTTPS: no puede enviar HSTS y el tráfico no está cifrado"
     if valor is None:
         return "Strict-Transport-Security ausente"
     if edad is None:
