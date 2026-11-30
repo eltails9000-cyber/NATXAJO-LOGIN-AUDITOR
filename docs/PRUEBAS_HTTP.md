@@ -20,7 +20,7 @@ Lo que hace:
 - Mide el tiempo de cada petición y registra el código HTTP.
 - Guarda cada ejecución y sus resultados en la base de datos, y exporta informes verificables.
 
-Lo que **no** hace (ver la última sección): no sigue redirecciones, no prueba TLS ni cabeceras, no
+Lo que **no** hace (ver la última sección): no sigue redirecciones, no usa una CA propia para TLS, no
 genera contraseñas candidatas, no hace fuerza bruta ni credential stuffing, y no lee contraseñas
 desde ficheros de configuración.
 
@@ -147,8 +147,12 @@ o cambian la lista de objetivos: exigen `--confirmar` y reautenticación con la 
 | `security rate-limit test` | Intentos incorrectos hasta observar bloqueo (con tope) | sí |
 | `security csrf test` | Envío sin token, con token incorrecto y con token válido | sí |
 | `security response-check` | Misma respuesta para cuenta existente e inexistente | sí |
+| `security headers` | Cabeceras de la página de login: CSP, nosniff, encuadre, Referrer-Policy y HSTS (solo con HTTPS) | sí |
+| `security tls` | Certificado verificado con el almacén del sistema, protocolo TLS y días hasta su caducidad (solo HTTPS) | sí |
+| `security timing` | Mediana de cinco muestras: cuenta existente frente a inexistente | sí |
 | `requests history [--limite N]` | Ejecuciones registradas | |
 | `requests inspect [--run ID]` | Resultados de una ejecución (por defecto, la última cerrada) | |
+| `requests recover` | Cierra como `cancelada` las ejecuciones cuyo arrendamiento lleva más de 10 min sin renovarse. No borra resultados | sí |
 | `reports generate [--run ID]` | Informe en JSON, CSV, HTML y TXT | |
 | `reports export --format json\|csv\|html\|txt [--run ID]` | Informe en un formato | |
 | `reports verify` | Compara cada informe exportado con su huella registrada | |
@@ -189,8 +193,8 @@ o confirmación denegada; `4` error técnico, ejecución cancelada o interrupci�
   la salida: pulsarlo otra vez solo vuelve a pedir la cancelación. Fuera de una ejecución, Ctrl+C
   interrumpe la CLI con código 4.
 - **Ejecución registrada**: se abre (con su evento de auditoría) antes de la primera petición y se
-  cierra con sus resultados. Si el proceso se detiene a mitad, la ejecución queda sin cerrar (ver
-  pendientes).
+  cierra con sus resultados. Si el proceso se detiene a mitad, la ejecución queda abierta hasta que `requests recover`
+  la cierre como `cancelada`; los resultados ya guardados se conservan.
 - **Plan validado antes de empezar**: objetivo, formulario, cuentas, variables de entorno y límites
   se comprueban antes de abrir la ejecución. Un plan no válido no deja rastro en la base de datos.
 
@@ -238,7 +242,8 @@ para comprobar que el motor clasifica cada comportamiento como debe.
 
 - No sigue redirecciones. Cada petición la decide el motor, de modo que nunca se contacta un host no
   registrado.
-- No prueba TLS (certificados, versiones, cifrados) ni cabeceras HTTP. Son pruebas de otra etapa.
+- No usa una CA propia: TLS verifica contra el almacén de confianza del sistema. Un laboratorio con
+  CA interna dará FAIL en `security tls` hasta que se añada esa opción.
 - No genera contraseñas candidatas a partir de nombres, fechas, datos personales ni datos de
   personas reales. Las matrices usan valores fijos de prueba: la contraseña incorrecta es siempre la misma
   cadena (`clave-incorrecta-sintetica-0001`) y no se varía.
@@ -249,24 +254,28 @@ para comprobar que el motor clasifica cada comportamiento como debe.
 
 ## Pendiente
 
-Declarado, no implementado en esta etapa:
+Declarado y no resuelto en esta rama:
 
-- **Windows no verificado**: los comandos `natxajo.cmd` y `natxajo.ps1` y la CLI no se han ejecutado
-  en PowerShell 5.1, PowerShell 7 ni CMD. La salida depende de la codificación de la consola.
-- **Interfaz gráfica**: la GUI no ofrece todavía las operaciones de pruebas. La CLI y el servicio
-  comparten el motor y las reglas de autorización; la integración con la GUI queda pendiente.
-- **Menú de la terminal**: no hay opciones de pruebas en el menú interactivo.
-- **Interrupción forzada**: Ctrl+C solo pide la cancelación y no fuerza la salida. Si el proceso queda
-  bloqueado fuera de una petición, hay que cerrarlo desde fuera.
-- **Recuperación tras un fallo a mitad**: una ejecución interrumpida por la caída del proceso queda
-  sin cerrar, y no hay comando de recuperación.
-- **Exportación no atómica**: el archivo se escribe antes de registrar su huella. Un fallo entre
-  ambos pasos puede dejar un archivo sin registro.
-- **DNS**: el origen se comprueba por texto, sin resolver el host. Un nombre que cambie de dirección
-  (DNS rebinding) no se detecta.
-- **MFA real**: el segundo factor usa un código de prueba configurado en el entorno. No hay
-  generación TOTP ni integración con un proveedor real.
-- **Ámbito por empresa**: las ejecuciones son de la plataforma. No hay aislamiento de objetivos ni
-  de ejecuciones por empresa.
-- **Especificación alternativa**: la especificación `771fc6bf` también se titula etapa 5 (plugins,
-  motor de anomalías, sesiones, informes y mantenimiento). No se ha aplicado.
+- **Validación en Windows**: la CI (`.github/workflows/windows.yml`) ejecuta la suite en `windows-latest`
+  con PowerShell 5.1, PowerShell 7 y CMD. No se ha ejecutado desde este entorno, así que la compatibilidad
+  con Windows no está verificada. Riesgos conocidos: pruebas que dependen de permisos POSIX (modo 0600 de
+  la clave de firma, `tests/test_informes.py`) y de enlaces simbólicos (`tests/test_mantenimiento.py`,
+  `tests/test_auditoria_motor.py`, `tests/test_plugin_package.py`).
+- **Windows Terminal y la terminal de VS Code**: no se han probado.
+- **PATH**: `scripts/instalar-natxajo.ps1` instala el comando con `pip --user` y define `NATXAJO_HOME`, pero
+  no añade la carpeta de scripts al PATH. Si `natxajo` no aparece en una ventana nueva, hay que añadirla a mano.
+- **CA propia para TLS**: `security tls` usa solo el almacén de confianza del sistema. Un laboratorio con CA
+  interna dará FAIL hasta que se añada esa opción.
+- **Direcciones públicas**: el registro de objetivos con confirmación es la lista permitida. El motor no
+  rechaza por sí mismo una dirección pública. Es una decisión pendiente.
+- **Progreso en la GUI**: la página consulta el estado del trabajo por sondeo. No hay flujo continuo. La CLI y
+  la terminal muestran el resultado al terminar.
+- **Administrador de formularios en la GUI**: solo consulta y valida. Los formularios se editan en
+  `config/pruebas/formularios.json`.
+- **Interrupción forzada**: Ctrl+C solo pide la cancelación y no fuerza la salida. Si el proceso queda bloqueado
+  fuera de una petición, hay que cerrarlo desde fuera.
+- **MFA real**: el segundo factor usa un código de prueba configurado en el entorno. No hay generación TOTP ni
+  integración con un proveedor real.
+- **Ámbito por empresa**: las ejecuciones son de la plataforma. No hay aislamiento de objetivos ni de ejecuciones
+  por empresa.
+- **Especificación alternativa**: la especificación `771fc6bf`, también titulada etapa 5, no se ha aplicado.

@@ -153,10 +153,20 @@ Estos límites vienen del documento maestro y no se relajan:
 - **Auditoría.** Eventos `pruebas.objetivo_registrado`, `pruebas.ejecucion_iniciada`,
   `pruebas.ejecucion_terminada` y `pruebas.informe_exportado`, sin secretos.
 
+- **Resolución DNS fijada.** Las conexiones van siempre a una dirección fijada al inicio de la ejecución.
+  Antes de cada petición se vuelve a resolver el nombre; si ninguna dirección coincide con las fijadas, la
+  ejecución se detiene (`CambioDnsError`). Un fallo transitorio de resolución solo afecta a esa petición.
+- **Arrendamiento y recuperación.** Cada ejecución renueva su arrendamiento cada 30 s. `requests recover`
+  solo cierra las ejecuciones cuyo arrendamiento lleva más de 10 min sin renovarse, con confirmación y
+  reautenticación. Las cierra como `cancelada` con motivo `interrumpida_recuperada` y deja un evento; no
+  borra resultados.
+- **Cabeceras, TLS y tiempos.** Solo leen respuestas del objetivo registrado. `security timing` compara
+  medianas de cinco muestras por caso.
+
 ## Qué NO está implementado
 
-- **Pruebas de TLS y de cabeceras HTTP.** No existen. Las pruebas HTTP y de formularios de la etapa 5
-  solo operan contra objetivos registrados (ver la sección anterior).
+- **TLS.** `security tls` verifica el certificado contra el almacén de confianza del sistema. No hay CA
+  propia configurable. Las cabeceras, el TLS y los tiempos solo se comprueban en objetivos registrados.
 - **Instalación y habilitación de plugins desde la terminal.** No existen: solo se hacen por la API.
   La cuarentena, la actualización y la reversión sí se pueden hacer desde la terminal (opciones 29 a
   33).

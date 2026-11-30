@@ -2,6 +2,23 @@
 
 ## [Sin publicar]
 
+- Etapa 5.1: integración completa y preparación para Windows (sin validar en Windows).
+  - Controles HTTP: `security headers` (CSP, nosniff, encuadre, Referrer-Policy y HSTS solo con HTTPS),
+    `security tls` (certificado con el almacén del sistema, protocolo y días hasta la caducidad) y
+    `security timing` (medianas de cinco muestras). Son críticas y exigen `--confirmar`.
+  - Fiabilidad: cada resultado se guarda al producirse. `requests recover` cierra las ejecuciones con
+    arrendamiento caducado como `cancelada` (motivo `interrumpida_recuperada`, evento
+    `pruebas.ejecucion_recuperada`) sin borrar datos. El DNS se fija al inicio y la ejecución se detiene si
+    el nombre deja de apuntar a esas direcciones (`CambioDnsError`).
+  - Terminal: submenú de pruebas HTTP con confirmación, reautenticación, historial y recuperación.
+  - GUI: página «Pruebas HTTP» con trabajos en segundo plano, cada uno con su propio núcleo. La página
+    consulta el estado y permite cancelar.
+  - CLI: el comando usa `NATXAJO_HOME`. Si no está definida, solo acepta el directorio actual cuando es la
+    raíz del proyecto; en otro caso falla con un mensaje. Los planes se validan antes de abrir un trabajo.
+  - Windows: `natxajo.cmd` y `natxajo.ps1` delegan en `launcher.ps1`. `scripts/instalar-natxajo.ps1`
+    (instalar, actualizar, desinstalar, estado) conserva los datos. CI `windows.yml` con PowerShell 5.1,
+    PowerShell 7 y CMD. Nada de esto se ha ejecutado en Windows.
+  - Pruebas de equivalencia: CLI, terminal y GUI con el mismo plan y el mismo laboratorio.
 - Etapa 5: motor de pruebas HTTP y formularios (rama `etapa-5-motor-http`).
   - CLI `natxajo` (y `python main.py <grupo>`): `forms`, `auth`, `security`, `requests`, `reports`,
     `test`, `targets` y `accounts`. Lanzadores `natxajo.cmd` y `natxajo.ps1`, sin ejecutar en Windows.
@@ -19,8 +36,8 @@
   - Cambios de expectativa, no ocultaciones: la migración esperada pasa de 13 a 14 en
     `tests/test_storage.py`, `tests/test_migrations_stage2.py`, `tests/test_migraciones_etapa4.py` y
     `tests/test_migracion_11.py`; la arquitectura admite el paquete `pruebas`.
-  - Pendiente: pruebas de TLS y cabeceras; GUI y terminal sin operaciones de pruebas; Windows sin
-    verificar; recuperación de ejecuciones interrumpidas. Detalle en `docs/PRUEBAS_HTTP.md`.
+  - Pendiente: validación en Windows (la CI está configurada y no se ha ejecutado aquí) y CA propia
+    para TLS. Detalle en `docs/PRUEBAS_HTTP.md`.
 - Etapa 4.1: endurecimiento posterior a la fusión de la etapa 4 (rama
   `etapa-4-1-endurecimiento`).
   - Sesiones: visitantes anónimos (256) y sesiones autenticadas (64) tienen límites separados. Con

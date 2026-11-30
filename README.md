@@ -1,7 +1,7 @@
 # NATXAJO-LOGIN-AUDITOR
 Professional Windows authentication security auditing tool built with Python and PowerShell. Includes login form analysis, controlled authentication testing, password policy evaluation, rate-limit auditing and security reports.
 
-> La descripción anterior es el alcance objetivo del proyecto. Hoy están implementados el núcleo, la configuración, las versiones, los módulos, la verificación de plugins, el control de acceso, un motor de auditoría que evalúa configuraciones declaradas sin conexión, los informes, el mantenimiento básico y un motor de pruebas HTTP y de formularios que solo opera contra objetivos registrados (etapa 5). No hay pruebas de TLS ni de cabeceras HTTP (ver `docs/IMPLEMENTATION_STATUS.md`).
+> La descripción anterior es el alcance objetivo del proyecto. Hoy están implementados el núcleo, la configuración, las versiones, los módulos, la verificación de plugins, el control de acceso, un motor de auditoría que evalúa configuraciones declaradas sin conexión, los informes, el mantenimiento básico y un motor de pruebas HTTP y de formularios que solo opera contra objetivos registrados (etapa 5). Las pruebas HTTP incluyen cabeceras, TLS, cookies y tiempos (ver `docs/IMPLEMENTATION_STATUS.md`).
 
 Solo debe usarse sobre sistemas propios o con autorización verificable por escrito. No incluye fuerza bruta, credential stuffing, adivinación de contraseñas, evasión de controles ni recolección de credenciales reales. Ver `docs/seguridad.md`.
 
@@ -51,7 +51,8 @@ python main.py requests inspect --usuario admin
 ```
 
 En Windows, `natxajo.cmd` y `.\natxajo.ps1` aceptan los mismos argumentos. Todavía no se han ejecutado
-en Windows.
+en Windows. La CI de GitHub (`.github/workflows/windows.yml`) las ejecuta en `windows-latest`
+con PowerShell 5.1, PowerShell 7 y CMD; su resultado todavía no se ha comprobado.
 
 ## Pruebas
 
@@ -92,6 +93,9 @@ Etapa 4: motor de auditoría sin conexión (17 reglas, perfiles y evaluaciones i
 
 Etapa 5: motor de pruebas HTTP y formularios contra objetivos registrados, con cuentas sintéticas
 tomadas del entorno, resultados PASS, FAIL, BLOCKED, ERROR y SKIPPED, y la CLI `natxajo` (grupos
-`forms`, `auth`, `security`, `requests`, `reports`, `test`, `targets` y `accounts`).
+`forms`, `auth`, `security`, `requests`, `reports`, `test`, `targets` y `accounts`). La etapa 5.1 añade
+las cabeceras, TLS, tiempos y la recuperación de ejecuciones interrumpidas, además del submenú de la terminal
+y la página de la GUI.
 
-Pendiente: ejecución de módulos y plugins, instalación y habilitación de plugins desde la terminal, gestión de permisos desde la terminal, restauración de copias desde la terminal, automatización, pruebas de TLS y de cabeceras HTTP, pruebas HTTP desde la interfaz gráfica y la terminal, e interfaz de escritorio. No se declaran como disponibles hasta que tengan pruebas.
+Pendiente: ejecución de módulos y plugins, instalación y habilitación de plugins desde la terminal, gestión de permisos desde la terminal, restauración de copias desde la terminal, automatización, validación en Windows de las pruebas HTTP (PowerShell 5.1, PowerShell 7, CMD, Windows Terminal y la terminal de
+VS Code), la CA propia para TLS e interfaz de escritorio. No se declaran como disponibles hasta que tengan pruebas.
