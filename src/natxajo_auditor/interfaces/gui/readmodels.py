@@ -416,6 +416,11 @@ class ReadModels:
         _require_platform(self.viewer(token))
         return {"controles": self._kernel.pruebas.validar(token, formulario)}
 
+    def pruebas_formulario(self, token: str, formulario: str) -> dict[str, object]:
+        """Detalle completo de un formulario, con la misma forma que acepta el editor."""
+        _require_platform(self.viewer(token))
+        return {"formulario": self._kernel.pruebas.formulario(token, formulario)}
+
     def pruebas_ejecucion(self, token: str, run_id: str) -> dict[str, object]:
         _require_platform(self.viewer(token))
         return self._kernel.pruebas.inspeccionar(token, run_id)

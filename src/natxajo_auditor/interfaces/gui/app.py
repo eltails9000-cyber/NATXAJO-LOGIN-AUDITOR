@@ -49,6 +49,7 @@ from natxajo_auditor.interfaces.gui.http_security import (
     int_field,
     json_response,
     new_secret,
+    object_field,
     parse_json_body,
     read_cookie,
     reject_unknown,
@@ -222,6 +223,14 @@ class GuiApp:
                     ),
                 )
             ),
+            ("GET", "/api/pruebas/formulario"): Route(
+                lambda c: self._reads.pruebas_formulario(
+                    c.token(),
+                    _solo_campos(
+                        c.params, frozenset({"id"}), text_field(c.params, "id", maximum=40)
+                    ),
+                )
+            ),
             ("GET", "/api/pruebas/trabajo"): Route(self._job_state),
             ("POST", "/api/pruebas/trabajo/cancelar"): Route(self._job_cancel),
             ("POST", "/api/acciones/pruebas/objetivo"): Route(self._target_register),
@@ -229,6 +238,8 @@ class GuiApp:
             ("POST", "/api/acciones/pruebas/exportar"): Route(self._export_test_report),
             ("POST", "/api/acciones/pruebas/verificar"): Route(self._verify_test_reports),
             ("POST", "/api/acciones/pruebas/recuperar"): Route(self._recover_test_runs),
+            ("POST", "/api/acciones/pruebas/formulario/previsualizar"): Route(self._form_preview),
+            ("POST", "/api/acciones/pruebas/formulario/guardar"): Route(self._form_save),
         }
 
     def handle(self, request: Request) -> Response:
@@ -570,6 +581,21 @@ class GuiApp:
         cancelado = self._trabajos.cancelar(text_field(ctx.params, "id", maximum=64), usuario)
         return {"cancelacion_pedida": cancelado}
 
+    def _form_preview(self, ctx: Context) -> dict[str, object]:
+        reject_unknown(ctx.params, frozenset({"formulario"}))
+        return self._actions.previsualizar_formulario(
+            ctx.token(), object_field(ctx.params, "formulario")
+        )
+
+    def _form_save(self, ctx: Context) -> dict[str, object]:
+        reject_unknown(ctx.params, _CAMPOS_FORMULARIO_GUARDAR)
+        return self._actions.guardar_formulario(
+            ctx.token(),
+            object_field(ctx.params, "formulario"),
+            modo=_choice(ctx.params, "modo", ("crear", "editar")),
+            confirmed=flag_field(ctx.params, "confirmado"),
+        )
+
     def _target_register(self, ctx: Context) -> dict[str, object]:
         reject_unknown(ctx.params, _CAMPOS_OBJETIVO)
         return self._actions.registrar_objetivo(
@@ -644,6 +670,9 @@ def _lista_textos(params: dict[str, object], key: str, *, maximo: int, longitud:
             raise GuiError(422, "validacion", f"Valor no válido en {key}")
         valores.append(elemento.strip())
     return valores
+
+
+_CAMPOS_FORMULARIO_GUARDAR = frozenset({"formulario", "modo", "confirmado"})
 
 
 def _choice(params: dict[str, object], key: str, allowed: tuple[str, ...]) -> str:

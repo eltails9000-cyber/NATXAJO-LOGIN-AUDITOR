@@ -1261,7 +1261,7 @@
         const historial = N.el("div", { class: "columna" });
         return [
           N.el("div", { class: "rejilla" },
-            N.panel({ titulo: "Formularios", sub: "Definidos en la configuración de pruebas", sinRelleno: true, cuerpo: vistaFormularios(datos) }),
+            N.panel({ titulo: "Formularios", sub: "Definidos en la configuración de pruebas", sinRelleno: true, cuerpo: vistaFormularios(ctx, datos) }),
             N.panel({ titulo: "Objetivos autorizados", sub: "Solo se prueban orígenes registrados", cuerpo: vistaObjetivos(ctx, datos) })),
           N.panel({ titulo: "Ejecutar una prueba", sub: "Acción crítica: pide confirmación y reautenticación", cuerpo: vistaEjecutar(ctx, datos, progreso) }),
           N.panel({ titulo: "Progreso y resultados", sub: "Se actualiza mientras la prueba se ejecuta", cuerpo: progreso }),
@@ -1288,7 +1288,7 @@
     });
   }
 
-  function vistaFormularios(datos) {
+  function vistaFormularios(ctx, datos) {
     const elegido = N.el("select", { id: "validar-formulario" }, datos.formularios.map((f) => opcion(f.id, f.id)));
     const resultado = N.el("div", { class: "columna", role: "status" });
     const validar = async () => {
@@ -1310,8 +1310,14 @@
         if (!esSesionCaducada(fallo)) N.pintar(resultado, [N.alerta("peligro", fallo.message)]);
       }
     };
+    const elegidoEditar = N.el("select", { id: "editar-formulario" }, datos.formularios.map((f) => opcion(f.id, f.id)));
+    const editor = N.el("div", { class: "filtros" },
+      N.el("button", { class: "btn btn-primario", type: "button", text: "Nuevo formulario", onclick: () => N.editorFormulario.abrir({ modo: "crear", alGuardar: ctx.refrescar }) }),
+      N.el("div", { class: "campo" }, N.el("label", { for: "editar-formulario", text: "Formulario a editar" }), elegidoEditar),
+      N.el("button", { class: "btn", type: "button", text: "Abrir editor", onclick: () => N.editorFormulario.abrir({ modo: "editar", id: elegidoEditar.value, alGuardar: ctx.refrescar }) }));
     return N.el("div", { class: "columna" },
       tablaFormularios(datos),
+      editor,
       N.el("div", { class: "filtros" },
         N.el("div", { class: "campo" }, N.el("label", { for: "validar-formulario", text: "Validar sin enviar peticiones" }), elegido),
         N.el("button", { class: "btn", type: "button", text: "Validar", onclick: validar })),

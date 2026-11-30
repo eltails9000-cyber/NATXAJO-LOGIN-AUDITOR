@@ -34,6 +34,7 @@ STATIC_TYPES: dict[str, str] = {
     "components.js": "text/javascript; charset=utf-8",
     "pages.js": "text/javascript; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
+    "formularios.js": "text/javascript; charset=utf-8",
 }
 
 
@@ -182,6 +183,14 @@ def flag_field(params: Mapping[str, object], key: str) -> bool:
     if not isinstance(value, bool):
         raise GuiError(422, "validacion", f"El campo {key} debe ser verdadero o falso")
     return value
+
+
+def object_field(params: Mapping[str, object], key: str) -> dict[str, object]:
+    """Objeto JSON anidado. Su contenido lo valida el servicio con las mismas reglas que el archivo."""
+    valor = params.get(key)
+    if not isinstance(valor, dict):
+        raise GuiError(422, "validacion", f"'{key}' debe ser un objeto")
+    return valor
 
 
 def int_field(params: Mapping[str, object], key: str, allowed: tuple[int, ...]) -> int:
