@@ -95,7 +95,7 @@ Etapa 5: motor de pruebas HTTP y formularios contra objetivos registrados, con c
 tomadas del entorno, resultados PASS, FAIL, BLOCKED, ERROR y SKIPPED, y la CLI `natxajo` (grupos
 `forms`, `auth`, `security`, `requests`, `reports`, `test`, `targets` y `accounts`). La etapa 5.1 añade
 las cabeceras, TLS, tiempos y la recuperación de ejecuciones interrumpidas, además del submenú de la terminal
-y la página de la GUI.
+y la página de la GUI, autoridades propias para TLS, política de destinos con excepciones autorizadas, el editor de formularios y el PATH del usuario en el instalador de Windows (sin validar en Windows).
 
 Pendiente: ejecución de módulos y plugins, instalación y habilitación de plugins desde la terminal, gestión de permisos desde la terminal, restauración de copias desde la terminal, automatización, validación en Windows de las pruebas HTTP (PowerShell 5.1, PowerShell 7, CMD, Windows Terminal y la terminal de
-VS Code), la CA propia para TLS e interfaz de escritorio. No se declaran como disponibles hasta que tengan pruebas.
+VS Code), las excepciones de destino en la terminal y la GUI, e interfaz de escritorio. No se declaran como disponibles hasta que tengan pruebas.

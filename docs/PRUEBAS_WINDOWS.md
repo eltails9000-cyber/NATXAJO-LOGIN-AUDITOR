@@ -276,7 +276,7 @@ Pruebas manuales pendientes en Windows. No se han ejecutado todavía.
 - [ ] `config\interfaz.json` con un valor no válido no impide arrancar y muestra un aviso.
 - [ ] El menú lateral se abre y se cierra con el botón de menú en una ventana estrecha.
 
-## 9. Motor HTTP, terminal, GUI y CI en Windows (etapa 5.1)
+## 9. Motor HTTP, PATH, terminal, GUI y CI en Windows (etapas 5 y 5.1)
 
 No ejecutado. Estas comprobaciones necesitan un equipo Windows o el runner `windows-latest`.
 
@@ -284,11 +284,16 @@ No ejecutado. Estas comprobaciones necesitan un equipo Windows o el runner `wind
 - [ ] `natxajo.cmd forms list` desde CMD, desde otra carpeta, con la ruta completa del archivo.
 - [ ] `natxajo.ps1 forms list` en Windows PowerShell 5.1.
 - [ ] `natxajo.ps1 forms list` en PowerShell 7.
-- [ ] `security headers` y `security tls` contra un laboratorio local: HTTP da FAIL en HSTS y HTTPS con certificado
-      autofirmado da FAIL en TLS.
+- [ ] `security headers` y `security tls` contra un laboratorio local: HTTP da FAIL en HSTS, y HTTPS con certificado
+      autofirmado da FAIL en TLS con la causa «autofirmado».
+- [ ] Con `autoridades.json` apuntando a la CA del laboratorio, `security tls` da PASS y lo indica.
 - [ ] Ctrl+C durante una suite: la ejecución queda `cancelada` y lo ya evaluado se conserva.
-- [ ] `scripts\instalar-natxajo.ps1 -Accion instalar`, después `estado`, `actualizar` y `desinstalar`: los datos
-      de `config`, `storage` y `reports` no cambian.
-- [ ] Tras instalar, `natxajo` aparece en una ventana nueva solo si su carpeta de scripts está en el PATH.
+- [ ] `scripts\instalar-natxajo.ps1 -Accion instalar`, después `estado`, `actualizar` y `desinstalar`: los datos de
+      `config`, `storage` y `reports` no cambian.
+- [ ] PATH del usuario: tras `instalar`, `natxajo` funciona en una ventana nueva desde cualquier carpeta.
+- [ ] PATH del usuario: una segunda `instalar` no duplica la entrada.
+- [ ] PATH del usuario: `desinstalar` quita solo la entrada añadida y deja intactas las demás.
+- [ ] PATH del usuario: el tipo del valor `Path` del usuario (REG_EXPAND_SZ) se conserva tras escribirlo.
 - [ ] Windows Terminal y la terminal de VS Code: `python main.py` abre el menú y el submenú de pruebas HTTP.
+- [ ] Editor de formularios en el navegador de Windows: crear, previsualizar y guardar un formulario.
 - [ ] Riesgos conocidos: permisos POSIX (modo 0600 de la clave de firma) y enlaces simbólicos en tres pruebas.

@@ -2,6 +2,22 @@
 
 ## [Sin publicar]
 
+- Etapa 5.1, cierre: autoridades propias para TLS, política de destinos, editor de formularios y PATH de usuario en Windows.
+  - TLS: `config/pruebas/autoridades.json` asocia un origen `https` con un PEM. Solo se usa para ese origen. Sin el
+    archivo, el almacén del sistema. Una configuración inválida impide la ejecución. Causas de error TLS en castellano y
+    `security tls` indica el almacén usado.
+  - Política de destinos: bucle local y privadas sin excepción; públicas y espacio compartido requieren excepción; multicast,
+    reservadas, enlace local y no especificadas nunca. Se evalúa al registrar, antes de cada ejecución y en cada petición.
+  - Excepciones: `targets add --excepcion-publica MOTIVO` y `targets allow-public ORIGEN --motivo MOTIVO`, con confirmación.
+    Migración 17 (`http_public_exceptions`, inmutable). Evento `pruebas.excepcion_publica_autorizada`.
+  - Editor de formularios (GUI): crear y editar con validación del parser del motor, vista previa sin envío, copia previa
+    `formularios.json.<fecha>.bak`, escritura atómica y comprobación de cambios concurrentes. Acción crítica con permiso
+    `pruebas:nucleo:formulario:administrar`. Evento `pruebas.formulario_guardado`. Solo en la GUI.
+  - El detalle de un formulario incluye el marcador del segundo factor.
+  - Instalador de Windows: el PATH se modifica solo en el ámbito de usuario, sin duplicados, y la desinstalación quita solo
+    la entrada que añadió el propio script. Sin validar en Windows.
+  - Cambio de texto: el error de un bloque `mfa` en un formulario de otro tipo indica lo que está mal.
+  - Pendiente: validación en Windows, excepciones en la terminal y la GUI, MFA de prueba sin TOTP, ámbito por empresa.
 - Etapa 5.1: integración completa y preparación para Windows (sin validar en Windows).
   - Controles HTTP: `security headers` (CSP, nosniff, encuadre, Referrer-Policy y HSTS solo con HTTPS),
     `security tls` (certificado con el almacén del sistema, protocolo y días hasta la caducidad) y

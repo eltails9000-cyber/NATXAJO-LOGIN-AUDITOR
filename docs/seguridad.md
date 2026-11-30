@@ -163,10 +163,14 @@ Estos límites vienen del documento maestro y no se relajan:
 - **Cabeceras, TLS y tiempos.** Solo leen respuestas del objetivo registrado. `security timing` compara
   medianas de cinco muestras por caso.
 
+- **Política de destinos.** Solo se prueban direcciones de bucle local y privadas. Las públicas y de espacio compartido requieren una excepción autorizada con motivo, registrada en una tabla inmutable. Las multicast, reservadas, de enlace local y no especificadas nunca se admiten. La política se evalúa al registrar, antes de cada ejecución y en cada petición, así que un cambio de DNS no la salta.
+- **Autoridades propias.** Una autoridad solo se usa para su origen. Una configuración inválida impide la ejecución; nunca se degrada a una verificación más débil.
+- **Editor de formularios.** Lo que se guarda se valida con el parser del motor. Antes de reemplazar el archivo se guarda una copia, la escritura es atómica y se comprueba que el archivo no cambió justo antes. Guardar es una acción crítica. La vista previa no envía nada.
+- **PATH de usuario en Windows.** El instalador solo modifica el PATH del usuario, nunca el del sistema, y solo quita la entrada que él mismo añadió. Sin validar en Windows.
+
 ## Qué NO está implementado
 
-- **TLS.** `security tls` verifica el certificado contra el almacén de confianza del sistema. No hay CA
-  propia configurable. Las cabeceras, el TLS y los tiempos solo se comprueban en objetivos registrados.
+- **TLS.** `security tls` verifica contra el almacén de confianza del sistema, o contra la autoridad propia configurada para un origen concreto (`autoridades.json`). Nunca se desactiva la verificación. Las cabeceras, el TLS y los tiempos solo se comprueban en objetivos registrados.
 - **Instalación y habilitación de plugins desde la terminal.** No existen: solo se hacen por la API.
   La cuarentena, la actualización y la reversión sí se pueden hacer desde la terminal (opciones 29 a
   33).

@@ -35,7 +35,7 @@ aparece en el documento maestro.
 | 6 | Plugins: firma, integridad, editores, catálogo, revisión y ciclo de vida | PARCIAL |
 | 7 | Seguridad, RBAC, sesiones, guardián, multiempresa, instalador y bus de eventos (etapa 2) | PARCIAL |
 | 8 | Motor de automatización | PENDIENTE |
-| 9 | Motor de auditoría defensiva: evaluación sin conexión (etapa 4). Pruebas HTTP, de formularios, de cabeceras, TLS y de tiempos contra objetivos registrados (etapas 5 y 5.1). Validación en Windows pendiente | PARCIAL |
+| 9 | Motor de auditoría defensiva: evaluación sin conexión (etapa 4). Pruebas HTTP, de formularios, de cabeceras, TLS (con autoridad propia opcional), de tiempos y editor de formularios contra objetivos registrados (etapas 5 y 5.1). Política de destinos con excepciones autorizadas. Validación en Windows pendiente | PARCIAL |
 | 10 | Aplicación de escritorio y terminal avanzada | PENDIENTE |
 | 11 | Diagnósticos, informes y analítica: informes JSON, CSV, HTML y TXT con verificación (etapa 4). Analítica pendiente | PARCIAL |
 | 12 | Mantenimiento, actualizaciones y recuperación: diagnóstico, limpieza de temporales y comprobación de migraciones (etapa 4). Restauración desde la terminal y actualizaciones pendientes | PARCIAL |
@@ -304,32 +304,31 @@ Verificación final de la rama: 498 pruebas recogidas; 497 aprobadas, 0 fallidas
 errores; `ruff format --check .` sin cambios pendientes (131 archivos); `mypy --strict src` sin errores
 (79 archivos).
 
-## Etapa 5 y 5.1: motor de pruebas HTTP y formularios (CÓDIGO EN LINUX; WINDOWS NO VERIFICADO)
+## Etapa 5 y 5.1: motor de pruebas HTTP, formularios y cierre (CÓDIGO EN LINUX; WINDOWS NO VERIFICADO)
 
-Rama `etapa-5-motor-http`, desde `main` (`add4b42`). Sin fusionar. Uso, configuración y límites:
-`docs/PRUEBAS_HTTP.md`. Controles de seguridad: `docs/seguridad.md`, sección de la etapa 5.
+Rama `etapa-5-1-cierre`, desde `main` (`86a4252`, que incluye la PR #9). Uso, configuración y límites: `docs/PRUEBAS_HTTP.md`.
+Controles de seguridad: `docs/seguridad.md`, sección de la etapa 5.
 
 Verificado en Linux:
 
 - **Motor.** Suites de formulario, credenciales, cuentas sintéticas, MFA, cookies, límite de frecuencia, CSRF,
-  consistencia de respuestas, cabeceras de seguridad, TLS (almacén de confianza del sistema) y tiempos.
-  Resultados PASS, FAIL, BLOCKED, ERROR y SKIPPED.
-- **Fiabilidad.** Cada resultado se guarda al producirse. Recuperación de ejecuciones interrumpidas con
-  confirmación y arrendamiento de 10 min. DNS fijado al inicio, con comprobación antes de cada petición.
-  Exportación atómica con verificación de integridad por SHA-256.
-- **Interfaces.** CLI `natxajo` con 26 comandos, submenú de pruebas HTTP en la terminal y página «Pruebas HTTP»
-  en la GUI, con trabajos en segundo plano. Pruebas de equivalencia de CLI, terminal y GUI con el mismo plan y
-  el mismo laboratorio.
-- **Windows (preparado, no ejecutado).** `natxajo.cmd` y `natxajo.ps1` delegan en `launcher.ps1`.
-  `scripts/instalar-natxajo.ps1` instala, actualiza, desinstala y muestra el estado sin borrar datos. CI en
-  `.github/workflows/windows.yml` con `windows-latest` y PowerShell 5.1, PowerShell 7 y CMD.
+  consistencia de respuestas, cabeceras de seguridad, TLS y tiempos. Resultados PASS, FAIL, BLOCKED, ERROR y SKIPPED.
+- **TLS con autoridad propia.** `config/pruebas/autoridades.json` asocia un origen `https` con un PEM. Sin el archivo,
+  el almacén del sistema. Configuración inválida: la ejecución no empieza.
+- **Política de destinos.** Solo bucle local y privadas sin excepción. Las públicas requieren excepción con motivo,
+  registrada una vez (migración 17, inmutable). La política se aplica al registrar, antes de cada ejecución y en cada petición.
+- **Fiabilidad.** Cada resultado se guarda al producirse. Recuperación de ejecuciones interrumpidas con confirmación
+  y arrendamiento de 10 min. DNS fijado al inicio y comprobado antes de cada petición. Exportación atómica con SHA-256.
+- **Interfaces.** CLI `natxajo` (26 comandos y las excepciones de destino), submenú de pruebas HTTP en la terminal y página
+  «Pruebas HTTP» en la GUI, con trabajos en segundo plano y editor de formularios. Pruebas de equivalencia de CLI, terminal y GUI.
+- **Editor de formularios (GUI).** Crear y editar, validar con el parser del motor, vista previa sin envío, guardado con
+  copia previa, escritura atómica y comprobación de cambios concurrentes. Acción crítica. Verificado también en Chromium.
+- **Windows (preparado, no ejecutado).** `natxajo.cmd` y `natxajo.ps1` delegan en `launcher.ps1`. El instalador gestiona el PATH
+  del usuario sin duplicados y conserva los datos. CI en `.github/workflows/windows.yml` con `windows-latest` y
+  PowerShell 5.1, PowerShell 7 y CMD.
 
-Última ejecución en la rama: 961 aprobadas, 0 fallidas y 3 omitidas (las tres requieren PowerShell).
-Ruff, formato, mypy estricto y `node --check` sin errores.
-
-Pendiente (detalle en `docs/PRUEBAS_HTTP.md`): validación en Windows, Windows Terminal y la terminal de VS Code,
-la carpeta de scripts en el PATH, CA propia para TLS, política de direcciones públicas, progreso por sondeo en
-la GUI, administrador de formularios solo de consulta, MFA de prueba sin TOTP, ámbito por empresa, y la
+Pendiente (detalle en `docs/PRUEBAS_HTTP.md`): validación en Windows (CI y PATH), Windows Terminal y la terminal de VS Code,
+excepciones en la terminal y la GUI, progreso por sondeo en la GUI, MFA de prueba sin TOTP, ámbito por empresa, y la
 especificación `771fc6bf` no aplicada.
 
 ## Auditoría posterior a la etapa 2
