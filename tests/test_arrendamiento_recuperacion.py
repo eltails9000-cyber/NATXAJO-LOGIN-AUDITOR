@@ -205,7 +205,7 @@ def test_la_migracion_del_arrendamiento_se_revierte_y_se_vuelve_a_aplicar(
     kernel, _ = mundo
     base = kernel.services.fetch(DATABASE)
 
-    assert rollback_migrations(base, 15) == [16]
+    assert rollback_migrations(base, 15) == [17, 16]
     assert base.fetchall("SELECT name FROM sqlite_master WHERE name = 'http_run_leases'") == []
     apply_migrations(base)
     assert base.fetchall("SELECT name FROM sqlite_master WHERE name = 'http_run_leases'")

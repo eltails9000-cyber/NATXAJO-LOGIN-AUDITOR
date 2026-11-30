@@ -634,11 +634,15 @@ def verificar_tls(
         informe = contexto.informe_tls()
     except (Detenida, FalloTecnico) as exc:
         return [interrupcion(formulario, "tls-interrumpido", cuenta, exc)]
-    motivo = (
-        "certificado verificado con la autoridad de confianza"
-        if informe.verificado
-        else (informe.motivo or "certificado no verificado")
-    )
+    if informe.verificado:
+        almacen = (
+            "con la autoridad propia configurada"
+            if informe.autoridad == "autoridad_propia"
+            else "con el almacén de confianza del sistema"
+        )
+        motivo = f"certificado verificado {almacen}"
+    else:
+        motivo = informe.motivo or "certificado no verificado"
     resultados: list[ResultadoCaso] = []
     anotar(
         contexto,

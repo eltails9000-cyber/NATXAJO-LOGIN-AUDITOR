@@ -42,6 +42,26 @@ class RepositorioPruebas:
         """Las cuentas de la plataforma nunca se usan como cuentas sintéticas de prueba."""
         return bool(self._db.fetchall("SELECT 1 FROM accounts WHERE username = ?", (usuario,)))
 
+    def registrar_excepcion_publica(
+        self,
+        conexion: sqlite3.Connection,
+        origen: str,
+        motivo: str,
+        usuario: str,
+        momento: str,
+    ) -> None:
+        """Excepción para un objetivo con direcciones públicas. Solo se inserta una vez por origen."""
+        conexion.execute(
+            "INSERT INTO http_public_exceptions (origin, reason, authorized_by, authorized_at) "
+            "VALUES (?, ?, ?, ?)",
+            (origen, motivo, usuario, momento),
+        )
+
+    def tiene_excepcion_publica(self, origen: str) -> bool:
+        return bool(
+            self._db.fetchall("SELECT 1 FROM http_public_exceptions WHERE origin = ?", (origen,))
+        )
+
     def registrar_objetivo(
         self,
         conexion: sqlite3.Connection,

@@ -27,6 +27,7 @@ from urllib.parse import urlencode
 from natxajo_auditor.core.exceptions import ServiceError, ValidationError
 from natxajo_auditor.pruebas.modelo import RUTA
 from natxajo_auditor.pruebas.objetivos import Origen
+from natxajo_auditor.pruebas.politica import PoliticaDestinoError
 
 MAX_CUERPO_BYTES: Final = 262_144
 USER_AGENT: Final = "NATXAJO-LOGIN-AUDITOR/pruebas"
@@ -43,6 +44,8 @@ CABECERAS_DE_SEGURIDAD: Final = frozenset(
 _METODOS: Final = frozenset({"GET", "POST"})
 
 Resolver = Callable[[str, int], frozenset[str]]
+# Política de destinos: lanza PoliticaDestinoError si las direcciones no son admisibles.
+Politica = Callable[[frozenset[str]], None]
 
 
 class CambioDnsError(ServiceError):
@@ -88,6 +91,8 @@ class InformeTls:
     cifrado: str | None
     dias_restantes: int | None
     motivo: str | None
+    # Almacén usado para verificar: "autoridad_propia" o "almacen_sistema".
+    autoridad: str | None = None
 
     @property
     def verificado(self) -> bool:
@@ -146,11 +151,13 @@ class ClienteHttp:
         *,
         resolver: Resolver = resolver_del_sistema,
         contexto_tls: ssl.SSLContext | None = None,
+        politica: Politica | None = None,
     ) -> None:
         self._origen = origen
         self._timeout = timeout_s
         self._resolver = resolver
         self._contexto_tls = contexto_tls
+        self._politica = politica
         self._direcciones: frozenset[str] | None = None
 
     @property
@@ -173,6 +180,8 @@ class ClienteHttp:
             ) from None
         if not direcciones:
             raise ValidationError("el objetivo no resuelve a ninguna dirección")
+        if self._politica is not None:
+            self._politica(direcciones)
         self._direcciones = direcciones
         return direcciones
 
@@ -255,6 +264,7 @@ class ClienteHttp:
                 None, None, None, "el nombre del objetivo no resuelve en este momento"
             )
         contexto = self._contexto_tls or ssl.create_default_context()
+        fuente = "autoridad_propia" if self._contexto_tls is not None else "almacen_sistema"
         try:
             with (
                 socket.create_connection((direccion, self._origen.puerto), self._timeout) as crudo,
@@ -265,15 +275,16 @@ class ClienteHttp:
                 cifrado = datos_cifrado[0] if datos_cifrado else None
                 certificado = canal.getpeercert() or {}
         except ssl.SSLCertVerificationError as exc:
-            detalle = exc.verify_message or exc.reason or "verificación fallida"
-            return InformeTls(None, None, None, f"certificado no verificable ({detalle})")
+            return InformeTls(
+                None, None, None, f"certificado no verificado: {_causa_tls(exc)}", fuente
+            )
         except ssl.SSLError as exc:
             return InformeTls(None, None, None, f"error TLS ({exc.reason or type(exc).__name__})")
         except (OSError, TimeoutError) as exc:
             return InformeTls(None, None, None, f"error de conexión ({type(exc).__name__})")
         expira = certificado.get("notAfter")
         dias = _dias_hasta(expira, ahora) if isinstance(expira, str) else None
-        return InformeTls(protocolo, cifrado, dias, None)
+        return InformeTls(protocolo, cifrado, dias, None, fuente)
 
     def _direccion_vigilada(self) -> str | None:
         """Dirección a la que conectar, o None si el nombre no resuelve en este momento.
@@ -285,6 +296,13 @@ class ClienteHttp:
             actuales = self._resolver(self._origen.host, self._origen.puerto)
         except OSError:
             return None
+        if self._politica is not None:
+            # Antes de comparar con las fijadas: una resolución que ya no cumple la política detiene la
+            # ejecución aunque comparta alguna dirección con las fijadas.
+            try:
+                self._politica(actuales)
+            except PoliticaDestinoError as exc:
+                raise CambioDnsError(f"la política de destinos ya no se cumple: {exc}") from exc
         if actuales.isdisjoint(fijadas):
             raise CambioDnsError(
                 "el nombre del objetivo apunta a otra dirección durante la ejecución"
@@ -320,6 +338,22 @@ def _cabeceras_de_seguridad(cabeceras: Sequence[tuple[str, str]]) -> tuple[tuple
         for nombre, valor in cabeceras
         if nombre.lower() in CABECERAS_DE_SEGURIDAD
     )
+
+
+def _causa_tls(exc: ssl.SSLCertVerificationError) -> str:
+    """Causa legible de un fallo de verificación. El texto de OpenSSL es inglés y se traduce aquí."""
+    mensaje = (exc.verify_message or exc.reason or "").lower()
+    if "expired" in mensaje:
+        return "certificado caducado"
+    if "not yet valid" in mensaje:
+        return "certificado todavía no válido"
+    if "self-signed" in mensaje or "self signed" in mensaje:
+        return "certificado autofirmado: no lo emite la autoridad de confianza"
+    if "unable to get local issuer" in mensaje or "unable to verify" in mensaje:
+        return "autoridad emisora desconocida para el almacén de confianza"
+    if "hostname mismatch" in mensaje or "ip address mismatch" in mensaje:
+        return "el nombre o la dirección del certificado no coinciden con el objetivo"
+    return "verificación fallida"
 
 
 def _dias_hasta(fecha: str, ahora: float | None) -> int:

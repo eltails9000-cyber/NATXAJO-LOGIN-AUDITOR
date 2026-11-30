@@ -1440,3 +1440,10 @@ table.tabla {
     display: none;
   }
 }
+
+/* Editor de formularios de prueba */
+.seccion { border: 1px solid var(--borde); border-radius: 8px; padding: 12px; margin: 0; }
+.seccion legend { padding: 0 6px; font-weight: 600; }
+.casilla { display: flex; align-items: center; gap: 8px; }
+.codigo { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85em; background: var(--fondo);
+  border: 1px solid var(--borde); border-radius: 6px; padding: 12px; max-height: 320px; overflow: auto; }

@@ -48,6 +48,8 @@ MODULE_EXECUTE_PERMISSION = "modulos:nucleo:modulo:ejecutar"
 # Pruebas HTTP de autenticación. Registrar un objetivo y ejecutar pruebas activas son críticos:
 # exigen confirmación y reautenticación. Leer resultados y exportar informes no lo son.
 HTTP_TARGET_PERMISSION = "pruebas:nucleo:objetivo:administrar"
+# Crear o editar formularios de prueba: cambia la configuración que el motor envía. Crítico.
+HTTP_FORM_PERMISSION = "pruebas:nucleo:formulario:administrar"
 HTTP_RUN_PERMISSION = "pruebas:nucleo:ejecucion:ejecutar"
 HTTP_READ_PERMISSION = "pruebas:nucleo:resultado:leer"
 HTTP_EXPORT_PERMISSION = "pruebas:nucleo:informe:escribir"

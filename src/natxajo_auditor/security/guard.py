@@ -23,6 +23,7 @@ from natxajo_auditor.core.contracts import (
     CLEANUP_PERMISSION,
     CONFIGURATION_RESTORE_PERMISSION,
     EVENT_REQUEUE_PERMISSION,
+    HTTP_FORM_PERMISSION,
     HTTP_RUN_PERMISSION,
     HTTP_TARGET_PERMISSION,
     PLUGIN_QUARANTINE_RELEASE_PERMISSION,
@@ -61,6 +62,7 @@ CRITICAL_PERMISSIONS: frozenset[str] = frozenset(
         PLUGIN_QUARANTINE_RELEASE_PERMISSION,
         # Pruebas activas contra un servidor autorizado: exigen confirmación y reautenticación.
         HTTP_TARGET_PERMISSION,
+        HTTP_FORM_PERMISSION,
         HTTP_RUN_PERMISSION,
     }
 )

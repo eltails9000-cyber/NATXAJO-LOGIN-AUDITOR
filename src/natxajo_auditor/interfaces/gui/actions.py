@@ -81,6 +81,14 @@ class Actions:
         pruebas.comprobar_objetivo(token, confirmed=confirmed)
         return pruebas.registrar_objetivo(token, origen, confirmed=confirmed)
 
+    def previsualizar_formulario(self, token: str, datos: dict[str, object]) -> dict[str, object]:
+        return self._kernel.pruebas.previsualizar_formulario(token, datos)
+
+    def guardar_formulario(
+        self, token: str, datos: dict[str, object], *, modo: str, confirmed: bool
+    ) -> dict[str, object]:
+        return self._kernel.pruebas.guardar_formulario(token, datos, modo=modo, confirmed=confirmed)
+
     def iniciar_ejecucion(
         self,
         token: str,

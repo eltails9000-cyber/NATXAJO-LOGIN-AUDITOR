@@ -26,6 +26,7 @@ from typing import Final
 
 from natxajo_auditor.core.contracts import (
     HTTP_EXPORT_PERMISSION,
+    HTTP_FORM_PERMISSION,
     HTTP_READ_PERMISSION,
     HTTP_RUN_PERMISSION,
     HTTP_TARGET_PERMISSION,
@@ -33,6 +34,8 @@ from natxajo_auditor.core.contracts import (
 )
 from natxajo_auditor.core.exceptions import AuthorizationError, StorageError, ValidationError
 from natxajo_auditor.core.utilities import Clock, atomic_write_bytes, sha256_bytes, to_iso
+from natxajo_auditor.pruebas import editor
+from natxajo_auditor.pruebas.autoridades import cargar_autoridades, contexto_para
 from natxajo_auditor.pruebas.cliente import (
     CambioDnsError,
     ClienteHttp,
@@ -45,6 +48,7 @@ from natxajo_auditor.pruebas.esquema import (
     cargar_cuentas,
     cargar_formularios,
     cargar_limites,
+    formulario_desde_datos,
 )
 from natxajo_auditor.pruebas.informes import FORMATOS, renderizar
 from natxajo_auditor.pruebas.matrices import generar_casos, suites_que_componen
@@ -64,6 +68,7 @@ from natxajo_auditor.pruebas.modelo import (
 )
 from natxajo_auditor.pruebas.motor import Contexto, Presupuesto, ejecutar_casos
 from natxajo_auditor.pruebas.objetivos import Origen, esta_permitido, normalizar_origen
+from natxajo_auditor.pruebas.politica import evaluar
 from natxajo_auditor.pruebas.procedimientos import PROCEDIMIENTOS
 from natxajo_auditor.pruebas.repositorio import RepositorioPruebas
 from natxajo_auditor.storage.audit import AuditLog
@@ -246,19 +251,90 @@ class PruebasService:
 
     # ----- Objetivos permitidos -------------------------------------------------------------
 
-    def registrar_objetivo(self, token: str, origen: str, *, confirmed: bool) -> dict[str, object]:
+    def registrar_objetivo(
+        self,
+        token: str,
+        origen: str,
+        *,
+        confirmed: bool,
+        excepcion_publica: str | None = None,
+    ) -> dict[str, object]:
+        """Registra un origen como objetivo. Un destino con direcciones públicas exige una excepción."""
+
         def operacion() -> dict[str, object]:
             usuario = self._gate.username_for(token)
-            normalizado = normalizar_origen(origen).texto
+            origen_normalizado = normalizar_origen(origen)
+            normalizado = origen_normalizado.texto
+            motivo = None if excepcion_publica is None else _motivo_excepcion(excepcion_publica)
+            direcciones = self._resolver_objetivo(origen_normalizado)
+            if direcciones is not None:
+                # Si el nombre no resuelve todavía, el registro se acepta: la política se aplica antes de
+                # cada ejecución, cuando la resolución es la que de verdad se usa.
+                evaluar(direcciones, excepcion_publica=motivo is not None)
             momento = to_iso(self._clock())
             with self._db.transaction() as conexion:
                 self._repo.registrar_objetivo(conexion, normalizado, usuario, momento)
                 self._audit.record(
                     "pruebas.objetivo_registrado", {"origen": normalizado}, conexion, actor=usuario
                 )
-            return {"origen": normalizado, "registrado_en": momento, "registrado_por": usuario}
+                if motivo is not None:
+                    self._repo.registrar_excepcion_publica(
+                        conexion, normalizado, motivo, usuario, momento
+                    )
+                    self._audit.record(
+                        "pruebas.excepcion_publica_autorizada",
+                        {"origen": normalizado, "motivo": motivo},
+                        conexion,
+                        actor=usuario,
+                    )
+            return {
+                "origen": normalizado,
+                "registrado_en": momento,
+                "registrado_por": usuario,
+                "excepcion_publica": motivo is not None,
+            }
 
         return self._gate.run(token, HTTP_TARGET_PERMISSION, operacion, confirmed=confirmed)
+
+    def autorizar_excepcion_publica(
+        self, token: str, origen: str, motivo: str, *, confirmed: bool
+    ) -> dict[str, object]:
+        """Autoriza una excepción para un objetivo ya registrado que apunta a direcciones públicas."""
+
+        def operacion() -> dict[str, object]:
+            usuario = self._gate.username_for(token)
+            normalizado = normalizar_origen(origen).texto
+            if normalizado not in self._repo.objetivos_registrados():
+                raise ValidationError("el objetivo no está registrado")
+            if self._repo.tiene_excepcion_publica(normalizado):
+                raise ValidationError("el objetivo ya tiene una excepción autorizada")
+            texto = _motivo_excepcion(motivo)
+            momento = to_iso(self._clock())
+            with self._db.transaction() as conexion:
+                self._repo.registrar_excepcion_publica(
+                    conexion, normalizado, texto, usuario, momento
+                )
+                self._audit.record(
+                    "pruebas.excepcion_publica_autorizada",
+                    {"origen": normalizado, "motivo": texto},
+                    conexion,
+                    actor=usuario,
+                )
+            return {
+                "origen": normalizado,
+                "motivo": texto,
+                "autorizado_por": usuario,
+                "autorizado_en": momento,
+            }
+
+        return self._gate.run(token, HTTP_TARGET_PERMISSION, operacion, confirmed=confirmed)
+
+    def _resolver_objetivo(self, origen: Origen) -> frozenset[str] | None:
+        """Direcciones del origen en este momento, o None si el nombre no resuelve."""
+        try:
+            return self._resolver(origen.host, origen.puerto)
+        except OSError:
+            return None
 
     def objetivos(self, token: str) -> list[dict[str, object]]:
         return self._gate.run(token, HTTP_READ_PERMISSION, self._repo.objetivos)
@@ -277,6 +353,46 @@ class PruebasService:
             HTTP_READ_PERMISSION,
             lambda: _detalle_formulario(self._formulario(formulario_id)),
         )
+
+    def previsualizar_formulario(
+        self, token: str, datos: Mapping[str, object]
+    ) -> dict[str, object]:
+        """Describe las solicitudes que enviaría un formulario sin enviar ninguna."""
+
+        def operacion() -> dict[str, object]:
+            return editor.previsualizar(formulario_desde_datos(datos, "formulario"))
+
+        return self._gate.run(token, HTTP_READ_PERMISSION, operacion)
+
+    def guardar_formulario(
+        self, token: str, datos: Mapping[str, object], *, modo: str, confirmed: bool
+    ) -> dict[str, object]:
+        """Crea o edita un formulario. Copia el archivo anterior y deja un evento de auditoría."""
+
+        def operacion() -> dict[str, object]:
+            usuario = self._gate.username_for(token)
+            resultado = editor.guardar(self._config_dir, datos, modo)
+            with self._db.transaction() as conexion:
+                self._audit.record(
+                    "pruebas.formulario_guardado",
+                    {
+                        "formulario": resultado.formulario_id,
+                        "accion": resultado.accion,
+                        "respaldo": resultado.respaldo or "",
+                        "huella_anterior": resultado.huella_anterior,
+                        "huella_nueva": resultado.huella_nueva,
+                    },
+                    conexion,
+                    actor=usuario,
+                )
+            return {
+                "formulario": resultado.formulario_id,
+                "accion": resultado.accion,
+                "respaldo": resultado.respaldo,
+                "huella": resultado.huella_nueva,
+            }
+
+        return self._gate.run(token, HTTP_FORM_PERMISSION, operacion, confirmed=confirmed)
 
     def politica(self, token: str, formulario_id: str) -> dict[str, object]:
         def operacion() -> dict[str, object]:
@@ -775,12 +891,23 @@ class PruebasService:
         )
 
     def _cliente(self, origen: Origen, limites: Limites) -> ClienteHttp:
+        # Una configuración de autoridades inválida lanza ValidationError antes de abrir la ejecución.
+        autoridad = contexto_para(origen.texto, cargar_autoridades(self._config_dir))
         return ClienteHttp(
             origen,
             limites.timeout_s,
             resolver=self._resolver,
-            contexto_tls=self._contexto_tls,
+            contexto_tls=autoridad if autoridad is not None else self._contexto_tls,
+            politica=self._politica_de(origen),
         )
+
+    def _politica_de(self, origen: Origen) -> Callable[[frozenset[str]], None]:
+        excepcion = self._repo.tiene_excepcion_publica(origen.texto)
+
+        def politica(direcciones: frozenset[str]) -> None:
+            evaluar(direcciones, excepcion_publica=excepcion)
+
+        return politica
 
     def _cerrar(
         self,
@@ -894,7 +1021,11 @@ def _detalle_formulario(formulario: Formulario) -> dict[str, object]:
         else {"campo": formulario.csrf.campo, "pagina": formulario.csrf.pagina},
         "mfa": None
         if formulario.mfa is None
-        else {"campo": formulario.mfa.campo, "ruta": formulario.mfa.ruta},
+        else {
+            "campo": formulario.mfa.campo,
+            "ruta": formulario.mfa.ruta,
+            "marcador": formulario.mfa.marcador,
+        },
         "respuesta": {
             "exito": list(formulario.reglas.exito),
             "fallo": list(formulario.reglas.fallo),
@@ -910,3 +1041,11 @@ def _control(nombre: str, cumple: bool, detalle: str) -> dict[str, object]:
 
 def _no_aplica(nombre: str, detalle: str) -> dict[str, object]:
     return {"control": nombre, "estado": "SKIPPED", "detalle": detalle}
+
+
+def _motivo_excepcion(texto: str) -> str:
+    """Motivo de una excepción pública: obligatorio, entre 10 y 300 caracteres, sin saltos de línea."""
+    limpio = texto.strip()
+    if not 10 <= len(limpio) <= 300 or any(ord(ch) < 32 for ch in limpio):
+        raise ValidationError("el motivo de la excepción debe tener entre 10 y 300 caracteres")
+    return limpio

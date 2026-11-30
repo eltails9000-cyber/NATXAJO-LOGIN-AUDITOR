@@ -20,7 +20,7 @@ Lo que hace:
 - Mide el tiempo de cada petición y registra el código HTTP.
 - Guarda cada ejecución y sus resultados en la base de datos, y exporta informes verificables.
 
-Lo que **no** hace (ver la última sección): no sigue redirecciones, no usa una CA propia para TLS, no
+Lo que **no** hace (ver la última sección): no sigue redirecciones, no desactiva la verificación TLS, no
 genera contraseñas candidatas, no hace fuerza bruta ni credential stuffing, y no lee contraseñas
 desde ficheros de configuración.
 
@@ -121,6 +121,27 @@ límites toman sus valores por defecto.
 
 Un valor fuera de rango es un error de configuración que nombra el campo.
 
+### Autoridades propias para TLS (`autoridades.json`)
+
+Opcional. Sirve para laboratorios que usan una autoridad interna. Sin este archivo, `security tls` verifica
+contra el almacén de confianza del sistema.
+
+```json
+{
+  "version": 1,
+  "autoridades": [
+    {"origen": "https://127.0.0.1:8443", "archivo": "ca-laboratorio.pem"}
+  ]
+}
+```
+
+- `origen`: origen `https` canónico. La autoridad se usa solo para ese origen; el resto sigue usando el almacén del sistema.
+- `archivo`: nombre simple dentro de `config/pruebas/` (sin rutas), en PEM. Puede contener la cadena de la autoridad.
+- La verificación de cadena y de nombre sigue activa. No hay ninguna opción para desactivarla.
+- Una configuración inválida impide la ejecución: origen `http`, archivo inexistente o no PEM, o un origen repetido. Nunca se cae a una verificación menos estricta.
+- Los errores TLS dan su causa en castellano: certificado caducado, todavía no válido, autofirmado, autoridad desconocida o nombre que no coincide.
+- `security tls` indica si usó la autoridad propia o el almacén del sistema.
+
 ### Objetivos y cuentas por línea de comandos
 
 ```text
@@ -158,7 +179,8 @@ o cambian la lista de objetivos: exigen `--confirmar` y reautenticación con la 
 | `reports verify` | Compara cada informe exportado con su huella registrada | |
 | `test suites list` | Suites y procedimientos | |
 | `test suites run <suite>` | Ejecuta cualquier suite (por ejemplo, `login-validation`) | sí |
-| `targets list` / `targets add <origen>` | Objetivos permitidos | `add` sí |
+| `targets list` / `targets add <origen> [--excepcion-publica MOTIVO]` | Objetivos permitidos. `add` exige confirmación; con `--excepcion-publica` autoriza además direcciones públicas | `add` sí |
+| `targets allow-public <origen> --motivo MOTIVO` | Autoriza direcciones públicas para un objetivo ya registrado | sí |
 | `accounts list` | Cuentas sintéticas y si sus variables están definidas | |
 
 Opciones comunes: `--formulario <id>` (por defecto `login`, o `mfa` en `auth mfa test`),
@@ -238,12 +260,70 @@ exigido o permisivo, bloqueo tras varios fallos, mensajes que revelan si una cue
 500, latencia y cookies con o sin HttpOnly. Las pruebas de integración lo usan
 para comprobar que el motor clasifica cada comportamiento como debe.
 
+## Política de destinos y excepciones
+
+Un objetivo solo se prueba si sus direcciones están dentro de la política:
+
+| Clase de dirección | Tratamiento |
+|---|---|
+| Bucle local (`127.0.0.0/8`, `::1`) y redes privadas (RFC 1918, ULA) | Admitidas sin excepción. |
+| Públicas y espacio compartido (`100.64.0.0/10`) | Requieren excepción autorizada. |
+| Multicast, reservadas, enlace local y no especificadas | No se admiten nunca. |
+
+La política se evalúa al registrar el objetivo (si el nombre ya resuelve), antes de cada ejecución y en cada
+petición, sobre la resolución de ese momento. Si el nombre pasa a apuntar a una dirección que la política no
+admite, la ejecución se detiene aunque comparta alguna dirección con las fijadas al inicio.
+
+Una excepción autoriza direcciones públicas para un objetivo concreto. Las direcciones no admitidas siguen rechazadas.
+
+```text
+natxajo targets add https://ejemplo.example --excepcion-publica "Laboratorio contratado, ticket 1234" --confirmar
+natxajo targets allow-public https://ejemplo.example --motivo "Laboratorio contratado, ticket 1234" --confirmar
+```
+
+- El motivo es obligatorio: entre 10 y 300 caracteres, sin saltos de línea.
+- Se registra una sola vez por objetivo, con quién la autorizó y cuándo, en `http_public_exceptions`. Esa tabla es inmutable: no se modifica ni se borra.
+- Deja el evento `pruebas.excepcion_publica_autorizada`.
+- La terminal y la GUI todavía no ofrecen las excepciones; solo la CLI.
+
+## Editor de formularios (GUI)
+
+En la página «Pruebas HTTP», el panel Formularios permite crear un formulario («Nuevo formulario») o editar uno existente («Abrir editor»).
+
+- **Campos:** identificador, tipo, ruta, nombres de los campos de identidad y de contraseña, longitudes mínima y máxima, y campos obligatorios.
+- **Obligatorio:** se expresa como longitud mínima mayor que cero, igual que en el formato existente. No hay ninguna clave nueva.
+- **Campos adicionales:** valores fijos que se envían con cada solicitud. Máximo 10.
+- **Token CSRF** y, para el tipo MFA, **segundo factor** con su marcador.
+- **Respuestas esperadas:** textos de éxito, de fallo y de bloqueo, y la ruta de login.
+- **Vista previa:** muestra la solicitud que se enviaría y cuántos casos genera cada suite. No envía nada y no muestra contraseñas.
+- **Guardar:** es una acción crítica (confirmación y reautenticación). Antes de reemplazar `formularios.json` se guarda una copia con fecha en `config/pruebas/` (`formularios.json.<fecha>.bak`). La escritura es atómica. El archivo completo debe volver a cargarse con el mismo parser que usa el motor, así que nunca queda guardado algo que el motor no pueda leer.
+
+Límites conocidos:
+
+- Los demás formularios no cambian: se conservan tal cual estaban en el archivo. No hay ninguna operación para eliminar formularios.
+- La comprobación de que el archivo no cambió justo antes de reemplazarlo reduce, pero no elimina, la ventana entre la lectura y el reemplazo. No hay bloqueo entre procesos.
+- Las copias se acumulan en `config/pruebas/`. No se borran automáticamente.
+- Solo en la GUI. La CLI y la terminal no crean ni editan formularios.
+- Permiso: `pruebas:nucleo:formulario:administrar` (crítico). Evento: `pruebas.formulario_guardado`, con el formulario, la acción, la copia previa y las huellas SHA-256 antes y después. No incluye el contenido.
+
+## Instalación en Windows y PATH
+
+`scripts/instalar-natxajo.ps1` funciona con Windows PowerShell 5.1 y PowerShell 7:
+
+- `-Accion instalar`: instala el comando `natxajo` con pip (modo editable) y define `NATXAJO_HOME`. Añade la carpeta de scripts de pip al PATH **del usuario** si allí está `natxajo.exe`.
+- `-Accion actualizar`: hace `git pull --ff-only` si la carpeta es un repositorio, reinstala y comprueba el PATH.
+- `-Accion desinstalar`: quita el comando, `NATXAJO_HOME` y solo la entrada del PATH que el propio script añadió. Los datos (`config`, `storage`, `reports`) se conservan.
+- `-Accion estado`: muestra el intérprete, la variable, el PATH y las carpetas de datos.
+
+El script no modifica el PATH del sistema ni pide permisos de administrador. No duplica entradas: compara expandiendo variables de entorno y sin distinguir mayúsculas. Conserva las entradas que ya existían.
+
+**Sin validar en Windows.** Ver la sección 9 de `docs/PRUEBAS_WINDOWS.md`.
+
 ## Qué NO hace
 
 - No sigue redirecciones. Cada petición la decide el motor, de modo que nunca se contacta un host no
   registrado.
-- No usa una CA propia: TLS verifica contra el almacén de confianza del sistema. Un laboratorio con
-  CA interna dará FAIL en `security tls` hasta que se añada esa opción.
+- No usa una autoridad distinta del almacén del sistema salvo la configurada en `autoridades.json` para un origen concreto.
 - No genera contraseñas candidatas a partir de nombres, fechas, datos personales ni datos de
   personas reales. Las matrices usan valores fijos de prueba: la contraseña incorrecta es siempre la misma
   cadena (`clave-incorrecta-sintetica-0001`) y no se varía.
@@ -256,26 +336,12 @@ para comprobar que el motor clasifica cada comportamiento como debe.
 
 Declarado y no resuelto en esta rama:
 
-- **Validación en Windows**: la CI (`.github/workflows/windows.yml`) ejecuta la suite en `windows-latest`
-  con PowerShell 5.1, PowerShell 7 y CMD. No se ha ejecutado desde este entorno, así que la compatibilidad
-  con Windows no está verificada. Riesgos conocidos: pruebas que dependen de permisos POSIX (modo 0600 de
-  la clave de firma, `tests/test_informes.py`) y de enlaces simbólicos (`tests/test_mantenimiento.py`,
-  `tests/test_auditoria_motor.py`, `tests/test_plugin_package.py`).
+- **Validación en Windows**: la CI (`.github/workflows/windows.yml`) ejecuta la suite en `windows-latest` con PowerShell 5.1, PowerShell 7 y CMD. No se ha ejecutado desde este entorno, así que la compatibilidad con Windows no está verificada. Riesgos conocidos: pruebas que dependen de permisos POSIX (modo 0600 de la clave de firma, `tests/test_informes.py`) y de enlaces simbólicos (`tests/test_mantenimiento.py`, `tests/test_auditoria_motor.py`, `tests/test_plugin_package.py`).
+- **PATH en Windows**: la lógica de PATH del instalador no se ha ejecutado en Windows. Hay que comprobar que el valor del PATH del usuario conserva su tipo y que `natxajo` funciona en una ventana nueva tras instalar y tras desinstalar.
 - **Windows Terminal y la terminal de VS Code**: no se han probado.
-- **PATH**: `scripts/instalar-natxajo.ps1` instala el comando con `pip --user` y define `NATXAJO_HOME`, pero
-  no añade la carpeta de scripts al PATH. Si `natxajo` no aparece en una ventana nueva, hay que añadirla a mano.
-- **CA propia para TLS**: `security tls` usa solo el almacén de confianza del sistema. Un laboratorio con CA
-  interna dará FAIL hasta que se añada esa opción.
-- **Direcciones públicas**: el registro de objetivos con confirmación es la lista permitida. El motor no
-  rechaza por sí mismo una dirección pública. Es una decisión pendiente.
-- **Progreso en la GUI**: la página consulta el estado del trabajo por sondeo. No hay flujo continuo. La CLI y
-  la terminal muestran el resultado al terminar.
-- **Administrador de formularios en la GUI**: solo consulta y valida. Los formularios se editan en
-  `config/pruebas/formularios.json`.
-- **Interrupción forzada**: Ctrl+C solo pide la cancelación y no fuerza la salida. Si el proceso queda bloqueado
-  fuera de una petición, hay que cerrarlo desde fuera.
-- **MFA real**: el segundo factor usa un código de prueba configurado en el entorno. No hay generación TOTP ni
-  integración con un proveedor real.
-- **Ámbito por empresa**: las ejecuciones son de la plataforma. No hay aislamiento de objetivos ni de ejecuciones
-  por empresa.
+- **Excepciones en la terminal y en la GUI**: solo existen en la CLI.
+- **Progreso en la GUI**: la página consulta el estado del trabajo por sondeo. No hay flujo continuo. La CLI y la terminal muestran el resultado al terminar.
+- **Dirección pública sin excepción en la GUI**: el editor no valida la política de destinos; la política se aplica al registrar y al ejecutar.
+- **MFA real**: el segundo factor usa un código de prueba configurado en el entorno. No hay generación TOTP ni integración con un proveedor real.
+- **Ámbito por empresa**: las ejecuciones son de la plataforma. No hay aislamiento de objetivos ni de ejecuciones por empresa.
 - **Especificación alternativa**: la especificación `771fc6bf`, también titulada etapa 5, no se ha aplicado.

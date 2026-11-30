@@ -93,6 +93,10 @@ CATALOG: Mapping[str, EventSpec] = {
     "plugin.updated": _spec(_OP, "plugin from to publisher username"),
     "plugin.rolled_back": _spec(_OP, "plugin from to username"),
     "pruebas.objetivo_registrado": _spec(_SEC, "origen"),
+    "pruebas.excepcion_publica_autorizada": _spec(_SEC, "origen motivo"),
+    "pruebas.formulario_guardado": _spec(
+        _SEC, "formulario accion respaldo huella_anterior huella_nueva"
+    ),
     "pruebas.ejecucion_iniciada": _spec(_SEC, "run_id suite origen formulario casos"),
     "pruebas.ejecucion_terminada": _spec(
         _SEC, "run_id estado motivo_cierre pass fail blocked error skipped requests"
