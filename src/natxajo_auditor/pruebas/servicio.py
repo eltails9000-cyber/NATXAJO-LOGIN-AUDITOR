@@ -26,6 +26,7 @@ from typing import Final
 
 from natxajo_auditor.core.contracts import (
     HTTP_EXPORT_PERMISSION,
+    HTTP_FORM_PERMISSION,
     HTTP_READ_PERMISSION,
     HTTP_RUN_PERMISSION,
     HTTP_TARGET_PERMISSION,
@@ -33,6 +34,7 @@ from natxajo_auditor.core.contracts import (
 )
 from natxajo_auditor.core.exceptions import AuthorizationError, StorageError, ValidationError
 from natxajo_auditor.core.utilities import Clock, atomic_write_bytes, sha256_bytes, to_iso
+from natxajo_auditor.pruebas import editor
 from natxajo_auditor.pruebas.autoridades import cargar_autoridades, contexto_para
 from natxajo_auditor.pruebas.cliente import (
     CambioDnsError,
@@ -46,6 +48,7 @@ from natxajo_auditor.pruebas.esquema import (
     cargar_cuentas,
     cargar_formularios,
     cargar_limites,
+    formulario_desde_datos,
 )
 from natxajo_auditor.pruebas.informes import FORMATOS, renderizar
 from natxajo_auditor.pruebas.matrices import generar_casos, suites_que_componen
@@ -350,6 +353,46 @@ class PruebasService:
             HTTP_READ_PERMISSION,
             lambda: _detalle_formulario(self._formulario(formulario_id)),
         )
+
+    def previsualizar_formulario(
+        self, token: str, datos: Mapping[str, object]
+    ) -> dict[str, object]:
+        """Describe las solicitudes que enviaría un formulario sin enviar ninguna."""
+
+        def operacion() -> dict[str, object]:
+            return editor.previsualizar(formulario_desde_datos(datos, "formulario"))
+
+        return self._gate.run(token, HTTP_READ_PERMISSION, operacion)
+
+    def guardar_formulario(
+        self, token: str, datos: Mapping[str, object], *, modo: str, confirmed: bool
+    ) -> dict[str, object]:
+        """Crea o edita un formulario. Copia el archivo anterior y deja un evento de auditoría."""
+
+        def operacion() -> dict[str, object]:
+            usuario = self._gate.username_for(token)
+            resultado = editor.guardar(self._config_dir, datos, modo)
+            with self._db.transaction() as conexion:
+                self._audit.record(
+                    "pruebas.formulario_guardado",
+                    {
+                        "formulario": resultado.formulario_id,
+                        "accion": resultado.accion,
+                        "respaldo": resultado.respaldo or "",
+                        "huella_anterior": resultado.huella_anterior,
+                        "huella_nueva": resultado.huella_nueva,
+                    },
+                    conexion,
+                    actor=usuario,
+                )
+            return {
+                "formulario": resultado.formulario_id,
+                "accion": resultado.accion,
+                "respaldo": resultado.respaldo,
+                "huella": resultado.huella_nueva,
+            }
+
+        return self._gate.run(token, HTTP_FORM_PERMISSION, operacion, confirmed=confirmed)
 
     def politica(self, token: str, formulario_id: str) -> dict[str, object]:
         def operacion() -> dict[str, object]:
@@ -978,7 +1021,11 @@ def _detalle_formulario(formulario: Formulario) -> dict[str, object]:
         else {"campo": formulario.csrf.campo, "pagina": formulario.csrf.pagina},
         "mfa": None
         if formulario.mfa is None
-        else {"campo": formulario.mfa.campo, "ruta": formulario.mfa.ruta},
+        else {
+            "campo": formulario.mfa.campo,
+            "ruta": formulario.mfa.ruta,
+            "marcador": formulario.mfa.marcador,
+        },
         "respuesta": {
             "exito": list(formulario.reglas.exito),
             "fallo": list(formulario.reglas.fallo),

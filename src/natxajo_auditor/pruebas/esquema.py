@@ -71,6 +71,11 @@ def cargar_formularios(directorio: Path) -> dict[str, Formulario]:
     datos = leer_json(directorio / ARCHIVO_FORMULARIOS)
     if datos is None:
         return {}
+    return formularios_desde_datos(datos)
+
+
+def formularios_desde_datos(datos: Mapping[str, Any]) -> dict[str, Formulario]:
+    """Formularios de un documento ya leído. Es el mismo camino que usa el motor al cargar el archivo."""
     _solo_claves(datos, frozenset({"version", "formularios"}), ARCHIVO_FORMULARIOS)
     lista = _lista(datos.get("formularios"), "formularios", 0, 50)
     resultado: dict[str, Formulario] = {}
@@ -80,6 +85,11 @@ def cargar_formularios(directorio: Path) -> dict[str, Formulario]:
             raise ValidationError(f"formularios: identificador repetido en '{formulario.id}'")
         resultado[formulario.id] = formulario
     return resultado
+
+
+def formulario_desde_datos(bruto: object, ruta: str) -> Formulario:
+    """Un único formulario con las mismas reglas que el archivo. `ruta` identifica el error."""
+    return _formulario(bruto, ruta)
 
 
 def cargar_cuentas(directorio: Path) -> dict[str, CuentaSintetica]:
@@ -188,7 +198,11 @@ def _formulario(bruto: object, ruta: str) -> Formulario:
     csrf = _csrf(objeto.get("csrf"), f"{ruta}.csrf")
     mfa = _mfa(objeto.get("mfa"), f"{ruta}.mfa")
     if (tipo is TipoFormulario.USUARIO_CONTRASENA_MFA) != (mfa is not None):
-        raise ValidationError(f"{ruta}: el tipo usuario_contrasena_mfa exige el bloque mfa")
+        if mfa is None:
+            raise ValidationError(f"{ruta}: el tipo usuario_contrasena_mfa exige el bloque mfa")
+        raise ValidationError(
+            f"{ruta}: el bloque mfa solo se admite con el tipo usuario_contrasena_mfa"
+        )
 
     return Formulario(
         id=_texto(objeto.get("id"), f"{ruta}.id", IDENTIFICADOR),
