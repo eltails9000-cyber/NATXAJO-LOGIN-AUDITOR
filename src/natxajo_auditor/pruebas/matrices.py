@@ -11,6 +11,12 @@ from collections.abc import Callable, Sequence
 from typing import Final
 
 from natxajo_auditor.core.exceptions import ValidationError
+from natxajo_auditor.pruebas.campos import (
+    campos_activos,
+    casos_del_campo,
+    validar_valor,
+    valores_base_de,
+)
 from natxajo_auditor.pruebas.cuentas import identidad_de
 from natxajo_auditor.pruebas.modelo import (
     CONTRASENA,
@@ -208,9 +214,56 @@ def _cuentas(formulario: Formulario, credenciales: Sequence[tuple[str, Credencia
     return casos
 
 
+def _campos_personalizados(
+    formulario: Formulario, credenciales: Sequence[tuple[str, Credencial]]
+) -> list[Caso]:
+    """Un fallo por campo contra una línea base válida: nunca combinaciones de campos.
+
+    Así el número de casos crece en línea con los campos activos (como mucho ocho por campo) y ninguna
+    solicitud mezcla dos fallos. Cada expectativa sale de la declaración del campo (`validar_valor`).
+    Un campo opcional omitido se espera aceptado: su omisión no es un fallo por sí misma.
+    """
+    cuenta, credencial = credenciales[0]
+    identidad = identidad_de(formulario, credencial)
+    base = valores_base_de(formulario)
+    casos: list[Caso] = []
+    # Formulario válido: la línea base completa, un único caso global. Se espera aceptado solo si
+    # todos sus campos activos cumplen su declaración; si no, el caso queda como rechazado.
+    base_valida = all(validar_valor(c, base.get(c.id)).valido for c in campos_activos(formulario))
+    casos.append(
+        Caso(
+            "formulario-valido",
+            formulario,
+            Observado.ACEPTADA if base_valida else Observado.RECHAZADA,
+            cuenta,
+            identidad,
+            credencial.contrasena,
+            dict(base),
+        )
+    )
+    for campo in campos_activos(formulario):
+        for sufijo, valor in casos_del_campo(campo):
+            esperado = (
+                Observado.ACEPTADA if validar_valor(campo, valor).valido else Observado.RECHAZADA
+            )
+            casos.append(
+                Caso(
+                    f"campo-{campo.id}-{sufijo}",
+                    formulario,
+                    esperado,
+                    cuenta,
+                    identidad,
+                    credencial.contrasena,
+                    {**base, campo.id: valor},
+                )
+            )
+    return casos
+
+
 _CONSTRUCTORES: Final[dict[str, Constructor]] = {
     "validation": _validacion,
     "format": _formato,
     "credentials": _credenciales,
     "synthetic-accounts": _cuentas,
+    "custom-fields": _campos_personalizados,
 }

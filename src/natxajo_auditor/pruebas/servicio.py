@@ -1013,6 +1013,10 @@ def _detalle_formulario(formulario: Formulario) -> dict[str, object]:
         "id": formulario.id,
         "tipo": formulario.tipo.value,
         "ruta": formulario.ruta,
+        "metodo": formulario.metodo,
+        "campos_personalizados": [
+            editor.a_datos_campo(campo) for campo in formulario.campos_personalizados
+        ],
         "campos": dict(formulario.campos),
         "longitudes": {rol: list(par) for rol, par in formulario.longitudes.items()},
         "extra": dict(formulario.extra),

@@ -182,9 +182,15 @@
 
   const FOCUSABLES = 'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
 
+  // Diálogo visible en este momento. Al abrir otro, el anterior se suspende (se retira del DOM sin
+  // destruirlo) y vuelve al cerrarse el nuevo: así una confirmación no borra el formulario en curso.
+  let capaActiva = null;
+
   N.modal = function modal({ titulo, cuerpo, pie, alCerrar, estatico = false }) {
     const anterior = document.activeElement;
     const capa = document.getElementById("capa-modal");
+    const suspendida = capaActiva;
+    if (suspendida) document.removeEventListener("keydown", suspendida.alTeclar, true);
     let cerrado = false;
     const alTeclar = (evento) => {
       if (evento.key === "Escape") {
@@ -209,8 +215,17 @@
       cerrado = true;
       document.removeEventListener("keydown", alTeclar, true);
       capa.replaceChildren();
-      N.estado.modalAbierto = false;
-      N.estado.cerrarModal = null;
+      if (suspendida) {
+        capa.appendChild(suspendida.fondo);
+        document.addEventListener("keydown", suspendida.alTeclar, true);
+        capaActiva = suspendida;
+        N.estado.modalAbierto = true;
+        N.estado.cerrarModal = suspendida.cerrar;
+      } else {
+        capaActiva = null;
+        N.estado.modalAbierto = false;
+        N.estado.cerrarModal = null;
+      }
       if (anterior && typeof anterior.focus === "function") anterior.focus();
       if (alCerrar) alCerrar();
     };
@@ -243,6 +258,7 @@
     });
     fondo.append(dialogo);
     capa.replaceChildren(fondo);
+    capaActiva = { fondo, alTeclar, cerrar };
     N.estado.modalAbierto = true;
     N.estado.cerrarModal = cerrar;
     document.addEventListener("keydown", alTeclar, true);

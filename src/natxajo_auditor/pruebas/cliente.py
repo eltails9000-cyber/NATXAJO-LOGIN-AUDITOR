@@ -202,9 +202,12 @@ class ClienteHttp:
             "Connection": "close",
         }
         cuerpo: bytes | None = None
+        destino = ruta
         if metodo == "POST":
             cabeceras["Content-Type"] = "application/x-www-form-urlencoded"
             cuerpo = urlencode(dict(campos or {})).encode("utf-8")
+        elif campos:
+            destino = f"{ruta}?{urlencode(dict(campos))}"
         if sesion.valores:
             cabeceras["Cookie"] = "; ".join(f"{n}={v}" for n, v in sesion.valores.items())
 
@@ -221,7 +224,7 @@ class ClienteHttp:
         error: str | None = None
         conexion = self._conexion(direccion)
         try:
-            conexion.request(metodo, ruta, body=cuerpo, headers=cabeceras)
+            conexion.request(metodo, destino, body=cuerpo, headers=cabeceras)
             respuesta = conexion.getresponse()
             crudo = respuesta.read(MAX_CUERPO_BYTES)
             codigo = respuesta.status

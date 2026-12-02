@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
 from enum import StrEnum
 from typing import Final
 
@@ -20,6 +22,12 @@ CORREO_SINTETICO: Final = re.compile(
     r"[a-z0-9][a-z0-9._-]{0,40}@(?:example\.(?:com|org|net)|[a-z0-9-]+\.(?:invalid|test))"
 )
 VARIABLE_ENTORNO: Final = re.compile(r"NATXAJO_PRUEBA_[A-Z0-9_]{1,50}")
+# Límites de los campos personalizados. Acotan la matriz: el número de casos crece linealmente.
+MAX_CAMPOS_PERSONALIZADOS: Final = 20
+MAX_OPCIONES: Final = 50
+MAX_TEXTO_CAMPO: Final = 1000
+MAX_ETIQUETA: Final = 80
+METODOS_FORMULARIO: Final = ("POST", "GET")
 
 # Roles lógicos de los campos. El nombre real del campo en cada formulario se declara en su esquema.
 IDENTIDAD: Final = "identidad"
@@ -124,6 +132,50 @@ class ReglasRespuesta:
     ruta_login: str
 
 
+class TipoCampo(StrEnum):
+    """Tipo de dato de un campo personalizado. Cada tipo tiene su propia validación."""
+
+    TEXTO = "texto"
+    CORREO = "correo"
+    NUMERO = "numero"
+    SELECCION = "seleccion"
+    FECHA = "fecha"
+    BOOLEANO = "booleano"
+
+
+@dataclass(frozen=True)
+class Opcion:
+    """Opción de un campo de selección: el valor que se envía y la etiqueta que se muestra."""
+
+    valor: str
+    etiqueta: str
+
+
+@dataclass(frozen=True)
+class CampoPersonalizado:
+    """Campo definido por el administrador. Solo las restricciones de su tipo tienen valor.
+
+    Los valores llegan a la solicitud como texto: números en notación decimal, fechas ISO
+    (AAAA-MM-DD), booleanos como «true» o «false» y selecciones por su valor.
+    """
+
+    id: str
+    nombre: str
+    etiqueta: str
+    tipo: TipoCampo
+    obligatorio: bool
+    activo: bool
+    orden: int
+    predeterminado: str | None = None
+    longitud_minima: int | None = None
+    longitud_maxima: int | None = None
+    minimo: Decimal | None = None
+    maximo: Decimal | None = None
+    fecha_minima: date | None = None
+    fecha_maxima: date | None = None
+    opciones: tuple[Opcion, ...] = ()
+
+
 @dataclass(frozen=True)
 class Formulario:
     id: str
@@ -135,11 +187,17 @@ class Formulario:
     reglas: ReglasRespuesta
     csrf: Csrf | None = None
     mfa: Mfa | None = None
+    campos_personalizados: tuple[CampoPersonalizado, ...] = ()
+    metodo: str = "POST"
 
 
 @dataclass(frozen=True)
 class Caso:
-    """Una solicitud de formulario con su resultado esperado. La contraseña solo vive en memoria."""
+    """Una solicitud de formulario con su resultado esperado. La contraseña solo vive en memoria.
+
+    `valores_personalizados` asigna a cada campo activo su valor en texto, `None` si se omite o
+    `""` si se envía vacío. Si es `None` (no declarado), la solicitud usa la línea base del formulario.
+    """
 
     id: str
     formulario: Formulario
@@ -147,6 +205,7 @@ class Caso:
     cuenta: str | None
     identidad: str | None
     contrasena: str | None = field(default=None, repr=False)
+    valores_personalizados: Mapping[str, str | None] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -170,6 +229,7 @@ SUITES: Final[Mapping[str, str]] = {
     "credentials": "Credencial sintética válida, contraseña incorrecta y cuenta inexistente.",
     "synthetic-accounts": "Cada cuenta sintética: credencial válida y contraseña incorrecta.",
     "login-validation": "Agrupa las suites validation y format.",
+    "custom-fields": "Campos personalizados: obligatorios, opcionales, tipos, límites y opciones.",
 }
 
 PROCEDURES: Final[Mapping[str, str]] = {

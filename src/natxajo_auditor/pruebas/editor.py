@@ -3,8 +3,9 @@
 - La validación usa el mismo parser que el motor (`formulario_desde_datos`). Lo que se guarda puede
   cargarse después: el archivo completo se vuelve a validar antes de escribirlo.
 - Los formularios que no se editan se conservan tal cual estaban en el archivo.
-- "Obligatorio" se expresa como longitud mínima mayor que cero, igual que en el esquema existente.
-  No se añade ninguna clave nueva, así que los archivos anteriores siguen siendo válidos.
+- Los campos personalizados y el método GET son de la versión 2 del archivo. Un archivo que no los usa
+  se escribe en versión 1, igual que antes; una versión nueva solo se escribe cuando hace falta, y
+  nunca baja la versión que ya tenía el archivo.
 - No hay operación para eliminar formularios.
 - Antes de reemplazar el archivo se guarda una copia con fecha. La escritura es atómica. Justo antes
   de reemplazarlo se comprueba que el archivo no ha cambiado desde que se leyó. Esto reduce la
@@ -24,15 +25,26 @@ from typing import Any, Final
 
 from natxajo_auditor.core.exceptions import ValidationError
 from natxajo_auditor.core.utilities import atomic_write_bytes, sha256_bytes
+from natxajo_auditor.pruebas.campos import (
+    texto_decimal,
+    valor_base,
+)
 from natxajo_auditor.pruebas.esquema import (
     ARCHIVO_FORMULARIOS,
     MAX_ARCHIVO_BYTES,
     VERSION_ESQUEMA,
+    VERSION_FORMULARIOS_AMPLIADA,
     formulario_desde_datos,
     formularios_desde_datos,
+    usa_funciones_v2,
 )
 from natxajo_auditor.pruebas.matrices import generar_casos
-from natxajo_auditor.pruebas.modelo import SUITES, Credencial, Formulario
+from natxajo_auditor.pruebas.modelo import (
+    SUITES,
+    CampoPersonalizado,
+    Credencial,
+    Formulario,
+)
 
 MODOS: Final = ("crear", "editar")
 # Credencial ficticia solo para contar casos. Nunca se envía ni aparece en la salida.
@@ -73,6 +85,42 @@ def a_datos(formulario: Formulario) -> dict[str, Any]:
         "bloqueo": list(formulario.reglas.bloqueo),
         "ruta_login": formulario.reglas.ruta_login,
     }
+    if formulario.campos_personalizados:
+        datos["campos_personalizados"] = [
+            a_datos_campo(campo) for campo in formulario.campos_personalizados
+        ]
+    if formulario.metodo != "POST":
+        datos["metodo"] = formulario.metodo
+    return datos
+
+
+def a_datos_campo(campo: CampoPersonalizado) -> dict[str, Any]:
+    """Forma JSON de un campo personalizado. Solo se escriben las restricciones de su tipo."""
+    datos: dict[str, Any] = {
+        "id": campo.id,
+        "nombre": campo.nombre,
+        "etiqueta": campo.etiqueta,
+        "tipo": campo.tipo.value,
+        "obligatorio": campo.obligatorio,
+        "activo": campo.activo,
+        "orden": campo.orden,
+    }
+    if campo.predeterminado is not None:
+        datos["predeterminado"] = campo.predeterminado
+    if campo.longitud_minima is not None:
+        datos["longitud_minima"] = campo.longitud_minima
+    if campo.longitud_maxima is not None:
+        datos["longitud_maxima"] = campo.longitud_maxima
+    if campo.minimo is not None:
+        datos["minimo"] = texto_decimal(campo.minimo)
+    if campo.maximo is not None:
+        datos["maximo"] = texto_decimal(campo.maximo)
+    if campo.fecha_minima is not None:
+        datos["fecha_minima"] = campo.fecha_minima.isoformat()
+    if campo.fecha_maxima is not None:
+        datos["fecha_maxima"] = campo.fecha_maxima.isoformat()
+    if campo.opciones:
+        datos["opciones"] = [{"valor": o.valor, "etiqueta": o.etiqueta} for o in campo.opciones]
     return datos
 
 
@@ -85,7 +133,17 @@ def previsualizar(formulario: Formulario) -> dict[str, Any]:
         formulario.campos["contrasena"]: "<contraseña de la variable de entorno>",
     }
     campos.update(formulario.extra)
-    solicitud: dict[str, Any] = {"metodo": "POST", "ruta": formulario.ruta, "campos": campos}
+    # Línea base de los campos personalizados: son valores de prueba o predeterminados, no secretos.
+    for campo in formulario.campos_personalizados:
+        if campo.activo:
+            valor = valor_base(campo)
+            if valor is not None:
+                campos[campo.nombre] = valor
+    solicitud: dict[str, Any] = {
+        "metodo": formulario.metodo,
+        "ruta": formulario.ruta,
+        "campos": campos,
+    }
     if formulario.csrf is not None:
         solicitud["token_csrf"] = {
             "campo": formulario.csrf.campo,
@@ -127,7 +185,7 @@ def guardar(carpeta: Path, datos: Mapping[str, object], modo: str) -> Guardado:
         lista.append(a_datos(nuevo))
     else:
         lista[posicion] = a_datos(nuevo)
-    documento = {"version": VERSION_ESQUEMA, "formularios": lista}
+    documento = {"version": _version_documento(anterior, nuevo, lista), "formularios": lista}
     contenido = (json.dumps(documento, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     if len(contenido) > MAX_ARCHIVO_BYTES:
         raise ValidationError("el archivo de formularios superaría el tamaño permitido")
@@ -150,6 +208,23 @@ def guardar(carpeta: Path, datos: Mapping[str, object], modo: str) -> Guardado:
         huella_anterior="" if anterior is None else sha256_bytes(anterior),
         huella_nueva=sha256_bytes(contenido),
     )
+
+
+def _version_documento(anterior: bytes | None, nuevo: Formulario, lista: list[Any]) -> int:
+    """La versión mínima que necesita el documento, sin bajar la que ya tenía el archivo."""
+    actual = VERSION_ESQUEMA
+    if anterior is not None:
+        datos = json.loads(anterior.decode("utf-8"))
+        actual = int(datos.get("version", VERSION_ESQUEMA))
+    necesita_v2 = usa_funciones_v2(nuevo) or any(_entrada_usa_v2(e) for e in lista)
+    necesaria = VERSION_FORMULARIOS_AMPLIADA if necesita_v2 else VERSION_ESQUEMA
+    return max(actual, necesaria)
+
+
+def _entrada_usa_v2(entrada: object) -> bool:
+    if not isinstance(entrada, dict):
+        return False
+    return bool(entrada.get("campos_personalizados")) or entrada.get("metodo", "POST") != "POST"
 
 
 def _leer_bytes(ruta: Path) -> bytes | None:

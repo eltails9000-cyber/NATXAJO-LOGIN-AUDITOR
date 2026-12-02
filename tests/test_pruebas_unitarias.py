@@ -261,7 +261,7 @@ def test_sin_archivos_las_listas_estan_vacias_y_los_limites_son_los_de_fabrica(
 @pytest.mark.parametrize(
     ("archivo", "modificar", "mensaje"),
     [
-        (ARCHIVO_FORMULARIOS, lambda d: d.update(version=2), "version"),
+        (ARCHIVO_FORMULARIOS, lambda d: d.update(version=3), "version"),
         (ARCHIVO_FORMULARIOS, lambda d: d["formularios"][0].update(clave_extra=1), "no admitidas"),
         (
             ARCHIVO_FORMULARIOS,
