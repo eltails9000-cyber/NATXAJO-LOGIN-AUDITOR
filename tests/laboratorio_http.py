@@ -66,6 +66,8 @@ class Escenario:
     umbral_bloqueo: int = 1000
     fallar_500: bool = False
     retardo_s: float = 0.0
+    # Si es True, el servidor ignora los campos personalizados de /registro (fallo de detección).
+    ignora_campos_personalizados: bool = False
     # Cabeceras de seguridad en todas las respuestas, sin ellas el servidor es vulnerable a propósito.
     cabeceras_seguridad: bool = False
     # Atributo Secure en la cookie de sesión (solo tiene sentido con HTTPS).
@@ -90,6 +92,8 @@ class LaboratorioHttp:
         self.peticiones = 0
         self.maximo_simultaneas = 0
         self.rutas_visitadas: list[str] = []
+        # Campos que llegaron a /registro y /buscar, tal como los recibió el servidor.
+        self.campos_recibidos: list[dict[str, str]] = []
         self._servidor = ThreadingHTTPServer(("127.0.0.1", 0), _manejador_para(self))
         self._servidor.daemon_threads = True
         if self.escenario.certificado is not None:
@@ -148,6 +152,10 @@ class LaboratorioHttp:
             self._entrar_mfa(manejador)
         elif metodo == "POST" and ruta == "/verificar":
             self._verificar(manejador)
+        elif metodo == "POST" and ruta == "/registro":
+            self._registro(manejador)
+        elif metodo == "GET" and ruta == "/buscar":
+            self._buscar_get(manejador)
         elif metodo == "GET" and ruta == "/inicio":
             _enviar(manejador, 200, "Bienvenido a la aplicación de prueba.")
         else:
@@ -252,6 +260,47 @@ class LaboratorioHttp:
             self._pendientes.pop(pendiente or "", None)
         self._abrir_sesion(manejador, usuario)
 
+    def _registro(self, manejador: BaseHTTPRequestHandler) -> None:
+        """Formulario con campos personalizados. Reglas propias del laboratorio, independientes del motor:
+        edad obligatoria entre 18 y 99; ciudad opcional entre «a» y «b»; acepta opcional «true» o «false»."""
+        campos = _campos(manejador)
+        with self._cerrojo:
+            self.campos_recibidos.append(dict(campos))
+        identidad = campos.get("usuario") or ""
+        clave = campos.get("clave") or ""
+        error = _validar(identidad, clave, correo=False)
+        if error is not None:
+            _enviar(manejador, error[0], error[1])
+            return
+        cuenta = self._buscar(identidad, correo=False)
+        if cuenta is None or cuenta.clave != clave:
+            self._registrar_fallo(identidad)
+            _enviar(manejador, 200, MENSAJE_CREDENCIALES)
+            return
+        if not self.escenario.ignora_campos_personalizados:
+            incumplido = _incumple_registro(campos)
+            if incumplido is not None:
+                _enviar(manejador, 422, incumplido)
+                return
+        self._abrir_sesion(manejador, cuenta.usuario)
+
+    def _buscar_get(self, manejador: BaseHTTPRequestHandler) -> None:
+        """Mismo acceso que /login, con los campos en la cadena de consulta (método GET)."""
+        consulta = {k: v[0] for k, v in parse_qs(urlsplit(manejador.path).query).items()}
+        with self._cerrojo:
+            self.campos_recibidos.append(dict(consulta))
+        identidad = consulta.get("usuario") or ""
+        clave = consulta.get("clave") or ""
+        error = _validar(identidad, clave, correo=False)
+        if error is not None:
+            _enviar(manejador, error[0], error[1])
+            return
+        cuenta = self._buscar(identidad, correo=False)
+        if cuenta is None or cuenta.clave != clave:
+            _enviar(manejador, 200, MENSAJE_CREDENCIALES)
+            return
+        self._abrir_sesion(manejador, cuenta.usuario)
+
     # ----- Estado ---------------------------------------------------------------------------
 
     def _csrf_aceptable(self, campos: Mapping[str, str]) -> bool:
@@ -311,6 +360,22 @@ def _manejador_para(laboratorio: LaboratorioHttp) -> type[BaseHTTPRequestHandler
             laboratorio._atender(self, "POST")
 
     return Manejador
+
+
+def _incumple_registro(campos: Mapping[str, str]) -> str | None:
+    """Reglas de /registro. Devuelve el motivo del primer incumplimiento, o None si todo es válido."""
+    edad = campos.get("edad")
+    if edad is None or edad == "":
+        return "La edad es obligatoria."
+    if not edad.isdigit() or not 18 <= int(edad) <= 99:
+        return "La edad no es válida."
+    ciudad = campos.get("ciudad")
+    if ciudad not in (None, "", "a", "b"):
+        return "La ciudad no es válida."
+    acepta = campos.get("acepta")
+    if acepta not in (None, "", "true", "false"):
+        return "El valor de acepta no es válido."
+    return None
 
 
 def _validar(identidad: str, clave: str, correo: bool) -> tuple[int, str] | None:

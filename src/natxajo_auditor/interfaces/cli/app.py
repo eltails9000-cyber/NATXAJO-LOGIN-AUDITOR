@@ -213,7 +213,7 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     arbol.hoja(
         ("test", "suites", "run"),
-        "ejecuta una suite: validation, format, login-validation, credentials o synthetic-accounts",
+        "ejecuta una suite: validation, format, login-validation, custom-fields, credentials o synthetic-accounts",
         c.suites_ejecutar,
         [comunes, ejecucion],
         ejecuta=True,

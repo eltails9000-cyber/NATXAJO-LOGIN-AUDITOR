@@ -1,8 +1,10 @@
 """Carga y validación de la configuración de pruebas: formularios, cuentas sintéticas y límites.
 
-Cada archivo es JSON con `"version": 1`. Un error de validación indica la ruta del campo, nunca el
-valor, para no reflejar datos sensibles en la salida. Los archivos no son obligatorios: sin ellos,
-la lista correspondiente está vacía y los límites toman sus valores por defecto.
+Cada archivo es JSON con `"version"`. Los formularios aceptan la versión 1 (la original) y la 2, que
+añade `campos_personalizados` y `metodo`. Un archivo sigue en versión 1 mientras no use ninguna función de
+la versión 2, así que los archivos anteriores no cambian. Un error de validación indica la ruta del
+campo, nunca el valor, para no reflejar datos sensibles en la salida. Los archivos no son obligatorios:
+sin ellos, la lista correspondiente está vacía y los límites toman sus valores por defecto.
 """
 
 from __future__ import annotations
@@ -10,10 +12,13 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
 
 from natxajo_auditor.core.exceptions import ValidationError
+from natxajo_auditor.pruebas.campos import FECHA_ISO, NUMERO_DECIMAL, errores_de_definicion
 from natxajo_auditor.pruebas.modelo import (
     CONTRASENA,
     CORREO_SINTETICO,
@@ -21,16 +26,24 @@ from natxajo_auditor.pruebas.modelo import (
     IDENTIFICADOR,
     LIMITES_MAXIMOS,
     LIMITES_MINIMOS,
+    MAX_CAMPOS_PERSONALIZADOS,
+    MAX_ETIQUETA,
+    MAX_OPCIONES,
+    MAX_TEXTO_CAMPO,
+    METODOS_FORMULARIO,
     NOMBRE_CAMPO,
     RUTA,
     USUARIO_SINTETICO,
     VARIABLE_ENTORNO,
+    CampoPersonalizado,
     Csrf,
     CuentaSintetica,
     Formulario,
     Limites,
     Mfa,
+    Opcion,
     ReglasRespuesta,
+    TipoCampo,
     TipoFormulario,
 )
 
@@ -38,6 +51,12 @@ ARCHIVO_FORMULARIOS: Final = "formularios.json"
 ARCHIVO_CUENTAS: Final = "cuentas.json"
 ARCHIVO_LIMITES: Final = "limites.json"
 VERSION_ESQUEMA: Final = 1
+# Formularios: 1 es la forma original; 2 añade campos personalizados y el método de la solicitud.
+VERSION_FORMULARIOS_AMPLIADA: Final = 2
+VERSIONES_FORMULARIOS: Final = frozenset({VERSION_ESQUEMA, VERSION_FORMULARIOS_AMPLIADA})
+MAX_VALOR_OPCION: Final = 80
+VALOR_OPCION: Final = re.compile(r"[^\x00-\x1f\x7f]{1,80}")
+MAX_ORDEN: Final = 999
 MAX_ARCHIVO_BYTES: Final = 262_144
 MAX_MARCADORES: Final = 10
 MAX_MARCADOR_LEN: Final = 120
@@ -45,14 +64,47 @@ MAX_LONGITUD_CAMPO: Final = 1024
 MAX_VALOR_EXTRA: Final = 200
 CLAVES_CUENTA: Final = frozenset({"id", "usuario", "variable_contrasena", "variable_mfa", "correo"})
 CLAVES_FORMULARIO: Final = frozenset(
-    {"id", "tipo", "ruta", "campos", "longitudes", "extra", "csrf", "mfa", "respuesta"}
+    {
+        "id",
+        "tipo",
+        "ruta",
+        "campos",
+        "longitudes",
+        "extra",
+        "csrf",
+        "mfa",
+        "respuesta",
+        "campos_personalizados",
+        "metodo",
+    }
+)
+CLAVES_CAMPO: Final = frozenset(
+    {
+        "id",
+        "nombre",
+        "etiqueta",
+        "tipo",
+        "obligatorio",
+        "activo",
+        "orden",
+        "predeterminado",
+        "longitud_minima",
+        "longitud_maxima",
+        "minimo",
+        "maximo",
+        "fecha_minima",
+        "fecha_maxima",
+        "opciones",
+    }
 )
 CLAVES_LIMITES: Final = frozenset(
     {"max_solicitudes", "max_cuentas", "concurrencia", "pausa_ms", "timeout_s", "max_intentos"}
 )
 
 
-def leer_json(path: Path) -> Mapping[str, Any] | None:
+def leer_json(
+    path: Path, versiones: frozenset[int] = frozenset({VERSION_ESQUEMA})
+) -> Mapping[str, Any] | None:
     """Objeto JSON del archivo, o None si no existe. Rechaza archivos grandes y mal formados."""
     if not path.exists():
         return None
@@ -62,13 +114,21 @@ def leer_json(path: Path) -> Mapping[str, Any] | None:
         datos: object = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValidationError(f"{path.name}: el archivo no es JSON válido") from exc
-    if not isinstance(datos, dict) or datos.get("version") != VERSION_ESQUEMA:
-        raise ValidationError(f'{path.name}: se espera un objeto con "version": {VERSION_ESQUEMA}')
+    if not isinstance(datos, dict) or datos.get("version") not in versiones:
+        opciones = " o ".join(str(v) for v in sorted(versiones))
+        raise ValidationError(f'{path.name}: se espera un objeto con "version": {opciones}')
     return datos
 
 
+def validar_version_formularios(datos: Mapping[str, Any]) -> None:
+    """La versión de un documento de formularios debe ser una de las que admite el motor."""
+    if datos.get("version") not in VERSIONES_FORMULARIOS:
+        opciones = " o ".join(str(v) for v in sorted(VERSIONES_FORMULARIOS))
+        raise ValidationError(f'{ARCHIVO_FORMULARIOS}: se espera "version": {opciones}')
+
+
 def cargar_formularios(directorio: Path) -> dict[str, Formulario]:
-    datos = leer_json(directorio / ARCHIVO_FORMULARIOS)
+    datos = leer_json(directorio / ARCHIVO_FORMULARIOS, VERSIONES_FORMULARIOS)
     if datos is None:
         return {}
     return formularios_desde_datos(datos)
@@ -77,14 +137,34 @@ def cargar_formularios(directorio: Path) -> dict[str, Formulario]:
 def formularios_desde_datos(datos: Mapping[str, Any]) -> dict[str, Formulario]:
     """Formularios de un documento ya leído. Es el mismo camino que usa el motor al cargar el archivo."""
     _solo_claves(datos, frozenset({"version", "formularios"}), ARCHIVO_FORMULARIOS)
+    validar_version_formularios(datos)
     lista = _lista(datos.get("formularios"), "formularios", 0, 50)
+    version = datos.get("version")
     resultado: dict[str, Formulario] = {}
     for indice, bruto in enumerate(lista):
         formulario = _formulario(bruto, f"formularios[{indice}]")
         if formulario.id in resultado:
             raise ValidationError(f"formularios: identificador repetido en '{formulario.id}'")
+        if version == VERSION_ESQUEMA and usa_funciones_v2(formulario):
+            raise ValidationError(
+                f"formularios[{indice}]: usa campos personalizados o el método GET, que requieren "
+                f'"version": {VERSION_FORMULARIOS_AMPLIADA}'
+            )
         resultado[formulario.id] = formulario
     return resultado
+
+
+def usa_funciones_v2(formulario: Formulario) -> bool:
+    return bool(formulario.campos_personalizados) or formulario.metodo != "POST"
+
+
+def version_necesaria(formularios: Mapping[str, Formulario]) -> int:
+    """La versión mínima que puede leer estos formularios: 2 solo si usan funciones nuevas."""
+    return (
+        VERSION_FORMULARIOS_AMPLIADA
+        if any(usa_funciones_v2(f) for f in formularios.values())
+        else VERSION_ESQUEMA
+    )
 
 
 def formulario_desde_datos(bruto: object, ruta: str) -> Formulario:
@@ -204,6 +284,21 @@ def _formulario(bruto: object, ruta: str) -> Formulario:
             f"{ruta}: el bloque mfa solo se admite con el tipo usuario_contrasena_mfa"
         )
 
+    reservados = frozenset(
+        {
+            *campos.values(),
+            *extra.keys(),
+            *([csrf.campo] if csrf is not None else []),
+            *([mfa.campo] if mfa is not None else []),
+        }
+    )
+    personalizados = _campos_personalizados(
+        objeto.get("campos_personalizados", []), f"{ruta}.campos_personalizados", reservados
+    )
+    metodo = objeto.get("metodo", "POST")
+    if metodo not in METODOS_FORMULARIO:
+        raise ValidationError(f"{ruta}.metodo: use POST o GET")
+
     return Formulario(
         id=_texto(objeto.get("id"), f"{ruta}.id", IDENTIFICADOR),
         tipo=tipo,
@@ -214,7 +309,158 @@ def _formulario(bruto: object, ruta: str) -> Formulario:
         reglas=_reglas(objeto.get("respuesta"), f"{ruta}.respuesta"),
         csrf=csrf,
         mfa=mfa,
+        campos_personalizados=personalizados,
+        metodo=str(metodo),
     )
+
+
+def _campos_personalizados(
+    bruto: object, ruta: str, reservados: frozenset[str]
+) -> tuple[CampoPersonalizado, ...]:
+    lista = _lista(bruto, ruta, 0, MAX_CAMPOS_PERSONALIZADOS)
+    campos = [_campo_personalizado(item, f"{ruta}[{indice}]") for indice, item in enumerate(lista)]
+    if len({c.id for c in campos}) != len(campos):
+        raise ValidationError(f"{ruta}: identificador de campo repetido")
+    if len({c.nombre for c in campos}) != len(campos):
+        raise ValidationError(f"{ruta}: nombre de campo repetido")
+    if len({c.orden for c in campos}) != len(campos):
+        raise ValidationError(f"{ruta}: dos campos tienen el mismo orden")
+    for indice, campo in enumerate(campos):
+        if campo.nombre in reservados:
+            raise ValidationError(
+                f"{ruta}[{indice}].nombre: ya se usa en identidad, contraseña, extra, csrf o mfa"
+            )
+    return tuple(sorted(campos, key=lambda c: c.orden))
+
+
+def _campo_personalizado(bruto: object, ruta: str) -> CampoPersonalizado:
+    objeto = _objeto(bruto, ruta)
+    _solo_claves(objeto, CLAVES_CAMPO, ruta)
+    tipo = _tipo_campo(objeto.get("tipo"), f"{ruta}.tipo")
+    _sin_claves_de_otro_tipo(objeto, tipo, ruta)
+    campo = CampoPersonalizado(
+        id=_texto(objeto.get("id"), f"{ruta}.id", IDENTIFICADOR),
+        nombre=_texto(objeto.get("nombre"), f"{ruta}.nombre", NOMBRE_CAMPO),
+        etiqueta=_etiqueta(objeto.get("etiqueta"), f"{ruta}.etiqueta"),
+        tipo=tipo,
+        obligatorio=_booleano(objeto.get("obligatorio"), f"{ruta}.obligatorio"),
+        activo=_booleano(objeto.get("activo", True), f"{ruta}.activo"),
+        orden=_entero_valor(objeto.get("orden"), f"{ruta}.orden", 0, MAX_ORDEN),
+        predeterminado=_predeterminado(objeto.get("predeterminado"), f"{ruta}.predeterminado"),
+        longitud_minima=_opcional_entero(objeto, "longitud_minima", ruta, MAX_TEXTO_CAMPO),
+        longitud_maxima=_opcional_entero(objeto, "longitud_maxima", ruta, MAX_TEXTO_CAMPO),
+        minimo=_opcional_decimal(objeto, "minimo", ruta),
+        maximo=_opcional_decimal(objeto, "maximo", ruta),
+        fecha_minima=_opcional_fecha(objeto, "fecha_minima", ruta),
+        fecha_maxima=_opcional_fecha(objeto, "fecha_maxima", ruta),
+        opciones=_opciones(objeto.get("opciones"), f"{ruta}.opciones", tipo),
+    )
+    errores = errores_de_definicion(campo)
+    if errores:
+        raise ValidationError(f"{ruta}: {errores[0]}")
+    return campo
+
+
+def _sin_claves_de_otro_tipo(objeto: Mapping[str, Any], tipo: TipoCampo, ruta: str) -> None:
+    """Cada tipo admite solo sus restricciones. Una clave de otro tipo es un error, no se ignora."""
+    permitidas: dict[TipoCampo, frozenset[str]] = {
+        TipoCampo.TEXTO: frozenset({"longitud_minima", "longitud_maxima"}),
+        TipoCampo.CORREO: frozenset(),
+        TipoCampo.NUMERO: frozenset({"minimo", "maximo"}),
+        TipoCampo.SELECCION: frozenset({"opciones"}),
+        TipoCampo.FECHA: frozenset({"fecha_minima", "fecha_maxima"}),
+        TipoCampo.BOOLEANO: frozenset(),
+    }
+    restricciones = {
+        "longitud_minima",
+        "longitud_maxima",
+        "minimo",
+        "maximo",
+        "fecha_minima",
+        "fecha_maxima",
+        "opciones",
+    }
+    for clave in sorted(restricciones & set(objeto)):
+        if clave not in permitidas[tipo]:
+            raise ValidationError(f"{ruta}.{clave}: no se admite para el tipo {tipo.value}")
+
+
+def _tipo_campo(valor: object, ruta: str) -> TipoCampo:
+    try:
+        return TipoCampo(str(valor))
+    except ValueError as exc:
+        opciones = ", ".join(sorted(t.value for t in TipoCampo))
+        raise ValidationError(f"{ruta}: tipo no válido; use uno de: {opciones}") from exc
+
+
+def _booleano(valor: object, ruta: str) -> bool:
+    if not isinstance(valor, bool):
+        raise ValidationError(f"{ruta}: se espera true o false")
+    return valor
+
+
+def _etiqueta(valor: object, ruta: str) -> str:
+    """Texto visible. Puede contener cualquier carácter imprimible: se trata como dato, no como HTML."""
+    if not isinstance(valor, str) or not 1 <= len(valor) <= MAX_ETIQUETA:
+        raise ValidationError(f"{ruta}: se espera un texto de 1 a {MAX_ETIQUETA} caracteres")
+    if any(ord(c) < 32 or ord(c) == 127 for c in valor):
+        raise ValidationError(f"{ruta}: la etiqueta no admite caracteres de control")
+    return valor
+
+
+def _predeterminado(valor: object, ruta: str) -> str | None:
+    if valor is None:
+        return None
+    if not isinstance(valor, str) or len(valor) > MAX_TEXTO_CAMPO:
+        raise ValidationError(f"{ruta}: se espera un texto de hasta {MAX_TEXTO_CAMPO} caracteres")
+    return valor
+
+
+def _opcional_entero(objeto: Mapping[str, Any], clave: str, ruta: str, maximo: int) -> int | None:
+    if objeto.get(clave) is None:
+        return None
+    return _entero_valor(objeto[clave], f"{ruta}.{clave}", 0, maximo)
+
+
+def _opcional_decimal(objeto: Mapping[str, Any], clave: str, ruta: str) -> Decimal | None:
+    valor = objeto.get(clave)
+    if valor is None:
+        return None
+    if isinstance(valor, bool) or not isinstance(valor, (str, int)):
+        raise ValidationError(f"{ruta}.{clave}: se espera un número escrito como texto")
+    texto = str(valor)
+    if NUMERO_DECIMAL.fullmatch(texto) is None:
+        raise ValidationError(f"{ruta}.{clave}: se espera un número escrito como texto")
+    return Decimal(texto)
+
+
+def _opcional_fecha(objeto: Mapping[str, Any], clave: str, ruta: str) -> date | None:
+    valor = objeto.get(clave)
+    if valor is None:
+        return None
+    if not isinstance(valor, str) or FECHA_ISO.fullmatch(valor) is None:
+        raise ValidationError(f"{ruta}.{clave}: se espera una fecha AAAA-MM-DD")
+    try:
+        return date.fromisoformat(valor)
+    except ValueError as exc:
+        raise ValidationError(f"{ruta}.{clave}: la fecha no existe") from exc
+
+
+def _opciones(bruto: object, ruta: str, tipo: TipoCampo) -> tuple[Opcion, ...]:
+    if tipo is not TipoCampo.SELECCION:
+        return ()
+    lista = _lista(bruto, ruta, 1, MAX_OPCIONES)
+    opciones: list[Opcion] = []
+    for indice, item in enumerate(lista):
+        objeto = _objeto(item, f"{ruta}[{indice}]")
+        _solo_claves(objeto, frozenset({"valor", "etiqueta"}), f"{ruta}[{indice}]")
+        opciones.append(
+            Opcion(
+                valor=_texto(objeto.get("valor"), f"{ruta}[{indice}].valor", VALOR_OPCION),
+                etiqueta=_etiqueta(objeto.get("etiqueta"), f"{ruta}[{indice}].etiqueta"),
+            )
+        )
+    return tuple(opciones)
 
 
 def _cuenta(bruto: object, ruta: str) -> CuentaSintetica:

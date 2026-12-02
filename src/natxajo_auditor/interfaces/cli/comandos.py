@@ -25,7 +25,7 @@ CODIGO_AUTORIZACION: Final = 3
 CODIGO_TECNICO: Final = 4
 
 # Catálogos que la CLI necesita antes de iniciar sesión. Coinciden con los del motor (ver pruebas).
-SUITES_FORMULARIOS: Final = ("validation", "format", "login-validation")
+SUITES_FORMULARIOS: Final = ("validation", "format", "login-validation", "custom-fields")
 SUITES_CUENTAS: Final = ("credentials", "synthetic-accounts")
 SUITES_TODAS: Final = (*SUITES_FORMULARIOS, *SUITES_CUENTAS)
 FORMATOS: Final = ("json", "csv", "html", "txt")
@@ -60,7 +60,26 @@ def formularios_listar(ctx: Contexto, args: argparse.Namespace) -> Salida:
 
 def formulario_inspeccionar(ctx: Contexto, args: argparse.Namespace) -> Salida:
     datos = ctx.kernel.pruebas.formulario(ctx.token, args.formulario)
-    return Salida(datos, salida.pares(datos))
+    campos = cast(list[Mapping[str, Any]], datos.get("campos_personalizados", []))
+    resumen = {clave: valor for clave, valor in datos.items() if clave != "campos_personalizados"}
+    texto = salida.pares(resumen)
+    if campos:
+        filas = [
+            (
+                campo["id"],
+                campo["nombre"],
+                campo["etiqueta"],
+                campo["tipo"],
+                campo["obligatorio"],
+                campo["activo"],
+                campo["orden"],
+            )
+            for campo in sorted(campos, key=lambda c: int(c["orden"]))
+        ]
+        texto += "\n\nCampos personalizados:\n" + salida.tabla(
+            ("id", "nombre", "etiqueta", "tipo", "obligatorio", "activo", "orden"), filas
+        )
+    return Salida(datos, texto)
 
 
 def formulario_validar(ctx: Contexto, args: argparse.Namespace) -> Salida:

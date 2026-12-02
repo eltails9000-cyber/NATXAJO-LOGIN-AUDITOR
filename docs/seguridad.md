@@ -168,6 +168,30 @@ Estos límites vienen del documento maestro y no se relajan:
 - **Editor de formularios.** Lo que se guarda se valida con el parser del motor. Antes de reemplazar el archivo se guarda una copia, la escritura es atómica y se comprueba que el archivo no cambió justo antes. Guardar es una acción crítica. La vista previa no envía nada.
 - **PATH de usuario en Windows.** El instalador solo modifica el PATH del usuario, nunca el del sistema, y solo quita la entrada que él mismo añadió. Sin validar en Windows.
 
+## Controles de la etapa 5.2 (campos personalizados)
+
+- **Etiquetas, nombres y opciones son datos.** Se validan en longitud y en caracteres de control, se guardan
+  como texto y la interfaz los escribe solo como texto (`textContent`). Una etiqueta con HTML no se ejecuta.
+  Una prueba automática comprueba que los scripts del editor no usan `innerHTML`, `insertAdjacentHTML`,
+  `document.write` ni `eval`.
+- **Opciones manipuladas.** Un valor enviado solo es válido si es exactamente una de las opciones del campo. Las
+  opciones con caracteres de control, repetidas por valor o por etiqueta, o con un predeterminado que no es una
+  de ellas, se rechazan al cargar el archivo.
+- **Nombres reservados.** Un campo no puede usar el nombre de identidad, contraseña, un campo adicional, el token
+  CSRF o el código MFA. Tampoco puede repetir otro campo.
+- **Límites de tamaño.** Como máximo 20 campos y 50 opciones por campo. Etiquetas de hasta 80 caracteres, textos
+  de hasta 1000. Un número por encima de 15 dígitos enteros o 6 decimales se rechaza. Los números y las fechas
+  solo admiten dígitos ASCII: `\d` aceptaba otros alfabetos y se corrigió en esta etapa.
+- **Contraseña en formularios GET.** Con `"metodo": "GET"` la contraseña viaja en la URL y puede quedar en los
+  registros del servidor objetivo. El motor no la guarda en resultados ni en informes; el riesgo está en el sistema
+  probado. Úsese solo contra laboratorios propios.
+- **Campos desactivados.** Nunca se envían, aunque figuren en el mapa de valores de una solicitud. Una solicitud
+  con un identificador que el formulario no declara se rechaza antes de enviar nada.
+- **Sin inventar valores reales.** Los valores de prueba son fijos y sintéticos. El servidor de laboratorio solo
+  valida reglas propias de prueba.
+- **Migración sin pérdida.** Un archivo de versión 1 se lee sin cambios. Un archivo que no usa funciones de la
+  versión 2 se escribe en versión 1. La versión nunca baja al guardar.
+
 ## Qué NO está implementado
 
 - **TLS.** `security tls` verifica contra el almacén de confianza del sistema, o contra la autoridad propia configurada para un origen concreto (`autoridades.json`). Nunca se desactiva la verificación. Las cabeceras, el TLS y los tiempos solo se comprueban en objetivos registrados.

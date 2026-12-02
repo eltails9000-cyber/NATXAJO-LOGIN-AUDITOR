@@ -207,8 +207,9 @@ def _caso(caso: Caso, contexto: Contexto) -> ResultadoCaso:
             identidad=caso.identidad,
             contrasena=caso.contrasena,
             token=token,
+            personalizados=caso.valores_personalizados,
         )
-        respuesta = contexto.peticion("POST", formulario.ruta, campos, sesion)
+        respuesta = contexto.peticion(formulario.metodo, formulario.ruta, campos, sesion)
     except (Detenida, FalloTecnico) as exc:
         return interrupcion(formulario, caso.id, caso.cuenta, exc)
     observado, motivo = clasificar(respuesta, formulario.reglas)

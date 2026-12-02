@@ -83,6 +83,86 @@ límites toman sus valores por defecto.
 - `respuesta`: marcadores de texto. `exito` y `fallo` se buscan en el cuerpo; `bloqueo` indica un
   control del servidor; `ruta_login` es la ruta del formulario (una redirección a ella es un rechazo).
 
+### Campos personalizados y método de envío (versión 2)
+
+Un formulario puede declarar campos adicionales, cada uno con su tipo, su obligatoriedad y sus restricciones,
+y el método de envío: `POST` (por defecto) o `GET`, con los campos en la cadena de consulta. Estas funciones
+requieren `"version": 2`. Un archivo que no las usa sigue siendo de versión 1 y no cambia de forma; un archivo de
+versión 1 que las contenga se rechaza con un mensaje que lo indica.
+
+```json
+{
+  "id": "registro",
+  "metodo": "POST",
+  "campos_personalizados": [
+    {"id": "edad", "nombre": "edad", "etiqueta": "Edad", "tipo": "numero",
+     "obligatorio": true, "activo": true, "orden": 0, "minimo": "18", "maximo": "99"},
+    {"id": "ciudad", "nombre": "ciudad", "etiqueta": "Ciudad", "tipo": "seleccion",
+     "obligatorio": false, "activo": true, "orden": 1,
+     "opciones": [{"valor": "a", "etiqueta": "Ciudad A"}, {"valor": "b", "etiqueta": "Ciudad B"}]}
+  ]
+}
+```
+
+| Clave | Obligatoria | Significado |
+|---|---|---|
+| `id` | sí | Identificador estable (minúsculas, números y guiones). No depende de la etiqueta. |
+| `nombre` | sí | Nombre del campo en la solicitud. Sin repetir, y distinto de los campos de identidad, contraseña, adicionales, token y MFA. |
+| `etiqueta` | sí | Texto visible, de 1 a 80 caracteres, sin caracteres de control. Se trata como dato, nunca como HTML. |
+| `tipo` | sí | `texto`, `correo`, `numero`, `seleccion`, `fecha` o `booleano`. |
+| `obligatorio` | sí | `true` o `false`. |
+| `activo` | no (por defecto `true`) | Un campo desactivado no se envía, no se valida frente a valores y no genera casos. Sus límites siguen comprobándose al cargar el archivo. |
+| `orden` | sí | Entero único de 0 a 999. Define el orden de la lista. |
+| `predeterminado` | no | Valor de la línea base. Debe cumplir el tipo y los límites del campo. |
+| `longitud_minima`, `longitud_maxima` | no | Solo en `texto`. De 0 a 1000. |
+| `minimo`, `maximo` | no | Solo en `numero`. Decimales escritos como texto, con punto: `"18"`, `"0.5"`. |
+| `fecha_minima`, `fecha_maxima` | no | Solo en `fecha`. Formato `AAAA-MM-DD`. |
+| `opciones` | sí en `seleccion` | De 1 a 50 pares `{"valor", "etiqueta"}`. Sin valores ni etiquetas repetidos. |
+
+Un formulario admite como máximo 20 campos. Cualquier clave que no corresponda al tipo es un error, no se ignora.
+
+**Validación por tipo**
+
+| Tipo | Valor válido |
+|---|---|
+| `texto` | Dentro de los límites de longitud y sin caracteres de control. |
+| `correo` | Formato `usuario@dominio.ext`. Acepta etiquetas con `+`, `.` y subdominios; rechaza espacios y arrobas dobles. Solo caracteres ASCII: no admite direcciones internacionales. |
+| `numero` | Decimal con punto y solo dígitos ASCII, sin notación científica, dentro de mínimo y máximo. `0` es un valor válido. |
+| `seleccion` | Exactamente uno de sus valores. Sin normalizar mayúsculas ni espacios. |
+| `fecha` | Fecha real en `AAAA-MM-DD` (rechaza 30 de febrero), dentro de sus límites. |
+| `booleano` | Exactamente `true` o `false`. `false` es un valor, no una ausencia. |
+
+**Semántica de obligatorio y opcional**
+
+- Un valor tiene tres estados: **ausente** (no se envía), **vacío** (se envía `""`) o **con valor**.
+- Un campo **obligatorio** debe estar presente y no vacío.
+- Un campo **opcional** puede estar ausente o vacío sin error. Si tiene valor, debe cumplir su tipo.
+- Un opcional **omitido** no se envía como valor vacío, salvo que tenga un predeterminado.
+- Un campo **desactivado** no existe para la prueba.
+
+**Cómo se envía**
+
+- `texto`, `correo` y `seleccion` se envían tal cual. `numero` y `fecha` en su notación canónica. `booleano` como `true` o `false`.
+- Con `"metodo": "GET"`, los campos van en la cadena de consulta y no hay cuerpo. La página se obtiene igual que antes para el token CSRF.
+- **Aviso:** en GET, todos los valores, también la contraseña, van en la URL. Los registros de acceso del servidor objetivo pueden guardarla. Úsese solo contra laboratorios propios. Los resultados y los informes de este motor no contienen la contraseña.
+
+**Suite `custom-fields`**
+
+`forms test --suite custom-fields` (o `test suites run custom-fields`) y el botón de la GUI generan un caso global `formulario-valido` con la línea base completa, y, para cada campo activo, un caso por propiedad:
+
+- obligatorio ausente u obligatorio vacío;
+- opcional omitido u opcional vacío;
+- valor válido;
+- según el tipo: `false` (booleano), `0` (número), valor de tipo incorrecto, valor fuera de límites o una opción no permitida.
+
+El caso `formulario-valido` se espera aceptado si todos los campos activos cumplen su declaración. Cada caso de campo cambia un único campo sobre una línea base válida; nunca se combinan fallos, así que el número de casos crece en línea con los campos (como máximo ocho por campo activo, más el caso global). La expectativa de cada caso sale de la declaración del campo, no de una lista escrita a mano.
+
+Con muchos campos, la matriz puede superar `max_solicitudes` (100 por defecto; el máximo es 500). Los casos que no caben quedan `SKIPPED` con motivo de presupuesto; subir el presupuesto los ejecuta.
+
+Un opcional omitido se espera **aceptado**: su omisión no es, por sí misma, un fallo. Si el servidor rechaza una solicitud que cumple la declaración, el caso es **FAIL** con el motivo «se esperaba aceptada y el servidor respondió rechazada», seguido del motivo de la respuesta: es una diferencia entre la declaración y el servidor que conviene revisar.
+
+Las suites de siempre (`validation`, `format`, `credentials`, `synthetic-accounts`) no cambian: usan la línea base de los campos obligatorios, que se rellena con un valor válido de prueba o con su predeterminado.
+
 ### Cuentas sintéticas (`cuentas.json`)
 
 ```json
@@ -291,8 +371,10 @@ natxajo targets allow-public https://ejemplo.example --motivo "Laboratorio contr
 En la página «Pruebas HTTP», el panel Formularios permite crear un formulario («Nuevo formulario») o editar uno existente («Abrir editor»).
 
 - **Campos:** identificador, tipo, ruta, nombres de los campos de identidad y de contraseña, longitudes mínima y máxima, y campos obligatorios.
-- **Obligatorio:** se expresa como longitud mínima mayor que cero, igual que en el formato existente. No hay ninguna clave nueva.
-- **Campos adicionales:** valores fijos que se envían con cada solicitud. Máximo 10.
+- **Obligatorio:** en los campos de identidad y contraseña se expresa como longitud mínima mayor que cero, como antes. Los campos personalizados tienen su propia clave `obligatorio`.
+- **Campos personalizados:** lista ordenada de hasta 20 campos. Cada uno tiene **Editar** (abre el editor del campo), **Duplicar** (crea una copia con identificador, nombre y etiqueta nuevos), **Subir** y **Bajar** (cambian el orden), **Activar** o **Desactivar**, y **Eliminar**, que pide confirmación. El editor valida el campo antes de aceptarlo y muestra los motivos concretos. El servidor repite todas las comprobaciones al guardar.
+- **Método de envío:** `POST` o `GET`.
+- **Campos adicionales:** valores fijos que se envían con cada solicitud. No hay un límite de número; cada valor admite hasta 200 caracteres.
 - **Token CSRF** y, para el tipo MFA, **segundo factor** con su marcador.
 - **Respuestas esperadas:** textos de éxito, de fallo y de bloqueo, y la ruta de login.
 - **Vista previa:** muestra la solicitud que se enviaría y cuántos casos genera cada suite. No envía nada y no muestra contraseñas.
@@ -301,6 +383,8 @@ En la página «Pruebas HTTP», el panel Formularios permite crear un formulario
 Límites conocidos:
 
 - Los demás formularios no cambian: se conservan tal cual estaban en el archivo. No hay ninguna operación para eliminar formularios.
+- Los campos se reordenan con botones, no arrastrando. La eliminación de un campo pide confirmación y no se guarda hasta confirmar el formulario.
+- La CLI solo lee los campos (`forms inspect`); la terminal solo lista formularios. La edición de campos está en la GUI y en el archivo.
 - La comprobación de que el archivo no cambió justo antes de reemplazarlo reduce, pero no elimina, la ventana entre la lectura y el reemplazo. No hay bloqueo entre procesos.
 - Las copias se acumulan en `config/pruebas/`. No se borran automáticamente.
 - Solo en la GUI. La CLI y la terminal no crean ni editan formularios.
@@ -336,6 +420,10 @@ El script no modifica el PATH del sistema ni pide permisos de administrador. No 
 
 Declarado y no resuelto en esta rama:
 
+- **Campos personalizados en versiones anteriores del motor**: un archivo de versión 2 no puede leerlo una versión anterior del motor. Hay que actualizar todas las copias antes de usarlo.
+- **Validación del editor**: las comprobaciones de la GUI son orientativas. El servidor es quien decide, y un motivo de la GUI puede diferir del del servidor en casos límite.
+- **Campos sin edición en la terminal ni en la CLI**: solo existen en la GUI y en el archivo.
+- **Correos internacionales**: las direcciones con caracteres no ASCII se rechazan. Un formulario que las acepte no puede probarse con esta versión.
 - **Validación en Windows**: la CI (`.github/workflows/windows.yml`) ejecuta la suite en `windows-latest` con PowerShell 5.1, PowerShell 7 y CMD. No se ha ejecutado desde este entorno, así que la compatibilidad con Windows no está verificada. Riesgos conocidos: pruebas que dependen de permisos POSIX (modo 0600 de la clave de firma, `tests/test_informes.py`) y de enlaces simbólicos (`tests/test_mantenimiento.py`, `tests/test_auditoria_motor.py`, `tests/test_plugin_package.py`).
 - **PATH en Windows**: la lógica de PATH del instalador no se ha ejecutado en Windows. Hay que comprobar que el valor del PATH del usuario conserva su tipo y que `natxajo` funciona en una ventana nueva tras instalar y tras desinstalar.
 - **Windows Terminal y la terminal de VS Code**: no se han probado.
