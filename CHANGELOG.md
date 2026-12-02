@@ -2,6 +2,29 @@
 
 ## [Sin publicar]
 
+- Etapa 5.2: editor avanzado de formularios con campos personalizados.
+  - Campos con identificador estable, nombre, etiqueta, tipo, obligatoriedad, activación, orden, predeterminado y
+    restricciones por tipo: texto, correo, número, selección, fecha y booleano.
+  - Formato: `"version": 2` admite `campos_personalizados` y `metodo` (`POST` o `GET`). Un archivo sin estas funciones
+    sigue en versión 1 y no cambia. La versión nunca baja al guardar. Un archivo de versión 1 que las use se rechaza.
+  - Semántica: ausente, vacío y valor distintos. Un opcional omitido se espera aceptado. Un campo desactivado no se
+    envía ni se valida frente a valores.
+  - Generador de matrices: suite `custom-fields`, un fallo por caso sobre una línea base válida, sin combinaciones;
+    las expectativas salen de la declaración del campo.
+  - El motor envía los campos en la solicitud. En `GET` los envía en la cadena de consulta: antes se descartaban.
+  - GUI: administrador de campos dentro del editor (crear, editar, duplicar, reordenar, activar, eliminar con
+    confirmación) con validación previa y motivos concretos.
+  - CLI: `forms inspect` muestra los campos en una tabla; `forms test --suite custom-fields` ejecuta la suite.
+  - Corregido en el núcleo de la GUI: un diálogo nuevo borraba al anterior. Ahora el anterior se suspende y vuelve al
+    cerrarse el nuevo, así una confirmación no pierde los cambios del editor.
+  - Cambio de expectativa en pruebas existentes: la versión 2 de formularios pasa de inválida a válida. El caso que la
+    rechazaba usa ahora la versión 3.
+
+  - Corrección: los números y las fechas solo admiten dígitos ASCII. `\d` aceptaba dígitos de otros alfabetos,
+    que `Decimal` convertía en silencio. Pruebas de regresión con mutación comprobada.
+  - Caso global `formulario-valido` en la suite `custom-fields`, con la línea base completa.
+  - Pruebas de edición: eliminar, reordenar, duplicar, desactivar, identificadores estables, reautenticación,
+    confirmación, auditoría sin valores de campos y la contraseña de un formulario GET fuera de resultados e informes.
 - Etapa 5.1, cierre: autoridades propias para TLS, política de destinos, editor de formularios y PATH de usuario en Windows.
   - TLS: `config/pruebas/autoridades.json` asocia un origen `https` con un PEM. Solo se usa para ese origen. Sin el
     archivo, el almacén del sistema. Una configuración inválida impide la ejecución. Causas de error TLS en castellano y
