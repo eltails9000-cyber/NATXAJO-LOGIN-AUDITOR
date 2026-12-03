@@ -50,12 +50,17 @@ def test_candidates_cover_the_py_launcher_and_both_python_names() -> None:
 def test_arguments_are_forwarded_and_the_exit_code_propagates() -> None:
     text = _text()
     assert "$Entry @args" in text
-    assert text.rstrip().endswith("exit $LASTEXITCODE")
+    # El codigo de salida de main.py se guarda, se restaura la carpeta y se devuelve tal cual.
+    assert "$Codigo = $LASTEXITCODE" in text
+    assert text.rstrip().endswith("exit $Codigo")
 
 
 def test_paths_with_spaces_are_handled_as_literal_paths() -> None:
     text = _text()
-    assert "Set-Location -LiteralPath $ProjectRoot" in text
+    # Push-Location cambia la carpeta solo mientras dura el lanzador; Pop-Location la restaura para la sesion.
+    assert "Push-Location -LiteralPath $ProjectRoot" in text
+    assert "Pop-Location" in text
+    assert "Set-Location" not in text
     assert "Test-Path -LiteralPath $Entry" in text
     assert "Join-Path $ProjectRoot" in text
 
