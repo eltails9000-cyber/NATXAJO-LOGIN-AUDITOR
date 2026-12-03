@@ -2,6 +2,22 @@
 
 ## [Sin publicar]
 
+- Etapa 5.3: petición HTTP interactiva y protección de datos sensibles.
+  - Petición HTTP interactiva en la GUI, en «Pruebas HTTP»: comprobación del servidor con reintentos, confirmación
+    manual con método y endpoint, un único POST tras confirmar, respuesta mostrada como texto y auditoría sin valores.
+    Usa el mismo cliente HTTP del motor. Ver `docs/PRUEBAS_HTTP.md`.
+  - Cambio de comportamiento: un formulario con credenciales no admite `GET`. Se rechaza al cargar, al guardar y antes
+    de ejecutar. Incompatible con formularios de la 5.2 con `GET` y credenciales: el archivo deja de cargar hasta cambiar
+    el método a `POST`.
+  - Corrección: los valores se descartan al cancelar, al no estar disponible el servidor y tras el envío, también si
+    falla. La ubicación y las cabeceras mostradas se redactan igual que el cuerpo.
+  - Auditoría: `pruebas.interactiva_enviada` declara método, confirmación y código; `pruebas.interactiva_disponibilidad`,
+    el último código.
+  - Pruebas: tiempo máximo real contra un servidor que no responde, respuesta HTML mostrada como texto, apertura del
+    navegador predeterminado, redacción de ubicación y cabeceras, marcador ausente en los registros, y en el navegador
+    la confirmación con endpoint, la respuesta HTML y los siete casos del formulario verificados uno a uno con su
+    reautenticación.
+  - Pendiente: campos personalizados sensibles; validación en Windows del modo interactivo.
 - Etapa 5.2: editor avanzado de formularios con campos personalizados.
   - Campos con identificador estable, nombre, etiqueta, tipo, obligatoriedad, activación, orden, predeterminado y
     restricciones por tipo: texto, correo, número, selección, fecha y booleano.

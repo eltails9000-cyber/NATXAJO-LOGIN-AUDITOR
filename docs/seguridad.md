@@ -182,9 +182,12 @@ Estos límites vienen del documento maestro y no se relajan:
 - **Límites de tamaño.** Como máximo 20 campos y 50 opciones por campo. Etiquetas de hasta 80 caracteres, textos
   de hasta 1000. Un número por encima de 15 dígitos enteros o 6 decimales se rechaza. Los números y las fechas
   solo admiten dígitos ASCII: `\d` aceptaba otros alfabetos y se corrigió en esta etapa.
-- **Contraseña en formularios GET.** Con `"metodo": "GET"` la contraseña viaja en la URL y puede quedar en los
-  registros del servidor objetivo. El motor no la guarda en resultados ni en informes; el riesgo está en el sistema
-  probado. Úsese solo contra laboratorios propios.
+- **Contraseña en formularios GET.** Bloqueada por defecto. Un formulario con credenciales (contraseña o código MFA)
+  no admite `GET`: se rechaza al cargar, al guardar y antes de ejecutar, sin excepción administrativa. Los campos
+  personalizados sensibles aún no están marcados como tales.
+- **Petición HTTP interactiva.** Los valores se descartan al cancelar, al no estar disponible el servidor y tras el
+  envío, también si el envío falla. La redacción cubre el cuerpo, la ubicación y las cabeceras mostradas. Las cookies y
+  la cabecera `Authorization` no se muestran. La auditoría declara método, confirmación y código, sin valores.
 - **Campos desactivados.** Nunca se envían, aunque figuren en el mapa de valores de una solicitud. Una solicitud
   con un identificador que el formulario no declara se rechaza antes de enviar nada.
 - **Sin inventar valores reales.** Los valores de prueba son fijos y sintéticos. El servidor de laboratorio solo

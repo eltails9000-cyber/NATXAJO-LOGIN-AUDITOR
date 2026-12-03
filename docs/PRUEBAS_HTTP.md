@@ -86,7 +86,7 @@ límites toman sus valores por defecto.
 ### Campos personalizados y método de envío (versión 2)
 
 Un formulario puede declarar campos adicionales, cada uno con su tipo, su obligatoriedad y sus restricciones,
-y el método de envío: `POST` (por defecto) o `GET`, con los campos en la cadena de consulta. Estas funciones
+y el método de envío: `POST` (por defecto) o `GET`. Estas funciones
 requieren `"version": 2`. Un archivo que no las usa sigue siendo de versión 1 y no cambia de forma; un archivo de
 versión 1 que las contenga se rechaza con un mensaje que lo indica.
 
@@ -143,8 +143,10 @@ Un formulario admite como máximo 20 campos. Cualquier clave que no corresponda 
 **Cómo se envía**
 
 - `texto`, `correo` y `seleccion` se envían tal cual. `numero` y `fecha` en su notación canónica. `booleano` como `true` o `false`.
-- Con `"metodo": "GET"`, los campos van en la cadena de consulta y no hay cuerpo. La página se obtiene igual que antes para el token CSRF.
-- **Aviso:** en GET, todos los valores, también la contraseña, van en la URL. Los registros de acceso del servidor objetivo pueden guardarla. Úsese solo contra laboratorios propios. Los resultados y los informes de este motor no contienen la contraseña.
+- Con `"metodo": "GET"`, los campos van en la cadena de consulta y no hay cuerpo. Un formulario con credenciales no admite `GET` (ver la protección más abajo).
+- **Protección GET:** la contraseña y el código MFA son campos sensibles. Un formulario que los declara y usa `GET` se rechaza al cargar, al guardar y antes de ejecutar, con el motivo «GET enviaría la contraseña en la URL; use POST». No hay excepción administrativa.
+- **Cambio incompatible:** un formulario de la etapa 5.2 con `GET` y credenciales ya no carga, y con él se para todo el archivo `config/pruebas/formularios.json`. Cámbielo a `POST` para volver a usarlo.
+- Un campo personalizado con un secreto no se marca como sensible todavía; ver «Pendiente».
 
 **Suite `custom-fields`**
 
@@ -416,6 +418,45 @@ El script no modifica el PATH del sistema ni pide permisos de administrador. No 
   sintética y se detiene en el primer bloqueo. No reintenta tras un bloqueo.
 - No guarda contraseñas en configuración, base de datos, registros ni informes.
 
+## Petición HTTP interactiva (GUI)
+
+Página **Pruebas HTTP**, sección «Petición HTTP interactiva». Permite una petición real a un servidor de laboratorio
+registrado, con confirmación manual antes del envío.
+
+Flujo:
+
+1. **Configuración.** Origen registrado, endpoint, tipo de contenido (`application/x-www-form-urlencoded` o
+   `application/json`), campos (nombre, valor y si es sensible), intentos de comprobación (20 por defecto, máximo 20),
+   intervalo (2 s por defecto) y tiempo máximo por petición (10 s por defecto).
+2. **Apertura del navegador.** Se abre la dirección del endpoint con el navegador predeterminado del sistema. La
+   aplicación no asume ningún navegador concreto. Si no puede abrirlo, la dirección queda visible para abrirla a mano.
+3. **Comprobación del servidor.** Un GET sin campos al mismo endpoint, con reintentos. Una respuesta 4xx indica un
+   servidor en marcha y no se reintenta. Los errores de conexión y los 5xx sí se reintentan hasta agotar los intentos.
+   Si el servidor no está disponible, no se envía nada.
+4. **Confirmación manual.** La pantalla dice «Comprueba el navegador y confirma que deseas enviar la petición al
+   servidor de laboratorio», con el método y el endpoint. Solo «Confirmar y enviar POST» envía la petición.
+5. **Envío y respuesta.** Un único POST con el tipo de contenido elegido. La respuesta muestra código, descripción,
+   tipo de contenido, tiempo, ubicación, cabeceras de seguridad y el cuerpo como texto, que nunca se ejecuta. El cuerpo
+   completo (hasta 64 KiB) se pide aparte.
+
+Garantías:
+
+- Usa el mismo cliente HTTP que el motor de pruebas: verificación TLS, política de destinos y DNS fijado. No hay un
+  segundo cliente.
+- Iniciar la petición es una operación crítica: exige confirmación y reautenticación reciente.
+- Cancelar, vencer el plazo de decisión, o no estar disponible el servidor, no envía nada y descarta los valores.
+- Los valores sensibles se sustituyen por `[redactado]` en el cuerpo, la ubicación y las cabeceras mostradas.
+- Las cookies y la cabecera `Authorization` no se muestran. El navegador no comparte cookies ni sesiones con el motor.
+- El panel muestra nombres y marcas de los campos, nunca sus valores.
+- La auditoría registra la sesión, el origen, la ruta, el método, el código HTTP, la duración, la confirmación y el
+  motivo de cancelación. Nunca registra valores de campos.
+
+Límites:
+
+- La comprobación hace un GET al mismo endpoint. Si ese endpoint tuviera efectos con GET, los tendría.
+- La apertura del navegador depende del sistema. No está verificada en Windows; ver `docs/PRUEBAS_WINDOWS.md`.
+- No hay excepción administrativa para enviar credenciales por GET.
+
 ## Pendiente
 
 Declarado y no resuelto en esta rama:
@@ -423,6 +464,7 @@ Declarado y no resuelto en esta rama:
 - **Campos personalizados en versiones anteriores del motor**: un archivo de versión 2 no puede leerlo una versión anterior del motor. Hay que actualizar todas las copias antes de usarlo.
 - **Validación del editor**: las comprobaciones de la GUI son orientativas. El servidor es quien decide, y un motivo de la GUI puede diferir del del servidor en casos límite.
 - **Campos sin edición en la terminal ni en la CLI**: solo existen en la GUI y en el archivo.
+- **Campos personalizados sensibles**: solo la contraseña y el código MFA son sensibles. Un campo personalizado con un secreto no se marca como sensible: si se envía por GET, quedará en la URL.
 - **Correos internacionales**: las direcciones con caracteres no ASCII se rechazan. Un formulario que las acepte no puede probarse con esta versión.
 - **Validación en Windows**: la CI (`.github/workflows/windows.yml`) ejecuta la suite en `windows-latest` con PowerShell 5.1, PowerShell 7 y CMD. No se ha ejecutado desde este entorno, así que la compatibilidad con Windows no está verificada. Riesgos conocidos: pruebas que dependen de permisos POSIX (modo 0600 de la clave de firma, `tests/test_informes.py`) y de enlaces simbólicos (`tests/test_mantenimiento.py`, `tests/test_auditoria_motor.py`, `tests/test_plugin_package.py`).
 - **PATH en Windows**: la lógica de PATH del instalador no se ha ejecutado en Windows. Hay que comprobar que el valor del PATH del usuario conserva su tipo y que `natxajo` funciona en una ventana nueva tras instalar y tras desinstalar.
