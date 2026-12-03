@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from natxajo_auditor.core.exceptions import ValidationError
 from natxajo_auditor.kernel.context import RuntimeContext
 from natxajo_auditor.kernel.kernel import Kernel
 from natxajo_auditor.pruebas.campos import casos_del_campo, valores_base_de
@@ -20,7 +21,6 @@ from natxajo_auditor.pruebas.esquema import cargar_formularios
 from natxajo_auditor.pruebas.modelo import TipoCampo
 from tests.conftest import ADMIN_PASSWORD, ADMIN_USER, install_administrator
 from tests.laboratorio_http import (
-    CLAVE_A,
     CUENTAS_PRUEBA,
     LIMITES_PRUEBA,
     Escenario,
@@ -230,16 +230,16 @@ def test_un_valor_de_seleccion_no_permitido_se_rechaza_en_el_servidor(
     assert caso["resultado"] == "PASS"
 
 
-def test_metodo_get_envia_los_campos_en_la_consulta(arrancar: Callable[..., Kernel]) -> None:
+def test_metodo_get_con_credenciales_no_envia_nada(arrancar: Callable[..., Kernel]) -> None:
+    # Un formulario GET con contraseña se rechaza antes de la primera solicitud: la contraseña
+    # nunca llega a la URL ni al servidor objetivo.
     kernel = arrancar(formulario(metodo="GET", ruta="/buscar"))
     with LaboratorioHttp() as lab:
-        ejecucion = _suite(kernel, lab, "credentials")
-        consultas = list(lab.campos_recibidos)
+        with pytest.raises(ValidationError, match="GET enviaría la contraseña"):
+            _suite(kernel, lab, "credentials")
+        recibidas = list(lab.campos_recibidos)
 
-    assert [r["resultado"] for r in ejecucion["resultados"]] == ["PASS", "PASS", "PASS"]
-    assert consultas, "el servidor no recibió ninguna consulta"
-    assert all("usuario" in c and "clave" in c for c in consultas)
-    assert CLAVE_A in [c.get("clave") for c in consultas]
+    assert recibidas == []
 
 
 def test_un_formulario_antiguo_sin_campos_sigue_funcionando(

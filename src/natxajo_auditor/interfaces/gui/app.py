@@ -147,11 +147,16 @@ class Route:
 
 
 class GuiApp:
-    def __init__(self, kernel: Kernel, port: int) -> None:
+    def __init__(
+        self,
+        kernel: Kernel,
+        port: int,
+        navegador: Callable[[str], bool] | None = None,
+    ) -> None:
         self._kernel = kernel
         self._port = port
         self._reads = ReadModels(kernel)
-        self._actions = Actions(kernel)
+        self._actions = Actions(kernel, navegador)
         self._trabajos = GestorTrabajos(kernel.context.project_root)
         self._sessions: dict[str, WebSession] = {}
         self._routes: dict[tuple[str, str], Route] = {
@@ -233,6 +238,8 @@ class GuiApp:
             ),
             ("GET", "/api/pruebas/trabajo"): Route(self._job_state),
             ("POST", "/api/pruebas/trabajo/cancelar"): Route(self._job_cancel),
+            ("POST", "/api/pruebas/trabajo/decidir"): Route(self._job_decide),
+            ("POST", "/api/acciones/pruebas/interactiva/iniciar"): Route(self._interactive_start),
             ("POST", "/api/acciones/pruebas/objetivo"): Route(self._target_register),
             ("POST", "/api/acciones/pruebas/ejecutar"): Route(self._run_start),
             ("POST", "/api/acciones/pruebas/exportar"): Route(self._export_test_report),
@@ -571,10 +578,38 @@ class GuiApp:
 
     def _job_state(self, ctx: Context) -> dict[str, object]:
         usuario = self._reads.viewer(ctx.token()).username
-        estado = self._trabajos.estado(text_field(ctx.params, "id", maximum=64), usuario)
+        completo = ctx.params.get("completo") == "1"
+        estado = self._trabajos.estado(
+            text_field(ctx.params, "id", maximum=64), usuario, completo=completo
+        )
         if estado is None:
             raise GuiError(404, "no_encontrado", "No hay ninguna ejecución con ese identificador")
         return estado
+
+    def _job_decide(self, ctx: Context) -> dict[str, object]:
+        reject_unknown(ctx.params, frozenset({"trabajo", "accion"}))
+        usuario = self._reads.viewer(ctx.token()).username
+        decidido = self._trabajos.decidir(
+            text_field(ctx.params, "trabajo", maximum=64),
+            usuario,
+            _choice(ctx.params, "accion", ("confirmar", "cancelar")),
+        )
+        return {"decidido": decidido}
+
+    def _interactive_start(self, ctx: Context) -> dict[str, object]:
+        reject_unknown(ctx.params, _CAMPOS_INTERACTIVA)
+        return self._actions.iniciar_interactiva(
+            ctx.token(),
+            self._trabajos,
+            objetivo=text_field(ctx.params, "objetivo", maximum=200),
+            ruta=text_field(ctx.params, "ruta", maximum=200),
+            tipo_cuerpo=text_field(ctx.params, "tipo_cuerpo", maximum=100),
+            campos=_campos_interactivos(ctx.params),
+            intentos=_entero(ctx.params, "intentos", 1, 20),
+            intervalo_s=_decimal(ctx.params, "intervalo_s", 0.5, 10.0),
+            tiempo_s=_decimal(ctx.params, "tiempo_s", 1.0, 30.0),
+            confirmed=flag_field(ctx.params, "confirmado"),
+        )
 
     def _job_cancel(self, ctx: Context) -> dict[str, object]:
         usuario = self._reads.viewer(ctx.token()).username
@@ -656,6 +691,55 @@ def _params(request: Request, query: str) -> dict[str, object]:
 
 def _optional(params: dict[str, object], key: str) -> str | None:
     return text_field(params, key, required=False, maximum=120) or None
+
+
+_CAMPOS_INTERACTIVA: Final = frozenset(
+    {
+        "objetivo",
+        "ruta",
+        "tipo_cuerpo",
+        "campos",
+        "intentos",
+        "intervalo_s",
+        "tiempo_s",
+        "confirmado",
+    }
+)
+
+
+def _entero(params: dict[str, object], clave: str, minimo: int, maximo: int) -> int:
+    valor = params.get(clave)
+    if isinstance(valor, bool) or not isinstance(valor, int) or not minimo <= valor <= maximo:
+        raise GuiError(
+            422, "validacion", f"{clave} debe ser un número entero entre {minimo} y {maximo}"
+        )
+    return valor
+
+
+def _decimal(params: dict[str, object], clave: str, minimo: float, maximo: float) -> float:
+    valor = params.get(clave)
+    if (
+        isinstance(valor, bool)
+        or not isinstance(valor, (int, float))
+        or not minimo <= valor <= maximo
+    ):
+        raise GuiError(422, "validacion", f"{clave} debe estar entre {minimo} y {maximo}")
+    return float(valor)
+
+
+def _campos_interactivos(params: dict[str, object]) -> list[dict[str, object]]:
+    bruto = params.get("campos", [])
+    if not isinstance(bruto, list):
+        raise GuiError(422, "validacion", "campos debe ser una lista")
+    if len(bruto) > 20:
+        raise GuiError(422, "validacion", "la petición admite como máximo 20 campos")
+    campos: list[dict[str, object]] = []
+    for elemento in bruto:
+        if not isinstance(elemento, dict):
+            raise GuiError(422, "validacion", "cada campo debe ser un objeto")
+        reject_unknown(elemento, frozenset({"nombre", "valor", "sensible"}))
+        campos.append(dict(elemento))
+    return campos
 
 
 def _lista_textos(params: dict[str, object], key: str, *, maximo: int, longitud: int) -> list[str]:

@@ -45,6 +45,7 @@ from natxajo_auditor.pruebas.modelo import (
     ReglasRespuesta,
     TipoCampo,
     TipoFormulario,
+    campos_sensibles,
 )
 
 ARCHIVO_FORMULARIOS: Final = "formularios.json"
@@ -299,7 +300,7 @@ def _formulario(bruto: object, ruta: str) -> Formulario:
     if metodo not in METODOS_FORMULARIO:
         raise ValidationError(f"{ruta}.metodo: use POST o GET")
 
-    return Formulario(
+    formulario = Formulario(
         id=_texto(objeto.get("id"), f"{ruta}.id", IDENTIFICADOR),
         tipo=tipo,
         ruta=_texto(objeto.get("ruta"), f"{ruta}.ruta", RUTA),
@@ -312,6 +313,12 @@ def _formulario(bruto: object, ruta: str) -> Formulario:
         campos_personalizados=personalizados,
         metodo=str(metodo),
     )
+    if formulario.metodo == "GET" and campos_sensibles(formulario):
+        raise ValidationError(
+            f"{ruta}.metodo: GET enviaría la contraseña en la URL; use POST, "
+            "los formularios con credenciales no admiten GET"
+        )
+    return formulario
 
 
 def _campos_personalizados(

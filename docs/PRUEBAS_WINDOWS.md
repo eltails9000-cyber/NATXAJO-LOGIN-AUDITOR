@@ -297,3 +297,13 @@ No ejecutado. Estas comprobaciones necesitan un equipo Windows o el runner `wind
 - [ ] Windows Terminal y la terminal de VS Code: `python main.py` abre el menú y el submenú de pruebas HTTP.
 - [ ] Editor de formularios en el navegador de Windows: crear, previsualizar y guardar un formulario.
 - [ ] Riesgos conocidos: permisos POSIX (modo 0600 de la clave de firma) y enlaces simbólicos en tres pruebas.
+
+## 10. Petición HTTP interactiva (etapa 5.3)
+
+No ejecutado. Estas comprobaciones necesitan un equipo Windows.
+
+- [ ] «Iniciar petición» abre el navegador predeterminado de Windows con la dirección del endpoint.
+- [ ] Funciona con Google Chrome, Microsoft Edge, Brave y Mozilla Firefox como predeterminado.
+- [ ] Sin Chrome instalado, la petición sigue y la dirección queda visible para abrirla a mano.
+- [ ] La comprobación del servidor reintenta y se detiene al agotar los intentos.
+- [ ] Cancelar no envía ningún POST.

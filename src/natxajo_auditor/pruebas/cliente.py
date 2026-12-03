@@ -16,13 +16,14 @@ seguridad, con su valor, porque no contienen datos de sesión.
 from __future__ import annotations
 
 import http.client
+import json
 import socket
 import ssl
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urljoin, urlsplit
 
 from natxajo_auditor.core.exceptions import ServiceError, ValidationError
 from natxajo_auditor.pruebas.modelo import RUTA
@@ -42,6 +43,10 @@ CABECERAS_DE_SEGURIDAD: Final = frozenset(
     }
 )
 _METODOS: Final = frozenset({"GET", "POST"})
+# Tipos de cuerpo admitidos en POST. El motor de formularios usa el primero; la petición interactiva puede usar ambos.
+TIPO_FORMULARIO: Final = "application/x-www-form-urlencoded"
+TIPO_JSON: Final = "application/json"
+TIPOS_CUERPO: Final = frozenset({TIPO_FORMULARIO, TIPO_JSON})
 
 Resolver = Callable[[str, int], frozenset[str]]
 # Política de destinos: lanza PoliticaDestinoError si las direcciones no son admisibles.
@@ -77,6 +82,7 @@ class Respuesta:
     cookies: tuple[CookieInfo, ...]
     error: str | None = None
     seguridad: tuple[tuple[str, str], ...] = ()
+    tipo_contenido: str | None = None
 
     def cabecera_de_seguridad(self, nombre: str) -> str | None:
         """Valor de una cabecera de seguridad (nombre en minúsculas), o None si no viene."""
@@ -191,9 +197,13 @@ class ClienteHttp:
         ruta: str,
         campos: Mapping[str, str] | None,
         sesion: Sesion,
+        *,
+        tipo_cuerpo: str = TIPO_FORMULARIO,
     ) -> Respuesta:
         if metodo not in _METODOS:
             raise ValidationError("método HTTP no admitido")
+        if tipo_cuerpo not in TIPOS_CUERPO:
+            raise ValidationError("tipo de cuerpo no admitido")
         if RUTA.fullmatch(ruta) is None:
             raise ValidationError("ruta no válida para una petición de prueba")
         cabeceras = {
@@ -204,8 +214,11 @@ class ClienteHttp:
         cuerpo: bytes | None = None
         destino = ruta
         if metodo == "POST":
-            cabeceras["Content-Type"] = "application/x-www-form-urlencoded"
-            cuerpo = urlencode(dict(campos or {})).encode("utf-8")
+            cabeceras["Content-Type"] = tipo_cuerpo
+            if tipo_cuerpo == TIPO_JSON:
+                cuerpo = json.dumps(dict(campos or {}), ensure_ascii=False).encode("utf-8")
+            else:
+                cuerpo = urlencode(dict(campos or {})).encode("utf-8")
         elif campos:
             destino = f"{ruta}?{urlencode(dict(campos))}"
         if sesion.valores:
@@ -221,6 +234,7 @@ class ClienteHttp:
         crudo = b""
         cookies: tuple[CookieInfo, ...] = ()
         seguridad: tuple[tuple[str, str], ...] = ()
+        tipo_contenido: str | None = None
         error: str | None = None
         conexion = self._conexion(direccion)
         try:
@@ -228,9 +242,10 @@ class ClienteHttp:
             respuesta = conexion.getresponse()
             crudo = respuesta.read(MAX_CUERPO_BYTES)
             codigo = respuesta.status
-            ubicacion = respuesta.getheader("Location")
+            ubicacion = _ruta_de_ubicacion(ruta, respuesta.getheader("Location"))
             cookies = _procesar_cookies(respuesta.headers.get_all("Set-Cookie") or [], sesion)
             seguridad = _cabeceras_de_seguridad(respuesta.getheaders())
+            tipo_contenido = _tipo_de_contenido(respuesta.getheader("Content-Type"))
         except TimeoutError:
             error = "tiempo máximo de la petición agotado"
         except ConnectionRefusedError:
@@ -252,6 +267,7 @@ class ClienteHttp:
             cookies=cookies,
             error=error,
             seguridad=seguridad,
+            tipo_contenido=tipo_contenido,
         )
 
     def informe_tls(self, *, ahora: float | None = None) -> InformeTls:
@@ -324,6 +340,17 @@ class ClienteHttp:
         return _HttpFijada(self._origen.host, self._origen.puerto, direccion, self._timeout)
 
 
+def _ruta_de_ubicacion(ruta: str, ubicacion: str | None) -> str | None:
+    """Ruta a la que redirige el objetivo, sin consulta ni dominio.
+
+    Una ubicación relativa se resuelve frente a la ruta de la petición: `?clave=…` vuelve a esa misma ruta.
+    La consulta nunca se conserva: puede reflejar valores enviados y no hace falta para clasificar.
+    """
+    if ubicacion is None:
+        return None
+    return urlsplit(urljoin(ruta, ubicacion)).path or "/"
+
+
 def _respuesta_de_error(motivo: str, inicio: float) -> Respuesta:
     return Respuesta(
         codigo=0,
@@ -333,6 +360,13 @@ def _respuesta_de_error(motivo: str, inicio: float) -> Respuesta:
         cookies=(),
         error=motivo,
     )
+
+
+def _tipo_de_contenido(valor: str | None) -> str | None:
+    """Solo el tipo MIME, sin parámetros, y acotado: la cabecera es un dato del servidor, no una orden."""
+    if valor is None:
+        return None
+    return valor.split(";", 1)[0].strip().lower()[:100] or None
 
 
 def _cabeceras_de_seguridad(cabeceras: Sequence[tuple[str, str]]) -> tuple[tuple[str, str], ...]:

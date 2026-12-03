@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -362,22 +361,22 @@ def con_formulario_get(plataforma: Kernel, token: str) -> None:
     )
 
 
-def test_la_contrasena_de_un_formulario_get_no_aparece_en_resultados_ni_informes(
+def test_un_formulario_get_con_credenciales_no_llega_a_ejecutarse(
     plataforma: Kernel, token: str, con_formulario_get: None
 ) -> None:
+    # El formulario se escribió a mano en el archivo, sin pasar por el editor: el motor lo rechaza igual.
     with LaboratorioHttp() as lab:
         plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
-        ejecucion = plataforma.pruebas.ejecutar_suite(
-            token,
-            suite="credentials",
-            objetivo=lab.origen,
-            formulario_id="registro",
-            cuentas=["a"],
-            confirmed=True,
-        )
-        exportado = plataforma.pruebas.exportar(token, ejecucion["id"], "json")
+        with pytest.raises(ValidationError) as info:
+            plataforma.pruebas.ejecutar_suite(
+                token,
+                suite="credentials",
+                objetivo=lab.origen,
+                formulario_id="registro",
+                cuentas=["a"],
+                confirmed=True,
+            )
+        peticiones = lab.peticiones
 
-    texto = json.dumps(ejecucion)
-    contenido = Path(exportado["ruta"]).read_text(encoding="utf-8")
-    assert CLAVE_A not in texto
-    assert CLAVE_A not in contenido
+    assert CLAVE_A not in str(info.value)
+    assert peticiones == 0

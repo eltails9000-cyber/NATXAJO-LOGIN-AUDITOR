@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -27,6 +28,7 @@ EN_CURSO: Final = "en_curso"
 COMPLETADO: Final = "completado"
 CANCELADO: Final = "cancelado"
 FALLIDO: Final = "fallido"
+FASE_CONFIRMACION: Final = "esperando_confirmacion"
 
 Ejecucion = Callable[[Kernel, Callable[[str], None], threading.Event], dict[str, object]]
 
@@ -41,6 +43,13 @@ class Trabajo:
     error: str | None = None
     cancelacion: threading.Event = field(default_factory=threading.Event)
     hilo: threading.Thread | None = None
+    # Solo para trabajos interactivos: fase visible, progreso, decisión manual y cuerpo completo bajo petición.
+    interactivo: bool = False
+    fase: str | None = None
+    progreso: list[dict[str, object]] = field(default_factory=list)
+    decision: threading.Event = field(default_factory=threading.Event)
+    accion: str | None = None
+    cuerpo_completo: str | None = None
 
 
 class GestorTrabajos:
@@ -65,7 +74,9 @@ class GestorTrabajos:
         hilo.start()
         return trabajo.id
 
-    def estado(self, trabajo_id: str, usuario: str) -> dict[str, object] | None:
+    def estado(
+        self, trabajo_id: str, usuario: str, *, completo: bool = False
+    ) -> dict[str, object] | None:
         """Estado de un trabajo de la cuenta indicada. None si no existe o es de otra cuenta."""
         with self._cerrojo:
             trabajo = self._trabajos.get(trabajo_id)
@@ -77,6 +88,10 @@ class GestorTrabajos:
                 "run_id": trabajo.run_id,
                 "resultado": trabajo.resultado,
                 "error": trabajo.error,
+                "fase": trabajo.fase,
+                "progreso": list(trabajo.progreso),
+                "puede_decidir": trabajo.interactivo and trabajo.fase == FASE_CONFIRMACION,
+                "cuerpo_completo": trabajo.cuerpo_completo if completo else None,
             }
 
     def cancelar(self, trabajo_id: str, usuario: str) -> bool:
@@ -86,6 +101,63 @@ class GestorTrabajos:
                 return False
             trabajo.cancelacion.set()
             return True
+
+    def iniciar_interactiva(
+        self, usuario: str, ejecutar: Callable[[Kernel, ControlInteractivo], dict[str, object]]
+    ) -> str:
+        """Trabajo de una petición interactiva. Tiene fases, progreso y una decisión manual antes del envío."""
+        trabajo = Trabajo(id=str(uuid.uuid4()), usuario=usuario, interactivo=True)
+        control = ControlInteractivo(self, trabajo)
+
+        def correr(
+            kernel: Kernel, _al_abrir: Callable[[str], None], _cancelacion: threading.Event
+        ) -> dict[str, object]:
+            return ejecutar(kernel, control)
+
+        hilo = threading.Thread(
+            target=self._correr,
+            args=(trabajo, correr),
+            name=f"interactiva-{trabajo.id[:8]}",
+            daemon=True,
+        )
+        trabajo.hilo = hilo
+        with self._cerrojo:
+            self._trabajos[trabajo.id] = trabajo
+        hilo.start()
+        return trabajo.id
+
+    def decidir(self, trabajo_id: str, usuario: str, accion: str) -> bool:
+        """Confirma o cancela una petición que espera decisión. Solo el propietario, y solo en esa fase."""
+        if accion not in ("confirmar", "cancelar"):
+            return False
+        with self._cerrojo:
+            trabajo = self._trabajos.get(trabajo_id)
+            if trabajo is None or trabajo.usuario != usuario or not trabajo.interactivo:
+                return False
+            if trabajo.estado != EN_CURSO or trabajo.fase != FASE_CONFIRMACION:
+                return False
+            trabajo.accion = accion
+            trabajo.decision.set()
+            return True
+
+    def _fijar_fase(self, trabajo: Trabajo, fase: str, datos: dict[str, object] | None) -> None:
+        with self._cerrojo:
+            trabajo.fase = fase
+            if datos is not None:
+                trabajo.progreso.append(datos)
+
+    def _fijar_cuerpo(self, trabajo: Trabajo, cuerpo: str | None) -> None:
+        with self._cerrojo:
+            trabajo.cuerpo_completo = cuerpo
+
+    def _esperar_decision(self, trabajo: Trabajo, espera_s: float) -> str | None:
+        limite = time.monotonic() + espera_s
+        while time.monotonic() < limite:
+            if trabajo.decision.wait(0.1):
+                return trabajo.accion
+            if trabajo.cancelacion.is_set():
+                return None
+        return None
 
     def cerrar(self, espera_s: float = 30.0) -> None:
         """Pide la cancelación de los trabajos en curso y espera a que terminen."""
@@ -111,8 +183,14 @@ class GestorTrabajos:
             _LOG.exception("Fallo inesperado en la ejecución de pruebas %s", trabajo.id)
             self._terminar(trabajo, FALLIDO, error=f"error interno ({type(exc).__name__})")
         else:
-            cancelado = resultado.get("estado") == "cancelada"
-            self._terminar(trabajo, CANCELADO if cancelado else COMPLETADO, resultado=resultado)
+            estado = resultado.get("estado")
+            if estado == "no_disponible":
+                self._terminar(
+                    trabajo, FALLIDO, error="el servidor no está disponible", resultado=resultado
+                )
+            else:
+                cancelado = estado == "cancelada"
+                self._terminar(trabajo, CANCELADO if cancelado else COMPLETADO, resultado=resultado)
         finally:
             if kernel is not None:
                 try:
@@ -136,3 +214,25 @@ class GestorTrabajos:
             trabajo.estado = estado
             trabajo.resultado = resultado
             trabajo.error = error
+
+
+class ControlInteractivo:
+    """Canal entre el hilo de una petición interactiva y la interfaz. No conoce los valores de los campos."""
+
+    def __init__(self, gestor: GestorTrabajos, trabajo: Trabajo) -> None:
+        self._gestor = gestor
+        self._trabajo = trabajo
+
+    @property
+    def cancelacion(self) -> threading.Event:
+        return self._trabajo.cancelacion
+
+    def fase(self, nombre: str, datos: dict[str, object] | None = None) -> None:
+        self._gestor._fijar_fase(self._trabajo, nombre, datos)
+
+    def esperar_decision(self, espera_s: float) -> str | None:
+        """Espera la decisión del usuario. None si vence el plazo o si se pide la cancelación del trabajo."""
+        return self._gestor._esperar_decision(self._trabajo, espera_s)
+
+    def publicar_cuerpo(self, cuerpo: str | None) -> None:
+        self._gestor._fijar_cuerpo(self._trabajo, cuerpo)

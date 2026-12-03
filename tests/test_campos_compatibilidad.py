@@ -101,8 +101,11 @@ def test_un_archivo_de_version_1_con_campos_personalizados_se_rechaza() -> None:
 
 
 def test_un_archivo_de_version_1_con_metodo_get_se_rechaza() -> None:
-    with pytest.raises(ValidationError, match='"version": 2'):
+    # Un formulario con contraseña no admite GET en ninguna versión: la URL no puede llevar credenciales.
+    with pytest.raises(ValidationError, match="GET enviaría la contraseña"):
         formularios_desde_datos(_documento(1, [_con(metodo="GET")]))
+    with pytest.raises(ValidationError, match="GET enviaría la contraseña"):
+        formularios_desde_datos(_documento(2, [_con(metodo="GET")]))
 
 
 def test_el_metodo_solo_admite_get_o_post() -> None:
@@ -312,7 +315,7 @@ def test_el_formulario_con_campos_sobrevive_a_un_ciclo_completo_de_serializacion
     ]
     editor.guardar(
         config_pruebas,
-        _datos_nuevo(campos_personalizados=[completo, *otros], metodo="GET"),
+        _datos_nuevo(campos_personalizados=[completo, *otros], metodo="POST"),
         "crear",
     )
 
@@ -328,7 +331,7 @@ def test_el_formulario_con_campos_sobrevive_a_un_ciclo_completo_de_serializacion
         TipoCampo.CORREO,
         TipoCampo.BOOLEANO,
     }
-    assert primero.metodo == "GET"
+    assert primero.metodo == "POST"
 
 
 def test_la_vista_previa_muestra_la_linea_base_y_no_envia_nada(config_pruebas: Path) -> None:

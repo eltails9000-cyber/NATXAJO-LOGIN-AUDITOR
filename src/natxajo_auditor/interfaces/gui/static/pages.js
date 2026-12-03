@@ -1255,8 +1255,11 @@
       N.pintar(main, [
         cabecera("Pruebas HTTP", "Envía formularios reales a un objetivo autorizado y evalúa cada respuesta. No prueba contraseñas reales ni adivina nada.", N.el("div", { class: "acciones" }, botonRefrescar(ctx))),
         zona,
+        N.panel({ titulo: "Petición HTTP interactiva", sub: "Comprueba el servidor, pide confirmación y envía un único POST", cuerpo: panelPeticionInteractiva(ctx) }),
       ]);
-      cargarEn(zona, () => N.api("GET", "/api/pruebas"), (datos) => {
+      const ctxZona = { ...ctx, refrescar: () => cargarZona() };
+      const cargarZona = () => cargarEn(zona, () => N.api("GET", "/api/pruebas"), (datos) => {
+        const ctx = ctxZona;
         const progreso = N.el("div", { class: "columna", role: "status" }, N.el("p", { class: "muted", text: "Aún no hay ninguna ejecución en esta sesión." }));
         const historial = N.el("div", { class: "columna" });
         return [
@@ -1269,8 +1272,182 @@
           N.panel({ titulo: "Recuperación", sub: "Cierra las ejecuciones que quedaron en curso tras una caída", cuerpo: vistaRecuperacion(ctx) }),
         ];
       });
+      cargarZona();
     },
   });
+
+  /* Petición HTTP interactiva. Ningún POST se envía sin una confirmación explícita en pantalla. */
+  const FASES_INTERACTIVA = ["navegador_solicitado", "comprobando", "esperando_confirmacion", "enviando"];
+  const ETIQUETAS_FASE = {
+    navegador_solicitado: "Navegador solicitado",
+    comprobando: "Comprobación del servidor",
+    esperando_confirmacion: "Espera de confirmación",
+    enviando: "Envío POST",
+  };
+
+  function filaCampoInteractivo(nombre = "", valor = "", sensible = false) {
+    const campoNombre = N.el("input", { type: "text", name: "campo-nombre", maxlength: "40", placeholder: "nombre", value: nombre, "aria-label": "Nombre del campo" });
+    const campoValor = N.el("input", { type: sensible ? "password" : "text", name: "campo-valor", maxlength: "500", placeholder: "dato sintético", value: valor, "aria-label": "Valor del campo", autocomplete: "off" });
+    const casilla = N.el("input", { type: "checkbox", name: "campo-sensible" });
+    casilla.checked = sensible;
+    casilla.onchange = () => { campoValor.type = casilla.checked ? "password" : "text"; };
+    const quitar = N.el("button", { class: "btn", type: "button", text: "Quitar fila de la petición", onclick: () => fila.remove() });
+    const fila = N.el("div", { class: "filtros campo-fila" },
+      campoNombre, campoValor,
+      N.el("label", { class: "muted" }, casilla, " sensible (no se muestra)"),
+      quitar);
+    return fila;
+  }
+
+  function panelPeticionInteractiva(ctx) {
+    const origen = N.el("input", { id: "interactiva-objetivo", type: "url", placeholder: "http://127.0.0.1:8080", maxlength: "200" });
+    const ruta = N.el("input", { id: "interactiva-ruta", type: "text", value: "/registro", maxlength: "200" });
+    const tipo = N.el("select", { id: "interactiva-tipo" },
+      opcion("application/x-www-form-urlencoded", "Formulario (x-www-form-urlencoded)"),
+      opcion("application/json", "JSON"));
+    const intentos = N.el("input", { id: "interactiva-intentos", type: "number", min: "1", max: "20", value: "20" });
+    const intervalo = N.el("input", { id: "interactiva-intervalo", type: "number", min: "0.5", max: "10", step: "0.5", value: "2" });
+    const tiempo = N.el("input", { id: "interactiva-tiempo", type: "number", min: "1", max: "30", step: "1", value: "10" });
+    const filas = N.el("div", { class: "columna", id: "interactiva-campos" });
+    filas.append(filaCampoInteractivo("usuario", "prueba-a", false), filaCampoInteractivo("clave", "", true));
+    const añadir = N.el("button", { class: "btn", type: "button", text: "Añadir campo a la petición", onclick: () => filas.append(filaCampoInteractivo()) });
+    const estado = N.el("div", { class: "columna", role: "status", id: "interactiva-estado" },
+      N.el("p", { class: "muted", text: "Use únicamente datos sintéticos y un servidor autorizado." }));
+    const iniciar = N.el("button", {
+      id: "interactiva-iniciar", class: "btn btn-peligro", type: "button", text: "Iniciar petición (crítica)",
+      onclick: async () => {
+        const campos = [...filas.querySelectorAll(".campo-fila")].map((fila) => ({
+          nombre: fila.querySelector("input[name=campo-nombre]").value,
+          valor: fila.querySelector("input[name=campo-valor]").value,
+          sensible: fila.querySelector("input[name=campo-sensible]").checked,
+        }));
+        const cuerpo = {
+          objetivo: origen.value, ruta: ruta.value, tipo_cuerpo: tipo.value, campos,
+          intentos: Number(intentos.value), intervalo_s: Number(intervalo.value), tiempo_s: Number(tiempo.value),
+        };
+        try {
+          const respuesta = await N.accionCritica((confirmado) => N.api("POST", "/api/acciones/pruebas/interactiva/iniciar", { cuerpo: { ...cuerpo, confirmado } }), {
+            titulo: "Iniciar petición HTTP interactiva",
+            texto: `Se abrirá el navegador en ${origen.value || "el objetivo"} y se comprobará el servidor. El POST solo se envía si confirma en la pantalla siguiente. Los campos sensibles no se muestran.`,
+            etiqueta: "Iniciar",
+          });
+          if (respuesta) {
+            // El servidor ya tiene los valores desde el inicio: no se dejan escritos en la pantalla.
+            filas.querySelectorAll("input[name=campo-valor]").forEach((entrada) => { entrada.value = ""; });
+            seguirPeticionInteractiva(estado, respuesta.trabajo, ctx);
+          }
+        } catch (fallo) {
+          if (!esSesionCaducada(fallo)) N.aviso("error", "No se pudo iniciar la petición", fallo.message);
+        }
+      } });
+    return N.el("div", { class: "columna" },
+      N.el("div", { class: "filtros" },
+        N.el("div", { class: "campo" }, N.el("label", { for: "interactiva-objetivo", text: "Origen autorizado" }), origen),
+        N.el("div", { class: "campo" }, N.el("label", { for: "interactiva-ruta", text: "Endpoint" }), ruta),
+        N.el("div", { class: "campo" }, N.el("label", { for: "interactiva-tipo", text: "Tipo de contenido" }), tipo)),
+      N.el("p", { class: "ayuda muted", text: "Método: POST. Los campos viajan en el cuerpo, nunca en la URL." }),
+      N.el("div", { class: "filtros" },
+        N.el("div", { class: "campo" }, N.el("label", { for: "interactiva-intentos", text: "Intentos de comprobación" }), intentos),
+        N.el("div", { class: "campo" }, N.el("label", { for: "interactiva-intervalo", text: "Intervalo (s)" }), intervalo),
+        N.el("div", { class: "campo" }, N.el("label", { for: "interactiva-tiempo", text: "Tiempo máximo (s)" }), tiempo)),
+      N.el("fieldset", { class: "campo" }, N.el("legend", { text: "Campos del formulario" }), filas, añadir),
+      N.el("div", { class: "acciones" }, iniciar),
+      estado);
+  }
+
+  function seguirPeticionInteractiva(destino, trabajo, ctx) {
+    const marca = {};
+    destino.__seguimiento = marca;
+    const tick = async () => {
+      if (destino.__seguimiento !== marca || !destino.isConnected) return;
+      try {
+        const estado = await N.api("GET", "/api/pruebas/trabajo", { query: { id: trabajo } });
+        if (destino.__seguimiento !== marca) return;
+        N.pintar(destino, pintarPeticionInteractiva(estado, trabajo));
+        if (estado.estado === "en_curso") setTimeout(tick, 700);
+      } catch (fallo) {
+        if (!esSesionCaducada(fallo) && destino.__seguimiento === marca) N.pintar(destino, [N.alerta("peligro", `No se pudo consultar la petición. ${fallo.message}`)]);
+      }
+    };
+    tick();
+  }
+
+  function decidirPeticion(trabajo, accion, destino) {
+    return async () => {
+      try {
+        await N.api("POST", "/api/pruebas/trabajo/decidir", { cuerpo: { trabajo, accion } });
+      } catch (fallo) {
+        if (!esSesionCaducada(fallo)) N.aviso("error", "No se pudo registrar la decisión", fallo.message);
+      }
+    };
+  }
+
+  function pintarPeticionInteractiva(estado, trabajo) {
+    const resultado = estado.resultado || {};
+    const fase = estado.fase;
+    const indice = FASES_INTERACTIVA.indexOf(fase);
+    const pasos = [
+      N.el("li", { text: "Configuración: hecha" }),
+      ...FASES_INTERACTIVA.map((f, i) => {
+        let marca = "pendiente";
+        if (estado.estado === "completado" || (indice > i)) marca = "hecho";
+        else if (indice === i && estado.estado === "en_curso") marca = "en curso";
+        return N.el("li", { text: `${ETIQUETAS_FASE[f]}: ${marca}` });
+      }),
+    ];
+    const nodos = [N.el("ol", { class: "pasos" }, pasos)];
+    if (estado.estado === "en_curso") {
+      nodos.push(N.badge(ETIQUETAS_FASE[fase] || "En curso", "info"));
+    }
+    if (Array.isArray(resultado.comprobaciones) && resultado.comprobaciones.length) {
+      nodos.push(N.el("p", { text: `Disponibilidad: ${resultado.disponible ? "disponible" : "no disponible"}` }));
+    }
+    const progresoComprobacion = (estado.progreso || []).filter((p) => p && typeof p.codigo !== "undefined");
+    if (progresoComprobacion.length) {
+      nodos.push(N.el("ul", {}, progresoComprobacion.map((p) =>
+        N.el("li", { text: `Intento ${p.intento}: ${p.codigo ? `HTTP ${p.codigo} ${p.descripcion}` : `sin respuesta (${p.error || "error"})`} · ${p.duracion_ms} ms` }))));
+    }
+    if (estado.puede_decidir) {
+      const envio = (estado.progreso || []).find((p) => p && p.metodo === "POST" && p.ruta) || {};
+      nodos.push(N.alerta("aviso", "Comprueba el navegador y confirma que deseas enviar la petición al servidor de laboratorio."));
+      nodos.push(N.el("p", { text: `Método: ${envio.metodo || "POST"} · Endpoint: ${envio.ruta || "-"} · URL: ${envio.url || "-"}` }));
+      nodos.push(N.el("div", { class: "acciones" },
+        N.el("button", { class: "btn btn-peligro", type: "button", text: "Confirmar y enviar POST", onclick: decidirPeticion(trabajo, "confirmar") }),
+        N.el("button", { class: "btn", type: "button", text: "Cancelar", onclick: decidirPeticion(trabajo, "cancelar") })));
+    }
+    if (estado.estado === "cancelado" || estado.estado === "completado" || estado.estado === "fallido") {
+      nodos.push(N.el("p", { text: `Identificador de auditoría (sesión): ${resultado.sesion || "-"}` }));
+    }
+    if (estado.estado === "cancelado") {
+      nodos.push(N.alerta("aviso", `Petición cancelada sin enviar. Motivo: ${resultado.motivo || "cancelada"}.`));
+    }
+    if (estado.estado === "fallido") {
+      nodos.push(N.alerta("peligro", `La petición no se envió: ${estado.error || "error"}.`));
+    }
+    if (estado.estado === "completado" && resultado.respuesta) {
+      const r = resultado.respuesta;
+      const cabeceras = (r.cabeceras || []).map(([nombre, valor]) => `${nombre}: ${valor}`).join("\n") || "(sin cabeceras de seguridad)";
+      const cuerpo = N.el("pre", { class: "respuesta-http", text: r.cuerpo || "(sin contenido)" });
+      const completo = N.el("pre", { class: "respuesta-http", hidden: "" });
+      const ver = N.el("button", { class: "btn", type: "button", text: "Ver contenido completo", onclick: async () => {
+        const detalle = await N.api("GET", "/api/pruebas/trabajo", { query: { id: trabajo, completo: "1" } });
+        completo.textContent = detalle.cuerpo_completo || "(sin contenido)";
+        completo.hidden = false;
+        ver.disabled = true;
+      } });
+      nodos.push(N.el("dl", { class: "ficha" },
+        N.el("dt", { text: "Método y endpoint" }), N.el("dd", { text: `POST ${(estado.progreso || []).find((p) => p && p.ruta)?.ruta || "-"}` }),
+        N.el("dt", { text: "Código HTTP" }), N.el("dd", { text: `${r.codigo} ${r.descripcion}` }),
+        N.el("dt", { text: "Tipo de contenido" }), N.el("dd", { text: r.tipo_contenido || "-" }),
+        N.el("dt", { text: "Tiempo de respuesta" }), N.el("dd", { text: `${r.duracion_ms} ms` }),
+        N.el("dt", { text: "Ubicación" }), N.el("dd", { text: r.ubicacion || "-" }),
+        N.el("dt", { text: "Cabeceras de seguridad" }), N.el("dd", { text: cabeceras })),
+        N.el("h4", { text: "Contenido recibido (texto, no ejecutado)" }), cuerpo,
+        r.truncado ? N.el("div", { class: "acciones" }, ver) : null,
+        completo);
+    }
+    return nodos;
+  }
 
   function tablaFormularios(datos) {
     return N.tabla({

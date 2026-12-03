@@ -97,5 +97,7 @@ tomadas del entorno, resultados PASS, FAIL, BLOCKED, ERROR y SKIPPED, y la CLI `
 las cabeceras, TLS, tiempos y la recuperación de ejecuciones interrumpidas, además del submenú de la terminal
 y la página de la GUI, autoridades propias para TLS, política de destinos con excepciones autorizadas, el editor de formularios y el PATH del usuario en el instalador de Windows (sin validar en Windows).
 
+Petición HTTP interactiva (etapa 5.3): desde la página «Pruebas HTTP» de la GUI, con confirmación manual antes del POST y sin valores en la auditoría. Ver `docs/PRUEBAS_HTTP.md`.
+
 Pendiente: ejecución de módulos y plugins, instalación y habilitación de plugins desde la terminal, gestión de permisos desde la terminal, restauración de copias desde la terminal, automatización, validación en Windows de las pruebas HTTP (PowerShell 5.1, PowerShell 7, CMD, Windows Terminal y la terminal de
 VS Code), las excepciones de destino en la terminal y la GUI, e interfaz de escritorio. No se declaran como disponibles hasta que tengan pruebas.

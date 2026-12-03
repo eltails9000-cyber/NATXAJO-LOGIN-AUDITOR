@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -41,7 +41,7 @@ PAGINAS = (
 
 
 @contextmanager
-def interfaz_en_hilo(raiz: Path) -> Iterator[str]:
+def interfaz_en_hilo(raiz: Path, navegador: Callable[[str], bool] | None = None) -> Iterator[str]:
     """Arranca la plataforma y la interfaz en un hilo propio: el kernel y su SQLite se crean y
     se usan en ese hilo, como en la aplicación real."""
     estado: dict[str, object] = {}
@@ -53,7 +53,7 @@ def interfaz_en_hilo(raiz: Path) -> Iterator[str]:
         servidor: GuiServer | None = None
         try:
             install_administrator(kernel)
-            servidor = GuiServer(0, kernel)
+            servidor = GuiServer(0, kernel, navegador)
             estado["servidor"] = servidor
             estado["url"] = servidor.url
             listo.set()
