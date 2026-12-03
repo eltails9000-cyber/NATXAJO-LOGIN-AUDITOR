@@ -30,6 +30,7 @@ from natxajo_auditor.core.contracts import (
     HTTP_READ_PERMISSION,
     HTTP_RUN_PERMISSION,
     HTTP_TARGET_PERMISSION,
+    PLATFORM_COMPANY,
     OperationGate,
 )
 from natxajo_auditor.core.exceptions import AuthorizationError, StorageError, ValidationError
@@ -51,6 +52,7 @@ from natxajo_auditor.pruebas.esquema import (
     formulario_desde_datos,
 )
 from natxajo_auditor.pruebas.informes import FORMATOS, renderizar
+from natxajo_auditor.pruebas.interactivo import SesionInteractiva, validar_peticion
 from natxajo_auditor.pruebas.matrices import generar_casos, suites_que_componen
 from natxajo_auditor.pruebas.modelo import (
     CONTRASENA,
@@ -500,6 +502,90 @@ class PruebasService:
             confirmed=confirmed,
             cancelacion=cancelacion,
         )
+
+    def validar_interactiva(
+        self,
+        token: str,
+        *,
+        objetivo: str,
+        ruta: str,
+        tipo_cuerpo: str,
+        campos: Sequence[Mapping[str, object]],
+        intentos: int,
+        intervalo_s: float,
+        tiempo_s: float,
+        confirmed: bool,
+    ) -> None:
+        """Comprueba la petición antes de crear el trabajo: objetivo registrado, campos y límites, y guardián.
+        No abre conexiones ni escribe auditoría: eso ocurre en el trabajo, con su propio núcleo."""
+
+        def operacion() -> None:
+            origen = normalizar_origen(objetivo)
+            if not esta_permitido(origen, self._repo.objetivos_registrados()):
+                raise AuthorizationError("el objetivo no está registrado como permitido")
+            validar_peticion(
+                origen,
+                ruta=ruta,
+                tipo_cuerpo=tipo_cuerpo,
+                campos=campos,
+                intentos=intentos,
+                intervalo_s=intervalo_s,
+                tiempo_s=tiempo_s,
+            )
+
+        self._gate.run(token, HTTP_RUN_PERMISSION, operacion, confirmed=confirmed)
+
+    def interactiva(
+        self,
+        token: str,
+        *,
+        objetivo: str,
+        ruta: str,
+        tipo_cuerpo: str,
+        campos: Sequence[Mapping[str, object]],
+        intentos: int,
+        intervalo_s: float,
+        tiempo_s: float,
+        confirmed: bool,
+    ) -> SesionInteractiva:
+        """Valida una petición interactiva y devuelve su sesión. No envía nada: comprobar y enviar son pasos
+        posteriores de la sesión. Es una ejecución de pruebas: exige confirmación y reautenticación reciente."""
+        usuario = self._gate.username_for(token)
+
+        def operacion() -> SesionInteractiva:
+            origen = normalizar_origen(objetivo)
+            if not esta_permitido(origen, self._repo.objetivos_registrados()):
+                raise AuthorizationError("el objetivo no está registrado como permitido")
+            peticion = validar_peticion(
+                origen,
+                ruta=ruta,
+                tipo_cuerpo=tipo_cuerpo,
+                campos=campos,
+                intentos=intentos,
+                intervalo_s=intervalo_s,
+                tiempo_s=tiempo_s,
+            )
+            cliente = self._cliente(origen, dataclasses.replace(Limites(), timeout_s=tiempo_s))
+            # Igual que una ejecución: un objetivo que no resuelve no es válido, y la política de destinos se aplica aquí.
+            cliente.fijar_direcciones()
+
+            def registrar(tipo: str, datos: dict[str, object]) -> None:
+                self._audit.record(tipo, datos, company_id=PLATFORM_COMPANY, actor=usuario)
+
+            sesion = SesionInteractiva(peticion, cliente, registrar)
+            registrar(
+                "pruebas.interactiva_iniciada",
+                {
+                    "sesion": sesion.id,
+                    "origen": origen.texto,
+                    "ruta": ruta,
+                    "tipo_cuerpo": tipo_cuerpo,
+                    "campos": len(campos),
+                },
+            )
+            return sesion
+
+        return self._gate.run(token, HTTP_RUN_PERMISSION, operacion, confirmed=confirmed)
 
     def ejecutar_procedimiento(
         self,

@@ -103,6 +103,12 @@ CATALOG: Mapping[str, EventSpec] = {
     ),
     "pruebas.ejecucion_recuperada": _spec(_OP, "run_id resultados solicitudes"),
     "pruebas.informe_exportado": _spec(_OP, "run_id formato sha256"),
+    "pruebas.interactiva_iniciada": _spec(_SEC, "sesion origen ruta tipo_cuerpo campos"),
+    "pruebas.interactiva_disponibilidad": _spec(_OP, "sesion intentos disponible ultimo_codigo"),
+    "pruebas.interactiva_enviada": _spec(
+        _SEC, "sesion ruta metodo confirmacion codigo duracion_ms resultado"
+    ),
+    "pruebas.interactiva_cancelada": _spec(_SEC, "sesion motivo"),
 }
 
 JsonValue = str | int | bool | None | list[str]

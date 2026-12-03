@@ -29,6 +29,8 @@ VAR_CLAVE_A: Final = "NATXAJO_PRUEBA_CONTRASENA_A"
 VAR_CLAVE_B: Final = "NATXAJO_PRUEBA_CONTRASENA_B"
 VAR_MFA_A: Final = "NATXAJO_PRUEBA_MFA_A"
 MAX_CUERPO: Final = 65_536
+# Respuesta HTML que el laboratorio devuelve en POST /html: debe mostrarse como texto, nunca ejecutarse.
+PAGINA_HTML_PRUEBA: Final = "<!doctype html><p>Recibido</p><script>alert('sintetico')</script>"
 LONGITUD_USUARIO: Final = (2, 32)
 LONGITUD_CORREO: Final = 64
 LONGITUD_CLAVE: Final = 64
@@ -94,6 +96,7 @@ class LaboratorioHttp:
         self.rutas_visitadas: list[str] = []
         # Campos que llegaron a /registro y /buscar, tal como los recibió el servidor.
         self.campos_recibidos: list[dict[str, str]] = []
+        self.cuerpos_recibidos: list[tuple[str, str]] = []
         self._servidor = ThreadingHTTPServer(("127.0.0.1", 0), _manejador_para(self))
         self._servidor.daemon_threads = True
         if self.escenario.certificado is not None:
@@ -105,6 +108,12 @@ class LaboratorioHttp:
                 self._servidor.socket, server_side=True, do_handshake_on_connect=False
             )
         self._hilo = threading.Thread(target=self._servidor.serve_forever, daemon=True)
+
+    @property
+    def sesiones_emitidas(self) -> tuple[str, ...]:
+        """Identificadores de sesión que el laboratorio ha emitido (para comprobar que no se filtran)."""
+        with self._cerrojo:
+            return tuple(self._sesiones)
 
     @property
     def origen(self) -> str:
@@ -152,12 +161,18 @@ class LaboratorioHttp:
             self._entrar_mfa(manejador)
         elif metodo == "POST" and ruta == "/verificar":
             self._verificar(manejador)
+        elif metodo == "POST" and ruta == "/html":
+            _enviar(manejador, 200, PAGINA_HTML_PRUEBA)
         elif metodo == "POST" and ruta == "/registro":
             self._registro(manejador)
         elif metodo == "GET" and ruta == "/buscar":
             self._buscar_get(manejador)
         elif metodo == "GET" and ruta == "/inicio":
             _enviar(manejador, 200, "Bienvenido a la aplicación de prueba.")
+        elif metodo == "GET" and ruta == "/eco":
+            _enviar(manejador, 200, "Eco disponible.")
+        elif metodo == "POST" and ruta == "/eco":
+            self._eco(manejador)
         else:
             _enviar(manejador, 404, "Página no encontrada.")
 
@@ -179,6 +194,8 @@ class LaboratorioHttp:
 
     def _entrar(self, manejador: BaseHTTPRequestHandler, *, correo: bool, con_csrf: bool) -> None:
         campos = _campos(manejador)
+        with self._cerrojo:
+            self.campos_recibidos.append(dict(campos))
         if self.escenario.fallar_500:
             _enviar(manejador, 500, "Error interno del servidor de prueba.")
             return
@@ -301,6 +318,15 @@ class LaboratorioHttp:
             return
         self._abrir_sesion(manejador, cuenta.usuario)
 
+    def _eco(self, manejador: BaseHTTPRequestHandler) -> None:
+        """Devuelve el cuerpo tal cual, con su tipo de contenido. Sirve para comprobar qué se envió."""
+        longitud = int(manejador.headers.get("Content-Length", "0") or 0)
+        crudo = manejador.rfile.read(min(longitud, MAX_CUERPO)).decode("utf-8", errors="replace")
+        tipo = manejador.headers.get("Content-Type", "")
+        with self._cerrojo:
+            self.cuerpos_recibidos.append((tipo, crudo))
+        _enviar(manejador, 200, crudo, [("Content-Type", "text/plain; charset=utf-8")])
+
     # ----- Estado ---------------------------------------------------------------------------
 
     def _csrf_aceptable(self, campos: Mapping[str, str]) -> bool:
@@ -422,7 +448,8 @@ def _enviar(
     fijas: tuple[tuple[str, str], ...] = getattr(manejador, "cabeceras_fijas", ())
     for nombre, valor in [*fijas, *(cabeceras or [])]:
         manejador.send_header(nombre, valor)
-    manejador.send_header("Content-Type", "text/html; charset=utf-8")
+    if not any(nombre.lower() == "content-type" for nombre, _ in cabeceras or []):
+        manejador.send_header("Content-Type", "text/html; charset=utf-8")
     manejador.send_header("Content-Length", str(len(datos)))
     manejador.end_headers()
     if datos:

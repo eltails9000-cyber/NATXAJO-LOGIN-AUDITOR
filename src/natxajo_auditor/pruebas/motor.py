@@ -29,6 +29,7 @@ from natxajo_auditor.pruebas.modelo import (
     Limites,
     Resultado,
     ResultadoCaso,
+    campos_sensibles,
 )
 
 
@@ -209,6 +210,8 @@ def _caso(caso: Caso, contexto: Contexto) -> ResultadoCaso:
             token=token,
             personalizados=caso.valores_personalizados,
         )
+        if formulario.metodo == "GET" and campos_sensibles(formulario):
+            raise FalloTecnico("envío bloqueado: las credenciales no pueden enviarse en la URL")
         respuesta = contexto.peticion(formulario.metodo, formulario.ruta, campos, sesion)
     except (Detenida, FalloTecnico) as exc:
         return interrupcion(formulario, caso.id, caso.cuenta, exc)

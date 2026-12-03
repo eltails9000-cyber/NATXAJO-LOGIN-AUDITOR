@@ -13,15 +13,25 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import Final
 
 from natxajo_auditor.core.contracts import MODULE_EXECUTE_PERMISSION, PLATFORM_COMPANY
-from natxajo_auditor.interfaces.gui.trabajos import GestorTrabajos
+from natxajo_auditor.interfaces.gui.trabajos import (
+    FASE_CONFIRMACION,
+    ControlInteractivo,
+    GestorTrabajos,
+)
 from natxajo_auditor.kernel.kernel import Kernel
+
+# Plazo para confirmar o cancelar una petición que ya tiene su comprobación. Después se cancela sin enviar.
+PLAZO_DECISION_S: Final = 600.0
 
 
 class Actions:
-    def __init__(self, kernel: Kernel) -> None:
+    def __init__(self, kernel: Kernel, navegador: Callable[[str], bool] | None = None) -> None:
         self._kernel = kernel
+        # El navegador se inyecta para poder probarlo; en la aplicación es webbrowser.open.
+        self._navegador: Callable[[str], bool] = navegador or _abrir_navegador_predeterminado
 
     def quarantine_plugin(self, token: str, plugin_id: str, reason: str) -> dict[str, object]:
         disabled = self._kernel.plugins.quarantine(token, plugin_id, reason)
@@ -142,6 +152,105 @@ class Actions:
 
         return {"trabajo": trabajos.iniciar(usuario, ejecutar)}
 
+    def iniciar_interactiva(
+        self,
+        token: str,
+        trabajos: GestorTrabajos,
+        *,
+        objetivo: str,
+        ruta: str,
+        tipo_cuerpo: str,
+        campos: list[dict[str, object]],
+        intentos: int,
+        intervalo_s: float,
+        tiempo_s: float,
+        confirmed: bool,
+    ) -> dict[str, object]:
+        """Valida la petición y lanza el trabajo. Sin trabajo si la petición no es válida.
+
+        En el trabajo: se abre el navegador, se comprueba el servidor, se espera la decisión manual y solo
+        con «confirmar» se envía el POST. Cancelar, vencer el plazo o no estar disponible no envía nada.
+        """
+        self._kernel.pruebas.validar_interactiva(
+            token,
+            objetivo=objetivo,
+            ruta=ruta,
+            tipo_cuerpo=tipo_cuerpo,
+            campos=campos,
+            intentos=intentos,
+            intervalo_s=intervalo_s,
+            tiempo_s=tiempo_s,
+            confirmed=confirmed,
+        )
+        navegador = self._navegador
+
+        def ejecutar(kernel: Kernel, control: ControlInteractivo) -> dict[str, object]:
+            # La sesión se crea aquí: sus conexiones SQLite pertenecen a este hilo.
+            sesion = kernel.pruebas.interactiva(
+                token,
+                objetivo=objetivo,
+                ruta=ruta,
+                tipo_cuerpo=tipo_cuerpo,
+                campos=campos,
+                intentos=intentos,
+                intervalo_s=intervalo_s,
+                tiempo_s=tiempo_s,
+                confirmed=True,
+            )
+            # Los valores ya están en la sesión: esta copia de la petición no debe conservarlos.
+            for crudo in campos:
+                crudo["valor"] = ""
+            campos.clear()
+            url = objetivo.rstrip("/") + ruta
+            abierto = _abrir(navegador, url)
+            control.fase(
+                "navegador_solicitado",
+                {"url": url, "abierto": abierto, "campos": sesion.campos_para_mostrar()},
+            )
+            disponible = sesion.comprobar(
+                lambda segundos: control.cancelacion.wait(segundos),
+                lambda comprobacion: control.fase("comprobando", comprobacion.como_dato()),
+            )
+            comprobaciones = [c.como_dato() for c in sesion.comprobaciones]
+            if not disponible:
+                cancelada = sesion.estado == "cancelada"
+                return {
+                    "estado": "cancelada" if cancelada else "no_disponible",
+                    "sesion": sesion.id,
+                    "disponible": False,
+                    "comprobaciones": comprobaciones,
+                }
+            control.fase(FASE_CONFIRMACION, {"url": url, "metodo": "POST", "ruta": ruta})
+            accion = control.esperar_decision(PLAZO_DECISION_S)
+            if accion != "confirmar":
+                if accion == "cancelar":
+                    motivo = "cancelada_por_usuario"
+                elif control.cancelacion.is_set():
+                    motivo = "cancelacion_del_trabajo"
+                else:
+                    motivo = "plazo_vencido"
+                sesion.cancelar(motivo)
+                return {
+                    "estado": "cancelada",
+                    "sesion": sesion.id,
+                    "motivo": motivo,
+                    "disponible": True,
+                    "comprobaciones": comprobaciones,
+                }
+            control.fase("enviando")
+            respuesta = sesion.enviar()
+            control.publicar_cuerpo(sesion.cuerpo_completo())
+            return {
+                "estado": "completada",
+                "sesion": sesion.id,
+                "disponible": True,
+                "comprobaciones": comprobaciones,
+                "respuesta": respuesta.como_dato(),
+            }
+
+        propietario = self._kernel.security.guard.username_for(token)
+        return {"trabajo": trabajos.iniciar_interactiva(propietario, ejecutar)}
+
     def exportar_pruebas(self, token: str, run_id: str, formato: str) -> dict[str, object]:
         return {"informe": self._kernel.pruebas.exportar(token, run_id, formato)}
 
@@ -151,3 +260,17 @@ class Actions:
     def recuperar_pruebas(self, token: str, *, confirmed: bool) -> dict[str, object]:
         recuperadas = self._kernel.pruebas.recuperar_interrumpidas(token, confirmed=confirmed)
         return {"recuperadas": recuperadas}
+
+
+def _abrir(navegador: Callable[[str], bool], url: str) -> bool:
+    """Abre la dirección en el navegador. Un fallo no detiene el trabajo: la dirección queda visible para abrirla a mano."""
+    try:
+        return bool(navegador(url))
+    except (OSError, RuntimeError):
+        return False
+
+
+def _abrir_navegador_predeterminado(url: str) -> bool:
+    import webbrowser
+
+    return bool(webbrowser.open(url, new=2))

@@ -28,9 +28,14 @@ HOST = "127.0.0.1"
 class GuiServer(HTTPServer):
     allow_reuse_address = False
 
-    def __init__(self, port: int, kernel: Kernel) -> None:
+    def __init__(
+        self,
+        port: int,
+        kernel: Kernel,
+        navegador: Callable[[str], bool] | None = None,
+    ) -> None:
         super().__init__((HOST, port), GuiRequestHandler)
-        self.app = GuiApp(kernel, self.server_port)
+        self.app = GuiApp(kernel, self.server_port, navegador)
 
     @property
     def url(self) -> str:

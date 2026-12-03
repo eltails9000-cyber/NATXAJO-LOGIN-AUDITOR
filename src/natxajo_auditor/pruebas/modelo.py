@@ -242,3 +242,16 @@ PROCEDURES: Final[Mapping[str, str]] = {
     "tls": "Certificado verificado, protocolo TLS admitido y días hasta su caducidad.",
     "timing": "Tiempo mediano de respuesta: cuenta existente frente a inexistente, con cinco muestras.",
 }
+
+
+def campos_sensibles(formulario: Formulario) -> tuple[str, ...]:
+    """Nombres reales de los campos que son credenciales: la contraseña y, si existe, el código MFA.
+
+    Son los que nunca deben ir en la URL: con GET quedarían en los registros del objetivo y en el historial
+    del navegador. La contraseña está en todos los tipos de formulario, así que un formulario GET con
+    credenciales no puede enviarse.
+    """
+    nombres = [formulario.campos[CONTRASENA]]
+    if formulario.mfa is not None:
+        nombres.append(formulario.mfa.campo)
+    return tuple(nombres)
