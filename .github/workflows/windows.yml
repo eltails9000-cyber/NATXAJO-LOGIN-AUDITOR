@@ -5,7 +5,7 @@ name: windows
 
 on:
   push:
-    branches: [main, "etapa-*"]
+    branches: [main, "etapa-*", "instalacion-*"]
   pull_request:
   workflow_dispatch:
 
@@ -59,3 +59,97 @@ jobs:
         run: |
           .\natxajo.ps1 --version
           .\natxajo.ps1 forms list --help
+
+  instalacion:
+    name: Instalación · ${{ matrix.shell }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@v4
+
+      - name: Instalar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Copiar el proyecto a una ruta con espacios
+        shell: ${{ matrix.shell }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'Ruta con espacios\NATXAJO'
+          New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dir) | Out-Null
+          Copy-Item -Path (Join-Path $env:GITHUB_WORKSPACE '*') -Destination $dir -Recurse -Force
+          Add-Content -Path $env:GITHUB_ENV -Value "NATXAJO_DIR=$dir"
+          [Environment]::GetEnvironmentVariable('Path', 'User') | Set-Content -Path (Join-Path $env:RUNNER_TEMP 'path-antes.txt')
+          Write-Host "Copia de trabajo: $dir"
+
+      - name: Instalación limpia
+        shell: ${{ matrix.shell }}
+        run: |
+          Set-Location $env:NATXAJO_DIR
+          .\install.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Datos de prueba que la reinstalación debe conservar
+        shell: ${{ matrix.shell }}
+        run: |
+          Set-Location $env:NATXAJO_DIR
+          foreach ($carpeta in 'config', 'storage', 'reports') {
+            Set-Content -Path (Join-Path $carpeta 'marca-prueba.txt') -Value 'conservar'
+          }
+
+      - name: Segunda instalación (idempotente)
+        shell: ${{ matrix.shell }}
+        run: |
+          Set-Location $env:NATXAJO_DIR
+          .\install.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($carpeta in 'config', 'storage', 'reports') {
+            if (-not (Test-Path (Join-Path $carpeta 'marca-prueba.txt'))) { Write-Error "se perdio $carpeta"; exit 1 }
+          }
+
+      - name: Diagnóstico desde otra carpeta
+        shell: ${{ matrix.shell }}
+        run: |
+          Set-Location $env:SystemRoot
+          & "$env:NATXAJO_DIR\diagnostico.ps1"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Línea de comandos desde otra carpeta
+        shell: ${{ matrix.shell }}
+        run: |
+          Set-Location $env:SystemRoot
+          & "$env:NATXAJO_DIR\cli.ps1" --help
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$env:NATXAJO_DIR\cli.ps1" --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Desinstalar sin perder datos
+        shell: ${{ matrix.shell }}
+        run: |
+          Set-Location $env:SystemRoot
+          & "$env:NATXAJO_DIR\uninstall.ps1" -Confirmar
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (Test-Path (Join-Path $env:NATXAJO_DIR '.venv')) { Write-Error 'el entorno no se ha borrado'; exit 1 }
+          foreach ($carpeta in 'config', 'storage', 'reports') {
+            if (-not (Test-Path (Join-Path $env:NATXAJO_DIR "$carpeta\marca-prueba.txt"))) { Write-Error "se perdio $carpeta"; exit 1 }
+          }
+
+      - name: El PATH del usuario no ha cambiado
+        shell: ${{ matrix.shell }}
+        run: |
+          $antes = (Get-Content (Join-Path $env:RUNNER_TEMP 'path-antes.txt') -Raw).TrimEnd()
+          $despues = ([Environment]::GetEnvironmentVariable('Path', 'User')).TrimEnd()
+          if ($antes -ne $despues) { Write-Error 'el PATH del usuario ha cambiado'; exit 1 }
+
+      - name: Reinstalar después de desinstalar
+        shell: ${{ matrix.shell }}
+        run: |
+          Set-Location $env:NATXAJO_DIR
+          .\install.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }

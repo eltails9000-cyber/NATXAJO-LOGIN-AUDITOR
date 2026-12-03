@@ -11,7 +11,7 @@ from typing import Final
 
 from natxajo_auditor import __version__
 from natxajo_auditor.core.exceptions import NatxajoError
-from natxajo_auditor.interfaces.cli.app import ejecutar_cli, es_comando_cli
+from natxajo_auditor.interfaces.cli.app import GRUPOS, ejecutar_cli, es_comando_cli
 from natxajo_auditor.interfaces.gui import run_gui
 from natxajo_auditor.interfaces.terminal.app import run_terminal
 from natxajo_auditor.kernel.context import RuntimeContext
@@ -22,6 +22,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="natxajo-auditor",
         description="Plataforma modular de auditoría defensiva de autenticación.",
+        epilog=(
+            "Línea de comandos: natxajo-auditor <grupo> <acción> [opciones]. "
+            f"Grupos: {', '.join(GRUPOS)}. Use '<grupo> --help' para ver sus acciones."
+        ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument(
