@@ -307,3 +307,37 @@ No ejecutado. Estas comprobaciones necesitan un equipo Windows.
 - [ ] Sin Chrome instalado, la petición sigue y la dirección queda visible para abrirla a mano.
 - [ ] La comprobación del servidor reintenta y se detiene al agotar los intentos.
 - [ ] Cancelar no envía ningún POST.
+
+## 11. Instalación nativa (install, lanzadores, diagnóstico y desinstalación)
+
+Estado: **preparado, no ejecutado**. Este entorno no tiene Windows ni PowerShell, y el proxy bloquea la
+descarga de PowerShell 7. Hasta que la CI de GitHub pase, ninguna de estas comprobaciones está aprobada.
+
+| Comprobación | Preparada | Ejecutada |
+|---|---|---|
+| Forma de los scripts: BOM con acentos, sin sintaxis de PowerShell 7, sin PATH, sin cambio de carpeta, datos intactos | Sí: `tests/test_instalacion_windows.py` | Sí, en Linux (estática) |
+| Análisis de los scripts con PowerShell (`ParseFile`) | Sí, en `tests/test_instalacion_windows.py` y `test_lanzador.py` | **No** (sin PowerShell aquí; la CI lo ejecuta) |
+| Arranque real de la GUI y comprobación de `/` y `/static/app.js` | Sí: `test_la_gui_escribe_su_direccion_sin_bufer...` | Sí, en Linux con Python; en Windows, no |
+| Job `instalacion` de CI (PowerShell 5.1 y PowerShell 7) | Sí: `.github/workflows/windows.yml` | **No** (pendiente de ver el resultado en GitHub Actions) |
+
+Comprobaciones de la CI del job `instalacion`, cuando se ejecute:
+
+- [ ] Copia del proyecto en una ruta con espacios y `install.ps1` ejecutado desde ella.
+- [ ] Segunda instalación sin pérdida de datos (`config`, `storage`, `reports` conservan su marca).
+- [ ] `diagnostico.ps1` desde otra carpeta termina con código 0.
+- [ ] `cli.ps1 --help` y `cli.ps1 --version` desde otra carpeta.
+- [ ] `uninstall.ps1 -Confirmar` borra `.venv` y conserva los datos.
+- [ ] El PATH del usuario no cambia en ningún paso.
+- [ ] Reinstalación después de desinstalar.
+
+Comprobaciones manuales pendientes en un equipo real:
+
+- [ ] Windows 10 de 64 bits y Windows 11 de 64 bits.
+- [ ] Python 3.11 de 64 bits instalado desde python.org con «Add python.exe to PATH».
+- [ ] Solo con alias de la Microsoft Store: el instalador explica cómo desactivarlos.
+- [ ] Sin Python: el instalador se detiene y muestra cómo instalarlo.
+- [ ] Ruta con espacios y con caracteres especiales.
+- [ ] `start.ps1` abre el navegador predeterminado (Chrome, Edge, Brave o Firefox).
+- [ ] `start.ps1 -SinNavegador` muestra la dirección y `Ctrl+C` la detiene.
+- [ ] `uninstall.ps1` pide `SI` y no borra datos.
+- [ ] `scripts\instalar-natxajo.ps1` (legado) sigue modificando el PATH del usuario: no se usa en la instalación nueva.

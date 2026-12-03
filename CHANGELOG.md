@@ -2,6 +2,20 @@
 
 ## [Sin publicar]
 
+- Instalación nativa en Windows (PowerShell 5.1 y 7), sin entorno de desarrollo:
+  - `install.ps1`: comprueba Windows, 64 bits y Python 3.11 o posterior de 64 bits (sin alias de la Microsoft
+    Store), crea `.venv`, instala el paquete en modo editable, crea las carpetas de datos que faltan y verifica
+    la aplicación. Es idempotente. Un entorno que no funciona se renombra; nunca se borra.
+  - `start.ps1` (GUI, `-SinNavegador`), `cli.ps1` (línea de comandos; sin argumentos muestra la ayuda),
+    `diagnostico.ps1` (estado, y arranque real de la GUI que se detiene después) y `uninstall.ps1`
+    (borra solo `.venv`, pide `SI` o `-Confirmar`, nunca toca los datos).
+  - `launcher.ps1` usa `.venv` si existe y restaura la carpeta de la sesión. `natxajo.cmd` y `natxajo.ps1`
+    siguen delegando en él.
+  - `--help` de la aplicación lista los grupos de la línea de comandos.
+  - Sin cambios en el PATH ni en las variables de usuario. `scripts\instalar-natxajo.ps1` sigue siendo el
+    instalador anterior y sí modifica el PATH: no se usa para la instalación nueva.
+  - Verificación: estática y de Python en Linux. El job `instalacion` de la CI ejecuta el flujo completo en
+    Windows PowerShell 5.1 y PowerShell 7; todavía no se ha visto su resultado. Ver `docs/PRUEBAS_WINDOWS.md`.
 - Etapa 5.3: petición HTTP interactiva y protección de datos sensibles.
   - Petición HTTP interactiva en la GUI, en «Pruebas HTTP»: comprobación del servidor con reintentos, confirmación
     manual con método y endpoint, un único POST tras confirmar, respuesta mostrada como texto y auditoría sin valores.
