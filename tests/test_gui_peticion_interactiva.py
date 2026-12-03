@@ -106,6 +106,11 @@ def test_el_panel_confirma_antes_del_post_y_muestra_la_respuesta_redactada(tmp_p
 
             confirmar = pagina.get_by_role("button", name="Confirmar y enviar POST", exact=True)
             confirmar.wait_for(timeout=20_000)
+            # El valor sensible ya no está escrito en la pantalla: el servidor lo conserva para el envío.
+            assert (
+                pagina.locator("#interactiva-campos input[name=campo-valor]").nth(1).input_value()
+                == ""
+            )
             assert abiertas == [lab.origen + "/eco"], (
                 "el navegador debe solicitarse con la dirección del endpoint"
             )

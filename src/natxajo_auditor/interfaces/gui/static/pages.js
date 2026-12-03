@@ -1331,7 +1331,11 @@
             texto: `Se abrirá el navegador en ${origen.value || "el objetivo"} y se comprobará el servidor. El POST solo se envía si confirma en la pantalla siguiente. Los campos sensibles no se muestran.`,
             etiqueta: "Iniciar",
           });
-          if (respuesta) seguirPeticionInteractiva(estado, respuesta.trabajo, ctx);
+          if (respuesta) {
+            // El servidor ya tiene los valores desde el inicio: no se dejan escritos en la pantalla.
+            filas.querySelectorAll("input[name=campo-valor]").forEach((entrada) => { entrada.value = ""; });
+            seguirPeticionInteractiva(estado, respuesta.trabajo, ctx);
+          }
         } catch (fallo) {
           if (!esSesionCaducada(fallo)) N.aviso("error", "No se pudo iniciar la petición", fallo.message);
         }
