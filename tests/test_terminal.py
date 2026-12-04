@@ -144,9 +144,12 @@ def test_bootstrap_refuses_mismatched_passwords(kernel: Kernel) -> None:
         write=lines.append,
         read_secret=_install_reader(lines, [ADMIN_PASSWORD, "otra-contraseña-x"]),
     )
+    # La terminal vuelve a pedir los datos sin gastar el código. Aquí la entrada se agota antes de
+    # completar la instalación: eso es un cierre incompleto y devuelve 1.
     assert code == 1
     assert "Error: las contraseñas no coinciden" in lines
     assert not kernel.security.has_accounts()
+    assert kernel.security.installer.is_pending()
 
 
 def test_auditor_menu_hides_options_it_cannot_use(kernel: Kernel, admin: tuple[str, str]) -> None:

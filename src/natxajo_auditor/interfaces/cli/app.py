@@ -316,7 +316,7 @@ def _con_sesion(
     if args.contrasena_desde_entrada:
         contrasena = entrada.readline().rstrip("\r\n")
     else:
-        contrasena = leer_contrasena(PREGUNTA_CONTRASENA)
+        contrasena = leer_contrasena(PREGUNTA_CONTRASENA).rstrip("\r\n")
     token = kernel.security.login(usuario, contrasena)
     try:
         if args.critico:

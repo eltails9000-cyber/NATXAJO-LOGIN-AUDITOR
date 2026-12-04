@@ -10,7 +10,8 @@ Flujo:
    datos lo garantiza aunque se acceda directamente a la tabla.
 
 Límites: el código caduca a los CODE_TTL. Tras MAX_CODE_ATTEMPTS intentos fallidos hay que
-emitir otro. Emitir un código nuevo invalida el anterior.
+esperar a que caduque y emitir otro. Emitir un código nuevo invalida el anterior, pero no
+reinicia el contador mientras el anterior siga vigente.
 """
 
 from __future__ import annotations
@@ -68,25 +69,34 @@ class Installer:
             raise ValidationError("la instalación ya está completada")
         code = secrets.token_urlsafe(CODE_BYTES)
         hashed = hash_password(code, self._iterations)
-        expires = self._clock() + CODE_TTL
+        now = self._clock()
         with self._database.transaction() as connection:
-            if self._read(connection)[0] != PENDING_INSTALLATION:
+            state, previous_hash, previous_expires, failed = self._read(connection)
+            if state != PENDING_INSTALLATION:
                 raise ValidationError("la instalación ya está completada")
+            # Mientras el código anterior siga vigente, emitir otro no reinicia intentos.
+            previous_end = None if previous_expires is None else from_iso(previous_expires)
+            reiniciar = previous_hash is None or previous_end is None or previous_end <= now
             connection.execute(
                 "UPDATE installation SET code_hash = ?, code_expires_at = ?, "
-                "code_failed_attempts = 0, updated_at = CURRENT_TIMESTAMP WHERE id = 1",
-                (hashed, to_iso(expires)),
+                "code_failed_attempts = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 1",
+                (hashed, to_iso(now + CODE_TTL), 0 if reiniciar else failed),
             )
             self._audit.record("installation.code_issued", {}, connection=connection)
         return code
 
+    def check_account(self, username: str, password: str) -> None:
+        """Valida usuario y contraseña sin escribir nada, para corregirlos sin gastar el código."""
+        self._accounts.prepare_new(username, password, [ADMINISTRATOR], PLATFORM_COMPANY)
+
     def complete(self, code: str, username: str, password: str) -> Account:
-        """Crea el administrador de la plataforma y cierra la instalación. Un solo uso."""
+        """Crea el administrador de la plataforma y cierra la instalación. Un solo uso.
+
+        El código se comprueba antes que la cuenta: un código incorrecto cuenta como intento aunque
+        la contraseña tampoco cumpla la política.
+        """
         if self._accounts.count() > 0:
             raise ValidationError("ya existen cuentas; la instalación no puede repetirse")
-        role_names = self._accounts.prepare_new(
-            username, password, [ADMINISTRATOR], PLATFORM_COMPANY
-        )
         now = self._clock()
         rejected_attempts: int | None = None
         with self._database.transaction() as connection:
@@ -105,7 +115,7 @@ class Installer:
             if failed >= MAX_CODE_ATTEMPTS:
                 raise ValidationError(
                     "el código de instalación está bloqueado tras demasiados intentos; "
-                    "reinicie la instalación"
+                    "espere a que caduque el código y reinicie la instalación"
                 )
             if not verify_password(code, code_hash):
                 # El contador debe quedar guardado aunque el código sea incorrecto. Por eso el
@@ -122,6 +132,11 @@ class Installer:
                     connection=connection,
                 )
             else:
+                # Dentro de la transacción: si la cuenta no es válida se revierte todo y el código
+                # sigue activo, sin contar como intento.
+                role_names = self._accounts.prepare_new(
+                    username, password, [ADMINISTRATOR], PLATFORM_COMPANY
+                )
                 self._accounts.insert_in(
                     connection, username, password, PLATFORM_COMPANY, role_names
                 )

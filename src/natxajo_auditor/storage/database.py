@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +89,10 @@ class Database:
         try:
             self.connection.backup(destination)
         except sqlite3.Error as exc:
+            destination.close()
+            # Una copia incompleta no debe quedar como si fuera válida.
+            with suppress(OSError):
+                target.unlink(missing_ok=True)
             raise StorageError(f"No se pudo copiar la base de datos: {exc}") from exc
         finally:
             destination.close()

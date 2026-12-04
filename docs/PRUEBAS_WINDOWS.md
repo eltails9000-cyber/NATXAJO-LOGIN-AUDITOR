@@ -288,7 +288,7 @@ No ejecutado. Estas comprobaciones necesitan un equipo Windows o el runner `wind
       autofirmado da FAIL en TLS con la causa «autofirmado».
 - [ ] Con `autoridades.json` apuntando a la CA del laboratorio, `security tls` da PASS y lo indica.
 - [ ] Ctrl+C durante una suite: la ejecución queda `cancelada` y lo ya evaluado se conserva.
-- [ ] `scripts\instalar-natxajo.ps1 -Accion instalar`, después `estado`, `actualizar` y `desinstalar`: los datos de
+- [ ] `scripts\instalar-natxajo.ps1 -Accion instalar -ModificarEntorno`, después `estado`, `actualizar` y `desinstalar`: los datos de
       `config`, `storage` y `reports` no cambian.
 - [ ] PATH del usuario: tras `instalar`, `natxajo` funciona en una ventana nueva desde cualquier carpeta.
 - [ ] PATH del usuario: una segunda `instalar` no duplica la entrada.

@@ -35,6 +35,29 @@ _DUMMY_PASSWORD = "contraseña-ficticia-para-igualar-tiempos"
 _ACCEPTED = "aceptada"
 _REJECTED = "rechazada"
 _DISABLED = "deshabilitada"
+# Espacios que se quitan del nombre al autenticar. Solo ASCII: str.strip() sin argumentos
+# también quita espacios Unicode, y eso crearía variantes de un mismo nombre.
+_ESPACIOS_ASCII = " \t\r\n\f\v"
+
+
+def _nombre_para_autenticar(username: str) -> str | None:
+    """Nombre con el que se busca la cuenta, o None si ningún nombre válido puede coincidir.
+
+    Solo se admite ASCII: str.lower() convierte algunas letras Unicode en ASCII (el signo
+    Kelvin U+212A pasa a 'k'), y una variante así no debe autenticar otra cuenta.
+    """
+    limpio = username.strip(_ESPACIOS_ASCII)
+    if not limpio.isascii():
+        return None
+    return limpio.lower()
+
+
+def _texto_seguro(texto: str, limite: int = 40) -> str:
+    """Texto para un mensaje de error: ASCII imprimible, '?' en lo demás, y acotado."""
+    seguro = "".join(
+        caracter if caracter.isascii() and caracter.isprintable() else "?" for caracter in texto
+    )
+    return seguro[:limite]
 
 
 @dataclass(frozen=True)
@@ -83,7 +106,7 @@ class AccountStore:
     def get(self, username: str) -> Account:
         account = self.find(username)
         if account is None:
-            raise ValidationError(f"la cuenta no existe: {username}")
+            raise ValidationError(f"la cuenta no existe: {_texto_seguro(username)}")
         return account
 
     def accounts(self, company_id: str | None = None) -> list[Account]:
@@ -102,7 +125,7 @@ class AccountStore:
             "SELECT company_id FROM accounts WHERE username = ?", (username,)
         )
         if not rows:
-            raise ValidationError(f"la cuenta no existe: {username}")
+            raise ValidationError(f"la cuenta no existe: {_texto_seguro(username)}")
         return str(rows[0][0])
 
     def installation_pending(self) -> bool:
@@ -130,8 +153,8 @@ class AccountStore:
         """Valida una cuenta nueva sin escribir nada. Devuelve los roles sin repetir."""
         if not USERNAME.fullmatch(username):
             raise ValidationError(
-                f"nombre de usuario no válido: {username} (minúsculas, dígitos, punto, guion y "
-                "guion bajo; de 3 a 40 caracteres)"
+                f"nombre de usuario no válido: {_texto_seguro(username)} "
+                "(minúsculas, dígitos, punto, guion y guion bajo; de 3 a 40 caracteres)"
             )
         role_names = tuple(dict.fromkeys(roles))
         if not role_names:
@@ -176,22 +199,29 @@ class AccountStore:
 
     def check_password(self, username: str, password: str) -> Account:
         """Comprueba la contraseña, aplica el bloqueo y devuelve la cuenta si todo es correcto."""
+        # Las cuentas se crean en minúsculas ASCII (USERNAME). Así el bloqueo y la sesión usan
+        # el mismo nombre, y una variante Unicode no llega a buscar ninguna cuenta.
         now = self._clock()
-        rows = self._database.fetchall(
-            "SELECT password_hash FROM accounts WHERE username = ?", (username,)
+        canonical = _nombre_para_autenticar(username)
+        rows = (
+            self._database.fetchall(
+                "SELECT password_hash FROM accounts WHERE username = ?", (canonical,)
+            )
+            if canonical is not None
+            else []
         )
-        if not rows:
+        if canonical is None or not rows:
             # Mismo coste que una cuenta real, para no revelar qué usuarios existen.
             verify_password(password, self._dummy())
             raise AuthorizationError(INVALID_CREDENTIALS)
         # La contraseña se verifica siempre, también durante un bloqueo, con el mismo coste.
         verified = verify_password(password, str(rows[0][0]))
-        outcome = self._register_attempt(username, verified, now)
+        outcome = self._register_attempt(canonical, verified, now)
         if outcome == _DISABLED:
             raise AuthorizationError("cuenta deshabilitada")
         if outcome != _ACCEPTED:
             raise AuthorizationError(INVALID_CREDENTIALS)
-        return self.get(username)
+        return self.get(canonical)
 
     def _register_attempt(self, username: str, verified: bool, now: datetime) -> str:
         """Decide el intento y lo registra dentro de una transacción de escritura.

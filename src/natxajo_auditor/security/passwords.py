@@ -24,10 +24,18 @@ _SALT_BYTES = 16
 def validate_policy(password: str, username: str) -> None:
     if not isinstance(password, str):
         raise ValidationError("la contraseña debe ser un texto")
+    # La longitud recibida permite distinguir una contraseña corta de una entrada que perdió
+    # caracteres. Solo se informa el número: nunca el texto.
     if len(password) < MIN_LENGTH:
-        raise ValidationError(f"la contraseña debe tener al menos {MIN_LENGTH} caracteres")
+        raise ValidationError(
+            f"la contraseña debe tener al menos {MIN_LENGTH} caracteres "
+            f"(se recibieron {len(password)})"
+        )
     if len(password) > MAX_LENGTH:
-        raise ValidationError(f"la contraseña no puede tener más de {MAX_LENGTH} caracteres")
+        raise ValidationError(
+            f"la contraseña no puede tener más de {MAX_LENGTH} caracteres "
+            f"(se recibieron {len(password)})"
+        )
     if not password.strip():
         raise ValidationError("la contraseña no puede estar formada solo por espacios")
     if len(set(password)) < MIN_DISTINCT_CHARACTERS:

@@ -87,8 +87,8 @@ class SecurityService:
         )
 
     def login(self, username: str, password: str) -> str:
-        self.accounts.check_password(username, password)
-        return self.sessions.open(username)
+        account = self.accounts.check_password(username, password)
+        return self.sessions.open(account.username)
 
     def logout(self, token: str) -> None:
         self.sessions.close(token)

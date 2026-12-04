@@ -76,11 +76,26 @@ PENDING_FEATURES = (
     "Ejecución de módulos y plugins (sin fase asignada)",
 )
 MAX_LOGIN_ATTEMPTS = 3
+# Entradas corregidas durante la instalación (usuario, contraseña, confirmación) sin gastar el código.
+MAX_RONDAS_INSTALACION = 20
 CREATE_ACCOUNT_PERMISSION = "seguridad:nucleo:cuenta:administrar"
 COMPANY_ADMIN_PERMISSION = "seguridad:nucleo:empresa:administrar"
 COMPANY_READ_PERMISSION = "seguridad:nucleo:empresa:leer"
 _EXIT = "salir"
 _EXPIRED = "caducada"
+
+
+def _sin_fin_de_linea(leer: Read) -> Read:
+    """Quita el fin de línea que algunos lectores dejan en un secreto.
+
+    La consola de Windows no lo incluye, pero el lector de respaldo de `getpass` solo quita `\\n`:
+    con entrada CRLF la contraseña guardada tendría un `\\r` que el usuario no escribió.
+    """
+
+    def leer_limpio(prompt: str) -> str:
+        return leer(prompt).rstrip("\r\n")
+
+    return leer_limpio
 
 
 def run_terminal(
@@ -90,9 +105,12 @@ def run_terminal(
     read_secret: Read = getpass.getpass,
 ) -> int:
     """Bucle principal. Devuelve 0 al salir o al cerrarse la entrada, 1 si no se pudo entrar."""
-    console = Console(kernel=kernel, read=read, read_secret=read_secret, write=write)
+    console = Console(
+        kernel=kernel, read=read, read_secret=_sin_fin_de_linea(read_secret), write=write
+    )
+    instalando = kernel.security.installer.is_pending()
     try:
-        if kernel.security.installer.is_pending() and not _install(console):
+        if instalando and not _install(console):
             return 1
         while True:
             if not _login(console):
@@ -103,7 +121,8 @@ def run_terminal(
             write("La sesión ha caducado. Inicie sesión de nuevo.")
     except EOFError:
         write("")
-        return 0
+        # Entrada cerrada antes de completar la instalación: la plataforma no queda lista.
+        return 1 if instalando and kernel.security.installer.is_pending() else 0
 
 
 def _install(console: Console) -> bool:
@@ -115,24 +134,38 @@ def _install(console: Console) -> bool:
     console.write(f"Código de instalación de un solo uso (válido {minutes} minutos):")
     console.write(f"  código: {code}")
     console.write("Guárdelo ahora: no volverá a mostrarse.")
-    for _ in range(installer.max_code_attempts):
-        typed = console.read_secret("Código de instalación: ").strip()
+    typed = ""
+    codigos_fallidos = 0
+    for _ in range(MAX_RONDAS_INSTALACION):
+        if not typed:
+            typed = console.read_secret("Código de instalación: ").strip()
         username = console.read("Usuario administrador: ").strip()
         password = console.read_secret("Contraseña: ")
         confirmation = console.read_secret("Repita la contraseña: ")
         try:
             if password != confirmation:
                 raise ValidationError("las contraseñas no coinciden")
+            installer.check_account(username, password)
+        except ValidationError as exc:
+            # Usuario o contraseña no válidos: se vuelven a pedir y el código sigue activo.
+            console.write(f"Error: {exc}")
+            continue
+        try:
             installer.complete(typed, username, password)
         except AuthorizationError as exc:
-            # Código incorrecto: se cuenta el intento y se puede volver a escribir.
+            # Código incorrecto: el núcleo cuenta el intento. Hay que volver a escribirlo.
             console.write(f"Error: {exc}")
+            typed = ""
+            codigos_fallidos += 1
+            if codigos_fallidos >= installer.max_code_attempts:
+                return False
             continue
         except NatxajoError as exc:
             console.write(f"Error: {exc}")
             return False
         console.write(f"Cuenta de administrador creada: {username}. La instalación queda cerrada.")
         return True
+    console.write("Demasiadas entradas no válidas. La instalación se detiene.")
     return False
 
 
