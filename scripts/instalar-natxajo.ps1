@@ -6,11 +6,13 @@
   La carpeta del proyecto guarda los datos del usuario (config/, storage/ y reports/). Ninguna
   accion de este script borra esa carpeta ni su contenido.
 
-  - instalar: instala el comando natxajo con pip (modo editable), define la variable de usuario
-    NATXAJO_HOME con la carpeta del proyecto y anade la carpeta de scripts de pip al PATH del usuario,
-    para que el comando funcione desde cualquier directorio.
+  - instalar: instala el comando natxajo con pip (modo editable). Solo con autorizacion (-ModificarEntorno
+    o una respuesta afirmativa en la consola) define la variable de usuario NATXAJO_HOME con la carpeta del
+    proyecto y anade la carpeta de scripts de pip al PATH del usuario, para que el comando funcione desde
+    cualquier directorio. Sin autorizacion instala el paquete y no cambia ninguna de las dos cosas.
   - actualizar: si la carpeta es un repositorio git, hace git pull --ff-only; reinstala el comando y
-    comprueba que su carpeta esta en el PATH del usuario. Los datos no se tocan.
+    comprueba que su carpeta esta en el PATH del usuario, con la misma autorizacion que instalar.
+    Los datos no se tocan.
   - desinstalar: quita el comando, la variable NATXAJO_HOME y, solo si este script anadio la entrada,
     la entrada del PATH del usuario. Los datos se conservan.
   - estado: muestra el interprete, la variable, el PATH, la version instalada y las carpetas de datos.
@@ -28,6 +30,11 @@
 .PARAMETER Confirmar
   Omite la pregunta de confirmacion de desinstalar.
 
+.PARAMETER ModificarEntorno
+  Autoriza a instalar y actualizar a definir NATXAJO_HOME y a anadir la carpeta de scripts de pip
+  al PATH del usuario, sin preguntar. Sin este parametro, en una consola interactiva el script pregunta;
+  sin consola interactiva no cambia ninguna de las dos cosas.
+
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\instalar-natxajo.ps1 -Accion instalar
 
@@ -41,7 +48,9 @@ param(
     [ValidateSet('instalar', 'actualizar', 'desinstalar', 'estado')]
     [string]$Accion,
 
-    [switch]$Confirmar
+    [switch]$Confirmar,
+
+    [switch]$ModificarEntorno
 )
 
 $ErrorActionPreference = 'Stop'
@@ -240,6 +249,21 @@ function Show-PathState([hashtable]$Interprete) {
     Write-Info "Anadida por este script: $(if ($marca) { 'si' } else { 'no' })"
 }
 
+function Confirm-EnvironmentChange {
+    # Definir NATXAJO_HOME y cambiar el PATH del usuario requiere autorizacion: el parametro
+    # -ModificarEntorno o una respuesta afirmativa en una consola interactiva. Sin ninguna de las
+    # dos, no se cambia nada.
+    if ($ModificarEntorno) { return $true }
+    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
+        Write-Info "No se cambian NATXAJO_HOME ni el PATH del usuario: falta autorizacion. Repita con -ModificarEntorno para aplicarlo."
+        return $false
+    }
+    $respuesta = Read-Host "Se definira NATXAJO_HOME y se anadira la carpeta de scripts de pip al PATH del usuario. Continuar? (s/N)"
+    if ($respuesta -match '^[sS]') { return $true }
+    Write-Info "No se cambian NATXAJO_HOME ni el PATH del usuario."
+    return $false
+}
+
 if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot 'main.py') -PathType Leaf)) {
     Write-Fail "no se encuentra main.py en $ProjectRoot. Ejecute el script desde la carpeta del proyecto."
 }
@@ -254,9 +278,11 @@ switch ($Accion) {
         Write-Info "Instalando $PackageName (editable) desde $ProjectRoot"
         $codigo = Invoke-Python $Python @('-m', 'pip', 'install', '--user', '--upgrade', '-e', $ProjectRoot)
         if ($codigo -ne 0) { Write-Fail "pip no pudo instalar el paquete (codigo $codigo)." }
-        Set-UserHome $ProjectRoot
-        Write-Info "$HomeVariable = $ProjectRoot (variable de usuario)"
-        Add-CommandToPath $Python
+        if (Confirm-EnvironmentChange) {
+            Set-UserHome $ProjectRoot
+            Write-Info "$HomeVariable = $ProjectRoot (variable de usuario)"
+            Add-CommandToPath $Python
+        }
         [void](Show-CommandLocation)
         Show-DataFolders
         Write-Info "Pruebe: natxajo --version"
@@ -275,8 +301,10 @@ switch ($Accion) {
         }
         $codigo = Invoke-Python $Python @('-m', 'pip', 'install', '--user', '--upgrade', '-e', $ProjectRoot)
         if ($codigo -ne 0) { Write-Fail "pip no pudo reinstalar el paquete (codigo $codigo)." }
-        Set-UserHome $ProjectRoot
-        Add-CommandToPath $Python
+        if (Confirm-EnvironmentChange) {
+            Set-UserHome $ProjectRoot
+            Add-CommandToPath $Python
+        }
         Show-DataFolders
         Write-Info "Actualizacion terminada. Los datos del usuario no se han modificado."
     }

@@ -2,6 +2,18 @@
 
 ## [Sin publicar]
 
+- Correcciones de seguridad y de entrada del primer administrador:
+  - Autenticación solo con nombres ASCII: una variante Unicode (por ejemplo con el signo Kelvin, o un
+    espacio Unicode al principio) ya no entra en una cuenta ASCII distinta.
+  - Los mensajes de cuenta o de nombre no válido muestran solo ASCII imprimible, sin caracteres de control
+    y acotado.
+  - El contador de intentos del código de instalación se conserva mientras el código siga vigente: reiniciar
+    la aplicación ya no lo reinicia. Al caducar el código, el contador vuelve a cero.
+  - `scripts/diagnostico_entrada.py` cuenta todos los caracteres de control del texto, sin mostrarlos.
+  - Copias de bases SQLite con la API de copia de SQLite y comprobación de integridad. Una copia fallida no
+    deja archivos.
+  - `scripts/instalar-natxajo.ps1` cambia `NATXAJO_HOME` y el PATH del usuario solo con `-ModificarEntorno`
+    o confirmación explícita.
 - Instalación nativa en Windows (PowerShell 5.1 y 7), sin entorno de desarrollo:
   - `install.ps1`: comprueba Windows, 64 bits y Python 3.11 o posterior de 64 bits (sin alias de la Microsoft
     Store), crea `.venv`, instala el paquete en modo editable, crea las carpetas de datos que faltan y verifica
@@ -13,7 +25,7 @@
     siguen delegando en él.
   - `--help` de la aplicación lista los grupos de la línea de comandos.
   - Sin cambios en el PATH ni en las variables de usuario. `scripts\instalar-natxajo.ps1` sigue siendo el
-    instalador anterior y sí modifica el PATH: no se usa para la instalación nueva.
+    instalador anterior: cambia el PATH y `NATXAJO_HOME` solo con autorización. No se usa para la instalación nueva.
   - Verificación: estática y de Python en Linux. El job `instalacion` de la CI ejecuta el flujo completo en
     Windows PowerShell 5.1 y PowerShell 7; todavía no se ha visto su resultado. Ver `docs/PRUEBAS_WINDOWS.md`.
 - Etapa 5.3: petición HTTP interactiva y protección de datos sensibles.

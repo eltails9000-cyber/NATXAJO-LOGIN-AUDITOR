@@ -112,3 +112,32 @@ def test_invoke_python_no_devuelve_la_salida_de_pip(script: str) -> None:
 def test_la_desinstalacion_conserva_las_carpetas_de_datos(script: str) -> None:
     assert "Los datos de $ProjectRoot se conservan" in script
     assert "este script no lo hace" in script
+
+
+def _bloque(texto: str, inicio: str, fin: str) -> str:
+    return texto[texto.index(inicio) : texto.index(fin)]
+
+
+def test_el_parametro_de_autorizacion_existe_y_la_funcion_se_define_una_vez(script: str) -> None:
+    assert script.count("[switch]$ModificarEntorno") == 1
+    assert script.count("function Confirm-EnvironmentChange") == 1
+
+
+def test_instalar_y_actualizar_cambian_el_entorno_solo_con_autorizacion(script: str) -> None:
+    bloques = (
+        _bloque(script, "'instalar' {", "'actualizar' {"),
+        _bloque(script, "'actualizar' {", "'desinstalar' {"),
+    )
+    for bloque in bloques:
+        autorizacion = bloque.index("if (Confirm-EnvironmentChange)")
+        assert autorizacion < bloque.index("Set-UserHome $ProjectRoot")
+        assert autorizacion < bloque.index("Add-CommandToPath $Python")
+
+
+def test_sin_consola_interactiva_la_confirmacion_no_cambia_nada(script: str) -> None:
+    cuerpo = _funcion(script, "Confirm-EnvironmentChange")
+    assert cuerpo.index("if ($ModificarEntorno) { return $true }") < cuerpo.index(
+        "IsInputRedirected"
+    )
+    assert cuerpo.index("IsInputRedirected") < cuerpo.index("Read-Host")
+    assert cuerpo.count("return $false") == 2

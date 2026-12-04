@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import shutil
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +36,11 @@ class BackupManager:
         target = self.backup_dir / f"{utc_stamp()}-{_slug(label)}-{source.name}"
         try:
             self.backup_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
+            if _es_sqlite(source):
+                # Con WAL, los cambios confirmados pueden no estar en el archivo principal.
+                _copiar_sqlite(source, target)
+            else:
+                shutil.copy2(source, target)
             manifest: dict[str, Any] = {
                 "source": str(source),
                 "backup": target.name,
@@ -45,7 +50,7 @@ class BackupManager:
             atomic_write_text(
                 _manifest_path(target), json.dumps(manifest, ensure_ascii=False, indent=2)
             )
-        except OSError as exc:
+        except (OSError, sqlite3.Error) as exc:
             # Una copia incompleta no debe quedar. Si su borrado falla, queda sin manifiesto y
             # la verificación de copias la marca como problema.
             with contextlib.suppress(OSError):
@@ -137,6 +142,26 @@ def _motivo(error: BaseException) -> str:
     if isinstance(error, OSError) and error.strerror:
         return error.strerror
     return type(error).__name__
+
+
+_CABECERA_SQLITE = b"SQLite format 3\x00"
+
+
+def _es_sqlite(path: Path) -> bool:
+    with path.open("rb") as archivo:
+        return archivo.read(len(_CABECERA_SQLITE)) == _CABECERA_SQLITE
+
+
+def _copiar_sqlite(origen: Path, destino: Path) -> None:
+    """Copia con la API de copia de SQLite y comprueba la copia antes de darla por buena."""
+    with (
+        contextlib.closing(sqlite3.connect(origen)) as fuente,
+        contextlib.closing(sqlite3.connect(destino)) as copia,
+    ):
+        fuente.backup(copia)
+        resultado = copia.execute("PRAGMA quick_check").fetchone()
+    if resultado is None or resultado[0] != "ok":
+        raise sqlite3.DatabaseError("la copia no supera la comprobación de integridad")
 
 
 def _slug(label: str) -> str:
