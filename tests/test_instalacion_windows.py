@@ -99,10 +99,21 @@ def test_se_usa_siempre_la_raiz_del_script_y_no_la_carpeta_actual(ruta: str) -> 
 
 def test_los_scripts_no_cambian_el_directorio_de_la_sesion_del_usuario() -> None:
     for ruta in SCRIPTS_PS:
+        if ruta == "uninstall.ps1":
+            continue  # excepción fijada abajo: solo -EliminarTodo sale de la carpeta que borra
         codigo = _codigo(ruta)
         assert "Set-Location" not in codigo, (
             f"{ruta} usa Set-Location, que cambia la carpeta de la sesion"
         )
+
+
+def test_uninstall_solo_cambia_de_carpeta_dentro_de_eliminartodo() -> None:
+    codigo = _codigo("uninstall.ps1")
+    # Windows no borra la carpeta que es el directorio actual del proceso: hay que salir antes.
+    assert codigo.count("Set-Location") == 1
+    inicio = codigo.index("if ($EliminarTodo)")
+    fin = codigo.index("$ruta = Get-RutaVenv $Raiz")
+    assert inicio < codigo.index("Set-Location") < fin
 
 
 # ----- Lo que no deben modificar -----------------------------------------------------------------
@@ -122,7 +133,7 @@ def test_ningun_script_cambia_la_politica_de_ejecucion() -> None:
         assert "Set-ExecutionPolicy" not in _codigo(ruta), ruta
 
 
-def test_solo_uninstall_borra_y_solo_la_carpeta_del_entorno() -> None:
+def test_uninstall_solo_borra_el_entorno_o_el_proyecto_completo_con_eliminartodo() -> None:
     for ruta in (
         "install.ps1",
         "start.ps1",
@@ -134,7 +145,10 @@ def test_solo_uninstall_borra_y_solo_la_carpeta_del_entorno() -> None:
         assert "Remove-Item" not in _codigo(ruta), f"{ruta} no debe borrar nada"
     codigo = _codigo("uninstall.ps1")
     borrados = re.findall(r"Remove-Item[^\n]*", codigo)
-    assert borrados == ["Remove-Item -LiteralPath $ruta -Recurse -Force"], borrados
+    assert borrados == [
+        "Remove-Item -LiteralPath $Raiz -Recurse -Force -ErrorVariable errores -ErrorAction SilentlyContinue",
+        "Remove-Item -LiteralPath $ruta -Recurse -Force",
+    ], borrados
 
 
 def test_uninstall_no_nombra_las_carpetas_de_datos_como_objetivo_de_borrado() -> None:
@@ -146,7 +160,7 @@ def test_uninstall_no_nombra_las_carpetas_de_datos_como_objetivo_de_borrado() ->
 def test_uninstall_solo_borra_entornos_virtuales_reconocidos() -> None:
     codigo = _codigo("uninstall.ps1")
     assert "pyvenv.cfg" in codigo
-    assert codigo.index("pyvenv.cfg") < codigo.index("Remove-Item")
+    assert codigo.index("pyvenv.cfg") < codigo.index("Remove-Item -LiteralPath $ruta")
 
 
 def test_uninstall_pide_confirmacion_salvo_con_confirmar() -> None:
@@ -155,6 +169,29 @@ def test_uninstall_pide_confirmacion_salvo_con_confirmar() -> None:
     assert "if (-not $Confirmar)" in codigo
     assert "Read-Host" in codigo
     assert "-cne 'SI'" in codigo  # coincidencia exacta; cualquier otra respuesta cancela
+
+
+def test_eliminartodo_exige_escribir_eliminar_y_confirmar_no_lo_salta() -> None:
+    codigo = _codigo("uninstall.ps1")
+    assert "[switch]$EliminarTodo" in codigo
+    inicio = codigo.index("if ($EliminarTodo)")
+    fin = codigo.index("$ruta = Get-RutaVenv $Raiz")  # fin del bloque -EliminarTodo
+    bloque = codigo[inicio:fin]
+    assert "-cne 'ELIMINAR'" in bloque  # coincidencia exacta: no basta con SI
+    assert "Read-Host" in bloque
+    assert "$Confirmar" not in bloque  # -Confirmar no puede saltarse esta confirmación
+    assert "IsInputRedirected" in bloque  # sin consola interactiva no borra nada
+    assert bloque.index("-cne 'ELIMINAR'") < bloque.index("Remove-Item -LiteralPath $Raiz")
+    assert "exit 0" in bloque  # el bloque termina aquí y no llega al borrado del entorno
+
+
+def test_eliminartodo_comprueba_la_carpeta_y_sale_de_ella_antes_de_borrar() -> None:
+    codigo = _codigo("uninstall.ps1")
+    assert "GetPathRoot" in codigo  # nunca la raíz de una unidad
+    for marca in ("pyproject.toml", "install.ps1", "uninstall.ps1", "natxajo_auditor"):
+        assert marca in codigo, marca
+    assert codigo.index("GetPathRoot") < codigo.index("Remove-Item -LiteralPath $Raiz")
+    assert codigo.index("Set-Location") < codigo.index("Remove-Item -LiteralPath $Raiz")
 
 
 # ----- Instalador: idempotencia y datos ---------------------------------------------------------
@@ -332,6 +369,13 @@ def test_la_guia_explica_que_no_se_modifica_el_path_y_como_desinstalar_sin_perde
     assert "conserva" in guia.lower()
     assert "python.org" in guia
     assert "Microsoft Store" in guia
+
+
+def test_la_guia_explica_eliminartodo_y_que_no_se_puede_deshacer() -> None:
+    guia = (RAIZ / "docs" / "INSTALACION_WINDOWS.md").read_text(encoding="utf-8")
+    assert ".\\uninstall.ps1 -EliminarTodo" in guia
+    assert "ELIMINAR" in guia
+    assert "no se puede deshacer" in guia.lower()
 
 
 # ----- CI ---------------------------------------------------------------------------------------

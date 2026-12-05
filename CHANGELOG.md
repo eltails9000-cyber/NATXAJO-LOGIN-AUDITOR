@@ -2,6 +2,9 @@
 
 ## [Sin publicar]
 
+- Desinstalación en Windows: `uninstall.ps1 -EliminarTodo` borra la carpeta completa del proyecto, con sus
+  datos, solo después de escribir `ELIMINAR`. Sin esa opción, el comportamiento no cambia: solo se borra
+  `.venv`.
 - Correcciones de seguridad y de entrada del primer administrador:
   - Autenticación solo con nombres ASCII: una variante Unicode (por ejemplo con el signo Kelvin, o un
     espacio Unicode al principio) ya no entra en una cuenta ASCII distinta.
