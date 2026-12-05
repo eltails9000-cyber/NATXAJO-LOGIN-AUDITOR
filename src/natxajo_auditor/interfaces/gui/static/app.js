@@ -68,6 +68,9 @@
     if (segundos > 0 && sesionIniciada()) {
       N.estado.temporizador = setInterval(() => {
         if (N.estado.modalAbierto || document.hidden) return;
+        // Las lecturas de este refresco no renuevan la sesión. El indicador se limpia con la
+        // siguiente interacción real, porque algunas lecturas de la página se hacen después.
+        N.estado.refrescoAutomatico = true;
         dibujarPagina();
       }, segundos * 1000);
     }
@@ -397,7 +400,17 @@
     arrancar({ tipo: "error", titulo: "La sesión ha caducado", detalle: "Inicie sesión de nuevo para continuar." });
   });
 
+  /* Una interacción real vuelve a contar como actividad: las lecturas siguientes ya renuevan la
+     sesión. Se registra en fase de captura para ejecutarse antes que los manejadores de la página. */
+  function marcarInteraccion() {
+    N.estado.refrescoAutomatico = false;
+  }
+  ["pointerdown", "keydown", "submit"].forEach((tipo) => {
+    document.addEventListener(tipo, marcarInteraccion, true);
+  });
+
   window.addEventListener("hashchange", () => {
+    marcarInteraccion();
     if (sesionIniciada()) navegar();
   });
 

@@ -67,6 +67,7 @@ CATALOG: Mapping[str, EventSpec] = {
     "account.roles_changed": _spec(_SEC, "username roles"),
     "session.opened": _spec(_SEC, "username"),
     "session.expired": _spec(_SEC, "username"),
+    "security.rate_limited": _spec(_SEC, "scope username"),
     "session.closed": _spec(_SEC, "username"),
     "session.closed_all": _spec(_SEC, "username"),
     "session.reauthenticated": _spec(_SEC, "username"),
