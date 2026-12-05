@@ -143,9 +143,9 @@ if ($interfaz -eq 'no valido') {
 foreach ($nombre in @('formularios.json', 'cuentas.json', 'limites.json')) {
     $estado = Get-EstadoJson (Join-Path (Join-Path $configuracion 'pruebas') $nombre)
     if ($estado -eq 'no valido') {
-        Write-Resultado 'ERROR' "config\pruebas\$nombre no es JSON valido."
+        Write-Resultado 'ERROR' "config\pruebas\${nombre} no es JSON valido."
     } else {
-        Write-Resultado 'OK' "config\pruebas\$nombre: $estado"
+        Write-Resultado 'OK' "config\pruebas\${nombre}: $estado"
     }
 }
 
