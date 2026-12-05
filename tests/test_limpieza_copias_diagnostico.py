@@ -174,4 +174,4 @@ def test_an_unreadable_temporary_folder_is_an_error_not_a_hidden_problem(
     monkeypatch.setattr(diagnostics, "temp_files", _denied)
     estados = _diagnostico(kernel)
     assert estados["temporales"] == ("error", "no se pudo comprobar: PermissionError")
-    assert estados["copias"][0] == "ok"
+    assert estados["copias"][0] == "aviso"  # sin copias verificadas: AVISO, no OK

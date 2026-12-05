@@ -11,6 +11,7 @@ import hmac
 import os
 
 from natxajo_auditor.core.exceptions import ValidationError
+from natxajo_auditor.security.contrasenas_comunes import CONTRASENAS_COMUNES
 
 ALGORITHM = "pbkdf2_sha256"
 DEFAULT_ITERATIONS = 600_000
@@ -42,6 +43,9 @@ def validate_policy(password: str, username: str) -> None:
         raise ValidationError("la contraseña tiene muy pocos caracteres distintos")
     if password.lower() == username.lower():
         raise ValidationError("la contraseña no puede ser igual al nombre de usuario")
+    # Sin requisitos de composición: solo se rechaza lo que aparece en la lista local.
+    if password.strip().lower() in CONTRASENAS_COMUNES:
+        raise ValidationError("la contraseña es demasiado común")
 
 
 def hash_password(password: str, iterations: int = DEFAULT_ITERATIONS) -> str:
