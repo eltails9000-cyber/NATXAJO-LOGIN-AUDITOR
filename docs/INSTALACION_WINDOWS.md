@@ -186,8 +186,23 @@ El script pide escribir `SI` antes de borrar nada. Borra solo la carpeta `.venv`
 
 Para volver a usarla después: `.\install.ps1`.
 
-Si quiere borrar también los datos, hágalo a mano y bajo su responsabilidad: antes, copie `storage` y
-`reports` a otro lugar.
+### Borrar también los datos (`-EliminarTodo`)
+
+```powershell
+.\uninstall.ps1 -EliminarTodo
+```
+
+Borra toda la carpeta del proyecto: código, `config`, `storage` (con `natxajo.db`, la auditoría y las
+copias), `reports`, `versions`, `modules` y `.venv`. No se puede deshacer. Pide escribir `ELIMINAR`
+exactamente; `-Confirmar` no salta esa confirmación. Antes:
+
+- Copie `storage` y `config` a otra carpeta si los necesita.
+- Si usó `scripts\instalar-natxajo.ps1`, quite el PATH y `NATXAJO_HOME` antes con
+  `.\scripts\instalar-natxajo.ps1 -Accion desinstalar`. El script de borrado no toca el PATH ni las
+  variables del usuario.
+
+Si Windows no puede borrar algún archivo porque está en uso, el script lo indica: cierre los programas y
+ventanas que usan la carpeta y vuelva a ejecutarlo, o bórrela a mano.
 
 ## 14. Dónde están los datos y los registros
 
