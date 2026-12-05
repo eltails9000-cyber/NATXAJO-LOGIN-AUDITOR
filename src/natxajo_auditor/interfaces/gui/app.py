@@ -10,11 +10,17 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 from urllib.parse import parse_qs
 
+from natxajo_auditor.core.actividad import (
+    CABECERA_ACTIVIDAD,
+    VALOR_AUTOMATICA,
+    actividad_automatica,
+)
 from natxajo_auditor.core.contracts import (
     ACCOUNT_READ_PERMISSION,
     DIAGNOSTIC_PERMISSION,
@@ -32,6 +38,18 @@ from natxajo_auditor.core.exceptions import (
     NatxajoError,
     SessionError,
 )
+from natxajo_auditor.core.limites import (
+    AMBITO_INICIO,
+    AMBITO_PETICIONES,
+    LIMITE_INICIO_TOTAL,
+    LIMITE_INICIO_USUARIO,
+    LIMITE_TOTAL,
+    LIMITE_USUARIO,
+    MENSAJE_FRECUENCIA,
+    LimitadorSolicitudes,
+    normalizar_usuario,
+)
+from natxajo_auditor.core.utilities import Clock, utc_now
 from natxajo_auditor.interfaces.gui.actions import Actions
 from natxajo_auditor.interfaces.gui.http_security import (
     CSRF_HEADER,
@@ -93,6 +111,9 @@ REPORT_FORMATS = ("json", "csv", "html", "txt")
 DEFAULT_EVENT_LIMIT = 200
 MAX_HOURS = 720
 PLATFORM_ONLY = "solo_plataforma"
+# Sondeos automáticos de solo lectura: quedan fuera de la cuota individual (AUT-016), pero cuentan
+# en el total del proceso. Deben seguir siendo consultas de solo lectura.
+SONDEOS: Final = frozenset({("GET", "/api/pruebas/trabajo"), ("GET", "/api/pruebas/ejecucion")})
 # Campos admitidos en las acciones de pruebas. Cualquier otro se rechaza (ver reject_unknown).
 _CAMPOS_OBJETIVO: Final = frozenset({"origen", "confirmado"})
 _CAMPOS_EJECUCION: Final = frozenset(
@@ -152,9 +173,12 @@ class GuiApp:
         kernel: Kernel,
         port: int,
         navegador: Callable[[str], bool] | None = None,
+        *,
+        reloj: Clock = utc_now,
     ) -> None:
         self._kernel = kernel
         self._port = port
+        self._limitador = LimitadorSolicitudes(reloj)
         self._reads = ReadModels(kernel)
         self._actions = Actions(kernel, navegador)
         self._trabajos = GestorTrabajos(kernel.context.project_root)
@@ -292,15 +316,78 @@ class GuiApp:
         ctx = Context(request=request, params=_params(request, query), web=web)
         if request.method == "POST" and not same_secret(web.csrf, request.headers.get(CSRF_HEADER)):
             return error_response(403, "csrf", "Ficha de seguridad no válida. Recargue la página.")
+        rechazo = self._frecuencia(request, path, web, ctx)
+        if rechazo is not None:
+            return rechazo
         if route.auth and web.token is None:
             return error_response(401, "no_autenticado", "Inicie sesión para continuar")
         try:
-            result = route.handler(ctx)
+            # Un refresco automático de la página valida la sesión, pero no renueva su actividad.
+            with actividad_automatica() if _pasiva(request) else nullcontext():
+                result = route.handler(ctx)
         except SessionError:
             web.token = None
             return error_response(401, "sesion", "La sesión ha caducado. Inicie sesión de nuevo.")
         response = result if isinstance(result, Response) else json_response(200, result)
         return self._with_cookie(response, ctx)
+
+    def _frecuencia(
+        self, request: Request, path: str, web: WebSession, ctx: Context
+    ) -> Response | None:
+        """Aplica los límites de frecuencia (AUT-016 y AUT-017). Devuelve 429, o None si admite.
+
+        El inicio de sesión se cuenta por nombre de usuario y en total. El resto de la API se cuenta
+        por usuario ya identificado y en total. Los sondeos de SONDEOS quedan fuera de la cuota
+        individual pero siempre cuentan en el total. Sin sesión solo cuenta el total.
+        """
+        if request.method == "POST" and path == "/api/sesion/entrar":
+            usuario = ctx.params.get("usuario")
+            nombre = (
+                normalizar_usuario(usuario)
+                if isinstance(usuario, str) and usuario.strip()
+                else None
+            )
+            rechazo = self._limitador.admitir(
+                AMBITO_INICIO,
+                nombre,
+                por_usuario=LIMITE_INICIO_USUARIO,
+                total=LIMITE_INICIO_TOTAL,
+            )
+        else:
+            nombre = None
+            if web.token is not None and (request.method, path) not in SONDEOS:
+                nombre = self._kernel.security.sessions.usuario_de(web.token)
+            rechazo = self._limitador.admitir(
+                AMBITO_PETICIONES,
+                nombre,
+                por_usuario=LIMITE_USUARIO if nombre is not None else None,
+                total=LIMITE_TOTAL,
+            )
+        if rechazo is None:
+            return None
+        # Solo se audita el primer rechazo de la ventana y solo para cuentas existentes: así la
+        # auditoría no crece con cada rechazo ni se llena de nombres inventados.
+        if (
+            rechazo.primero_en_ventana
+            and rechazo.usuario is not None
+            and self._cuenta_existe(rechazo.usuario)
+        ):
+            self._kernel.audit.record(
+                "security.rate_limited",
+                {"scope": rechazo.ambito, "username": rechazo.usuario},
+            )
+        return json_response(
+            429,
+            {"error": {"codigo": "frecuencia", "mensaje": MENSAJE_FRECUENCIA}},
+            (("Retry-After", str(rechazo.retry_after)),),
+        )
+
+    def _cuenta_existe(self, usuario: str) -> bool:
+        try:
+            self._kernel.security.accounts.company_of(usuario)
+        except NatxajoError:
+            return False
+        return True
 
     # --- sesiones web -----------------------------------------------------------------------
 
@@ -677,6 +764,13 @@ class GuiApp:
         if scope is None:
             raise GuiError(422, "validacion", "Indique la empresa")
         return scope
+
+
+def _pasiva(request: Request) -> bool:
+    """Indica si la petición es una lectura automática marcada por la interfaz."""
+    return request.method == "GET" and request.headers.get(CABECERA_ACTIVIDAD.lower()) == (
+        VALOR_AUTOMATICA
+    )
 
 
 def _static(name: str) -> Response:

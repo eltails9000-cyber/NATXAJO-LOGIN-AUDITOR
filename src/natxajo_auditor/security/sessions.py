@@ -11,6 +11,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from natxajo_auditor.core.actividad import automatica_activa
 from natxajo_auditor.core.exceptions import SessionError, SessionLimitError
 from natxajo_auditor.core.utilities import Clock, from_iso, sha256_bytes, to_iso
 from natxajo_auditor.security.accounts import AccountStore
@@ -93,8 +94,27 @@ class SessionStore:
         last_activity, expires_at, revoked = rows[0]
         return revoked is None and _is_live(str(last_activity), str(expires_at), now)
 
+    def usuario_de(self, token: str) -> str | None:
+        """Usuario de una sesión vigente, sin renovar su actividad. None si no es válida."""
+        now = self._clock()
+        rows = self._database.fetchall(
+            "SELECT username, last_activity, expires_at, revoked_at "
+            "FROM sessions WHERE token_hash = ?",
+            (_digest(token),),
+        )
+        if not rows:
+            return None
+        username, last_text, expires_text, revoked = rows[0]
+        if revoked is not None or not _is_live(str(last_text), str(expires_text), now):
+            return None
+        return str(username)
+
     def validate(self, token: str) -> Session:
-        """Comprueba la sesión y renueva su actividad. Lanza SessionError si no es válida."""
+        """Comprueba la sesión y, salvo en actividad automática, renueva su actividad.
+
+        Lanza SessionError si no es válida. Una petición automática (refresco de la página o
+        sondeo) valida la sesión sin renovarla: la inactividad sigue contando.
+        """
         now = self._clock()
         rows = self._database.fetchall(
             "SELECT id, username, last_activity, expires_at, reauth_at, revoked_at "
@@ -117,9 +137,10 @@ class SessionStore:
                     "session.expired", {"username": str(username)}, connection=connection
                 )
             raise SessionError("la sesión ha caducado; inicie sesión de nuevo")
-        self._database.execute(
-            "UPDATE sessions SET last_activity = ? WHERE id = ?", (to_iso(now), session_id)
-        )
+        if not automatica_activa():
+            self._database.execute(
+                "UPDATE sessions SET last_activity = ? WHERE id = ?", (to_iso(now), session_id)
+            )
         return Session(
             session_id=int(str(session_id)),
             username=str(username),
