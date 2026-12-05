@@ -416,15 +416,36 @@ def test_la_ci_mantiene_permisos_de_solo_lectura_y_sin_secretos() -> None:
 # ----- Comportamiento real de la GUI (Python, en cualquier sistema) ---------------------------
 
 
+def _huella(ruta: Path) -> tuple[int, int] | None:
+    """Tamaño y fecha de modificación de un archivo, o None si no existe."""
+    if not ruta.exists():
+        return None
+    estado = ruta.stat()
+    return (estado.st_size, estado.st_mtime_ns)
+
+
 def test_la_gui_escribe_su_direccion_sin_bufer_y_responde_a_la_pagina_y_al_script(
     tmp_path: Path,
 ) -> None:
-    """Replica la comprobación de diagnostico.ps1: la dirección llega al archivo y las páginas responden."""
+    """Replica la comprobación de diagnostico.ps1: la dirección llega al archivo y las páginas responden.
+
+    main.py usa la carpeta donde está para config, storage y reports. Por eso se arranca una copia
+    del código dentro de tmp_path: la prueba nunca abre ni migra la base real del repositorio.
+    """
+    copia = tmp_path / "copia"
+    copia.mkdir()
+    shutil.copy2(RAIZ / "main.py", copia / "main.py")
+    shutil.copy2(RAIZ / "pyproject.toml", copia / "pyproject.toml")
+    shutil.copytree(
+        RAIZ / "src", copia / "src", ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
+    )
+    base_real = RAIZ / "storage" / "natxajo.db"
+    huella_antes = _huella(base_real)
     salida = tmp_path / "salida.txt"
     errores = tmp_path / "errores.txt"
     with salida.open("w", encoding="utf-8") as so, errores.open("w", encoding="utf-8") as se:
         proceso = subprocess.Popen(
-            ["python", "-u", str(RAIZ / "main.py"), "--gui", "--sin-navegador"],
+            ["python", "-u", str(copia / "main.py"), "--gui", "--sin-navegador"],
             stdout=so,
             stderr=se,
             cwd=str(tmp_path),
@@ -452,6 +473,9 @@ def test_la_gui_escribe_su_direccion_sin_bufer_y_responde_a_la_pagina_y_al_scrip
         except subprocess.TimeoutExpired:
             proceso.kill()
             proceso.wait()
+    assert _huella(base_real) == huella_antes, (
+        "la prueba de la GUI modificó la base real del repositorio"
+    )
 
 
 def test_main_help_lista_los_grupos_de_la_linea_de_comandos() -> None:

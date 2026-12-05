@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
+import sqlite3
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
@@ -13,7 +16,8 @@ import pytest
 from natxajo_auditor.core.exceptions import AuthorizationError, ValidationError
 from natxajo_auditor.kernel.kernel import SERVICE_DATABASE, Kernel
 from natxajo_auditor.maintenance.cleanup import apply_cleanup, plan_cleanup, temp_files
-from natxajo_auditor.maintenance.diagnostics import Status, collect_checks, overall
+from natxajo_auditor.maintenance.diagnostics import Check, Status, collect_checks, overall
+from natxajo_auditor.storage.backups import MANIFEST_SUFFIX, BackupManager
 from natxajo_auditor.storage.database import Database
 from tests.conftest import install_administrator
 
@@ -69,7 +73,7 @@ def test_diagnostics_are_platform_only_and_cover_every_area(
     ]
     assert _status(report, "base_de_datos") == "ok"
     assert _status(report, "migraciones") == "ok"
-    assert _status(report, "copias") == "ok"
+    assert _status(report, "copias") == "aviso"
     assert report["estado"] in {"ok", "aviso"}
 
 
@@ -98,6 +102,120 @@ def test_an_unsupported_python_is_an_error_and_an_old_sqlite_is_a_warning(
     assert by_name["python"] is Status.ERROR
     assert by_name["sqlite"] is Status.AVISO
     assert overall(checks) is Status.ERROR
+
+
+def _comprobaciones(world: Kernel, backups: BackupManager) -> list[Check]:
+    database = cast(Database, world.services.get(SERVICE_DATABASE))
+    return collect_checks(
+        database=database,
+        outbox=world.outbox,
+        backups=backups,
+        managed_dirs=[],
+        python_version=(3, 12, 0),
+        sqlite_version=(3, 45, 0),
+    )
+
+
+def _copia_de(world: Kernel, backups: BackupManager) -> Check:
+    return next(check for check in _comprobaciones(world, backups) if check.name == "copias")
+
+
+def _copia_valida(tmp_path: Path, etiqueta: str = "prueba") -> tuple[BackupManager, Path]:
+    """Crea una base SQLite temporal y una copia verificable de ella."""
+    base = tmp_path / "natxajo.sqlite3"
+    with contextlib.closing(sqlite3.connect(base)) as conexion:
+        conexion.execute("CREATE TABLE IF NOT EXISTS prueba (id INTEGER PRIMARY KEY)")
+        conexion.commit()
+    manager = BackupManager(tmp_path / "copias")
+    return manager, manager.create(base, etiqueta)
+
+
+def _manifiesto(copia: Path) -> Path:
+    return copia.with_name(copia.name + MANIFEST_SUFFIX)
+
+
+def _alterar_copia(copia: Path) -> None:
+    copia.write_bytes(b"contenido alterado")
+
+
+def _quitar_manifiesto(copia: Path) -> None:
+    _manifiesto(copia).unlink()
+
+
+def _manifiesto_ilegible(copia: Path) -> None:
+    _manifiesto(copia).write_bytes(b"\xff\xfe no es json")
+
+
+def _quitar_copia_y_dejar_manifiesto(copia: Path) -> None:
+    copia.unlink()
+
+
+def test_without_backups_the_check_is_a_warning_and_claims_nothing_verified(
+    world: Kernel, tmp_path: Path
+) -> None:
+    check = _copia_de(world, BackupManager(tmp_path / "copias"))
+    assert check.status is Status.AVISO
+    assert check.detail == (
+        "no hay copias verificadas: no existe ninguna copia de seguridad de la base"
+    )
+
+
+def test_one_valid_backup_is_reported_as_verified(world: Kernel, tmp_path: Path) -> None:
+    manager, _ = _copia_valida(tmp_path)
+    check = _copia_de(world, manager)
+    assert check.status is Status.OK
+    assert check.detail == "1 copia(s) verificadas"
+
+
+@pytest.mark.parametrize(
+    "corromper",
+    [
+        _alterar_copia,
+        _quitar_manifiesto,
+        _manifiesto_ilegible,
+        _quitar_copia_y_dejar_manifiesto,
+    ],
+    ids=[
+        "copia_alterada",
+        "manifiesto_ausente",
+        "manifiesto_ilegible",
+        "manifiesto_huerfano",
+    ],
+)
+def test_corrupt_or_incomplete_backups_are_errors(
+    world: Kernel,
+    tmp_path: Path,
+    corromper: Callable[[Path], None],
+) -> None:
+    manager, copia = _copia_valida(tmp_path)
+    corromper(copia)
+    check = _copia_de(world, manager)
+    assert check.status is Status.ERROR
+    assert check.detail == "1 problema(s): copias corruptas o incompletas"
+
+
+def test_an_absent_backup_and_a_corrupt_one_give_different_results(
+    world: Kernel, tmp_path: Path
+) -> None:
+    ausencia = _copia_de(world, BackupManager(tmp_path / "vacia"))
+    manager, copia = _copia_valida(tmp_path)
+    _alterar_copia(copia)
+    corrupcion = _copia_de(world, manager)
+    assert ausencia.status is Status.AVISO
+    assert corrupcion.status is Status.ERROR
+    assert ausencia.detail != corrupcion.detail
+
+
+def test_a_backup_warning_does_not_turn_the_diagnosis_into_an_error(
+    world: Kernel, platform_token: str, tmp_path: Path
+) -> None:
+    checks = _comprobaciones(world, BackupManager(tmp_path / "copias"))
+    by_name = {check.name: check.status for check in checks}
+    assert by_name["copias"] is Status.AVISO
+    assert all(status is Status.OK for name, status in by_name.items() if name != "copias")
+    assert overall(checks) is Status.AVISO
+    # El servicio compone el mismo resultado con las copias reales del kernel, que están vacías.
+    assert world.maintenance.diagnose(platform_token)["estado"] == "aviso"
 
 
 def test_cleanup_plans_only_old_temporary_files_inside_managed_folders(

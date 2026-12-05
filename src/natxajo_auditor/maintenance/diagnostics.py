@@ -127,12 +127,24 @@ def _outbox(outbox: EventOutbox) -> Check:
 
 def _backups(backups: BackupManager) -> Check:
     report = backups.integrity()
-    problems = report.get("problems")
+    if report.get("status") != "healthy":
+        # Problemas: hash distinto, manifiesto ausente o ilegible, copia o manifiesto huérfano.
+        # Se comprueba antes que la ausencia: una copia corrupta nunca se oculta como "sin copias".
+        problems = report.get("problems")
+        found = len(problems) if isinstance(problems, list) and problems else 1
+        return Check(
+            "copias",
+            Status.ERROR,
+            f"{found} problema(s): copias corruptas o incompletas",
+        )
     count = len(backups.backups())
-    if report.get("status") == "healthy":
-        return Check("copias", Status.OK, f"{count} copia(s) verificadas")
-    found = len(problems) if isinstance(problems, list) else 1
-    return Check("copias", Status.ERROR, f"{found} problema(s) con las copias")
+    if count == 0:
+        return Check(
+            "copias",
+            Status.AVISO,
+            "no hay copias verificadas: no existe ninguna copia de seguridad de la base",
+        )
+    return Check("copias", Status.OK, f"{count} copia(s) verificadas")
 
 
 def _temp_files(managed_dirs: Iterable[Path]) -> Check:
