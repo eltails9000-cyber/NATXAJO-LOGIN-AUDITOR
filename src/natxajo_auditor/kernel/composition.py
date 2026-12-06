@@ -37,7 +37,11 @@ from natxajo_auditor.security.service import SecurityService
 from natxajo_auditor.storage.audit import AuditConsumer, AuditLog
 from natxajo_auditor.storage.backups import BackupManager
 from natxajo_auditor.storage.database import Database
-from natxajo_auditor.storage.instancia import NOMBRE_BLOQUEO, BloqueoInstancia
+from natxajo_auditor.storage.instancia import (
+    NOMBRE_BLOQUEO,
+    BloqueoInstancia,
+    bloqueado_en_este_proceso,
+)
 from natxajo_auditor.storage.migrations import apply_migrations, pending_versions
 from natxajo_auditor.storage.outbox import EventOutbox
 from natxajo_auditor.storage.restauracion import RestauracionService
@@ -93,6 +97,11 @@ def crear_bloqueo(context: RuntimeContext) -> BloqueoInstancia:
     Se crea aquí porque solo la composición puede importar los subsistemas en tiempo de ejecución.
     """
     return BloqueoInstancia(context.storage_dir / NOMBRE_BLOQUEO)
+
+
+def bloqueo_de_este_proceso(context: RuntimeContext) -> bool:
+    """True si este proceso ya tiene tomado el bloqueo de la carpeta de almacenamiento."""
+    return bloqueado_en_este_proceso(context.storage_dir / NOMBRE_BLOQUEO)
 
 
 def compose(

@@ -4,7 +4,9 @@ Orden de una restauración autorizada. Si un paso falla, la base vuelve a su est
 copia previa cuando ya se había sustituido, y se registra `backup.restore_failed`:
 
 1. Verificación de la copia: está en la carpeta de copias de la instalación, su SHA-256 coincide con
-   el manifiesto, `quick_check` da ok y tiene las tablas mínimas. Todo en solo lectura.
+   el manifiesto, `quick_check` da ok, tiene las tablas mínimas y su control de versiones es
+   admisible: ni posterior ni incompatible con las migraciones de esta instalación. Todo en solo
+   lectura. Si la copia no sirve, la base actual no cambia.
 2. `backup.restore_started` en el diario y en la auditoría, antes de cambiar nada.
 3. Copia previa automática de la base actual, verificada con su manifiesto.
 4. Copia de la copia de origen a un temporal en la misma carpeta, verificada.
@@ -43,6 +45,7 @@ from natxajo_auditor.core.utilities import sha256_file, to_iso, utc_now
 from natxajo_auditor.storage.audit import AuditLog
 from natxajo_auditor.storage.backups import BackupManager
 from natxajo_auditor.storage.database import Database
+from natxajo_auditor.storage.migrations import MIGRATIONS
 
 LOG = logging.getLogger(__name__)
 
@@ -184,7 +187,10 @@ class RestauracionService:
         motivo = self._copias.problem(origen)
         if motivo is not None:
             return f"la copia no es válida: {motivo}"
-        return _verificar_sqlite(origen)
+        motivo = _verificar_sqlite(origen)
+        if motivo is not None:
+            return motivo
+        return _verificar_version(origen)
 
     # --- Restauración ------------------------------------------------------------------------
 
@@ -305,8 +311,15 @@ class RestauracionService:
             )
         except NatxajoError:
             LOG.error("No se pudo registrar en la auditoría el fallo de la restauración")
+        # El diario guarda además lo necesario para localizar la copia previa y la copia de origen.
+        # La auditoría no admite esos campos en su catálogo, así que solo van aquí.
+        diario = dict(datos)
+        if progreso.sha256:
+            diario["sha256"] = progreso.sha256
+        if progreso.previa is not None:
+            diario["copia_previa"] = progreso.previa.name
         with contextlib.suppress(NatxajoError):
-            self._diario(EVENTO_FALLIDO, progreso.actor, **datos)
+            self._diario(EVENTO_FALLIDO, progreso.actor, **diario)
 
     def _recuperar_previa(self, previa: Path, sha_previa: str) -> bool:
         """Vuelve a poner la base previa. True solo si su SHA-256 coincide con el registrado."""
@@ -359,6 +372,42 @@ def _verificar_sqlite(path: Path) -> str | None:
     faltan = [tabla for tabla in TABLAS_MINIMAS if tabla not in tablas]
     if faltan:
         return "faltan tablas del esquema mínimo: " + ", ".join(faltan)
+    return None
+
+
+def _verificar_version(path: Path) -> str | None:
+    """Motivo por el que el control de versiones de la copia no es admisible, o None si lo es.
+
+    Compara `schema_migrations` con MIGRATIONS. Solo lectura: no migra ni cambia nada. Una copia de
+    una versión anterior es admisible, porque al arrancar la propia instalación la migra con su
+    copia previa. Una de versión posterior, con migraciones desconocidas, con nombres distintos o con
+    migraciones intermedias sin aplicar, se rechaza. El motivo solo indica números de versión.
+    """
+    conocidas = {migracion.version: migracion.name for migracion in MIGRATIONS}
+    maxima = max(conocidas)
+    uri = f"{path.resolve().as_uri()}?mode=ro"
+    try:
+        with contextlib.closing(sqlite3.connect(uri, uri=True)) as conexion:
+            filas = conexion.execute("SELECT version, name FROM schema_migrations").fetchall()
+    except sqlite3.Error:
+        return "no se puede leer el control de versiones de la copia"
+    if not filas:
+        return "el control de versiones de la copia está vacío"
+    aplicadas = {int(version): str(nombre) for version, nombre in filas}
+    superior = max(aplicadas)
+    if superior > maxima:
+        return (
+            f"la copia es de una versión posterior a esta instalación: migración {superior}; "
+            f"esta instalación admite hasta la {maxima}"
+        )
+    ajenas = sorted(
+        version for version, nombre in aplicadas.items() if conocidas.get(version) != nombre
+    )
+    if ajenas:
+        return f"la migración {ajenas[0]} no coincide con las de esta instalación"
+    esperadas = {version for version in conocidas if version <= superior}
+    if set(aplicadas) != esperadas:
+        return "el control de versiones de la copia tiene migraciones intermedias sin aplicar"
     return None
 
 
