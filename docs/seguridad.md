@@ -18,9 +18,26 @@ Estos límites vienen del documento maestro y no se relajan:
 ## Qué está implementado hoy
 
 - **Restauraciones protegidas.** La configuración solo se restaura a través del guardián
-  (`kernel.configuration_service`). El almacenamiento solo se restaura con `authorized=True`. Una
-  copia alterada no se restaura. Un destino existente no se sobrescribe
-  sin una confirmación adicional.
+  (`kernel.configuration_service`). La base de datos solo se restaura con `kernel.restauracion`
+  (opción 35 de la terminal): permiso crítico de plataforma, palabra de confirmación `RESTAURAR`,
+  reautenticación reciente y copia verificada (carpeta de copias, SHA-256 contra su manifiesto,
+  `quick_check` y tablas mínimas). Antes de sustituir la base se guarda y verifica una copia previa.
+  Si falla un paso, la base queda como estaba o se recupera desde esa copia previa. Cada etapa queda
+  en `backup.restore_started`, `backup.restore_completed` o `backup.restore_failed`, y en el diario
+  `restauraciones.jsonl`, sin contraseñas ni contenido. Una copia alterada no se restaura.
+- **Bloqueo de instancia.** Solo una instancia tiene abierta la base. El núcleo toma
+  `storage/natxajo.lock` antes de abrirla y lo libera al parar. Una segunda instancia se rechaza sin
+  tocar la base. En Windows el bloqueo usa `msvcrt.locking`, que solo se comprueba en Windows.
+- **Límites de frecuencia (AUT-016 y AUT-017).** El inicio de sesión admite 10 intentos por nombre y
+  60 en total por minuto. Las peticiones de la interfaz admiten 60 por usuario y 600 en total. Los
+  sondeos automáticos de pruebas no renuevan la sesión y solo cuentan en el total. Los rechazos
+  quedan en `security.rate_limited`: por usuario, solo para cuentas existentes, y los globales con
+  usuario nulo. Cada ventana registra como mucho un rechazo por usuario o ámbito, así que la
+  auditoría no crece con cada intento. El estado vive en memoria del proceso.
+- **Lista de contraseñas comunes.** Se rechazan las entradas de una lista local
+  (`security/contrasenas_comunes.py`) tras `strip().lower()`. Es provisional y cubre patrones
+  genéricos. No sustituye a una comprobación contra listas filtradas, no detecta variantes que no
+  estén en ella, y no se actualiza sola.
 - **Auditoría.** Las activaciones de versión quedan registradas en `audit_events`, dentro de la
   misma transacción que el cambio.
 - **Escritura atómica.** Los archivos de configuración y las copias se escriben en un temporal
@@ -197,6 +214,10 @@ Estos límites vienen del documento maestro y no se relajan:
 
 ## Qué NO está implementado
 
+- **Autenticación de dos factores (MFA).** No implementada. El diseño preliminar, con las decisiones
+  D1–D12, está en `docs/DISENO_MFA.md`. Esa aprobación no autoriza todavía su implementación.
+- **HTTPS.** La interfaz HTTP solo escucha en loopback. HTTPS para despliegues en red está planificado
+  en `docs/PLANIFICACION_HTTPS.md`, sin implementar.
 - **TLS.** `security tls` verifica contra el almacén de confianza del sistema, o contra la autoridad propia configurada para un origen concreto (`autoridades.json`). Nunca se desactiva la verificación. Las cabeceras, el TLS y los tiempos solo se comprueban en objetivos registrados.
 - **Instalación y habilitación de plugins desde la terminal.** No existen: solo se hacen por la API.
   La cuarentena, la actualización y la reversión sí se pueden hacer desde la terminal (opciones 29 a
@@ -251,8 +272,10 @@ Estos límites vienen del documento maestro y no se relajan:
 - **Alta de cuentas.** La terminal crea cuentas a través del guardián (permiso, ámbito,
   confirmación y reautenticación). `create_account` es la vía interna del instalador y de las
   pruebas, y no comprueba quién la pide.
-- **Copias de la base de datos.** `BackupManager.restore` no tiene llamadores y no se expone:
-  restaurar una copia sobre la base de datos viva sobrescribiría datos.
+- **Copias de la base de datos.** `BackupManager.restore` sigue sin llamadores. La base solo se
+  restaura por `kernel.restauracion`. Riesgo abierto: los nombres de las copias tienen precisión de
+  segundo, así que dos restauraciones en el mismo segundo sobrescribirían la copia previa de la
+  primera (ver `docs/MANTENIMIENTO.md`).
 - **Trazabilidad del actor.** Los cambios de estado y de contraseña de la API interna no registran
   quién los hizo.
 - **Huella de evaluaciones.** La evaluación guarda la huella del documento, no el documento. La

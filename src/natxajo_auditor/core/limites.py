@@ -25,9 +25,11 @@ registros vigentes, se deniega (fallo cerrado).
 Concurrencia: el estado se lee y se escribe con un cerrojo, para que dos peticiones simultáneas no
 superen un límite leyendo el mismo número de instantes.
 
-Auditoría: cada rechazo indica si es el primero de ese usuario y ámbito en la ventana
-(`primero_en_ventana`). Quien llama audita solo ese caso y solo para cuentas existentes, así la
-auditoría no crece con cada rechazo ni con nombres inventados.
+Auditoría: cada rechazo indica si es el primero de su ventana (`primero_en_ventana`). Un rechazo por
+usuario se cuenta por usuario y ámbito. Un rechazo global (el total del ámbito o el tope de claves)
+se cuenta solo por ámbito, con `usuario` nulo, y así no se audita una vez por petición aunque la
+saturación dure minutos. Quien llama audita solo ese caso, y por usuario solo para cuentas
+existentes: la auditoría no crece con cada rechazo ni con nombres inventados.
 """
 
 from __future__ import annotations
@@ -89,6 +91,8 @@ class LimitadorSolicitudes:
         self._max_claves = max_claves
         self._cerrojo = threading.Lock()
         self._registros: OrderedDict[_Clave, _Registro] = OrderedDict()
+        # Último aviso de rechazo global por ámbito. Solo hay dos ámbitos: tamaño acotado.
+        self._avisos_globales: dict[str, datetime] = {}
 
     def admitir(
         self,
@@ -116,7 +120,12 @@ class LimitadorSolicitudes:
             ]
             if len(self._registros) + len(nuevas) > self._max_claves:
                 # Fallo cerrado: sin sitio donde medir, no se admite la petición.
-                return Rechazo(retry_after=1, ambito=ambito, usuario=None, primero_en_ventana=False)
+                return Rechazo(
+                    retry_after=1,
+                    ambito=ambito,
+                    usuario=None,
+                    primero_en_ventana=self._primero_global(ambito, ahora),
+                )
             espera_usuario = (
                 self._espera(clave_usuario, por_usuario, ahora)
                 if clave_usuario is not None and por_usuario is not None
@@ -132,7 +141,10 @@ class LimitadorSolicitudes:
             retry = max(1, math.ceil(max(esperas).total_seconds()))
             if espera_usuario is None or clave_usuario is None:
                 return Rechazo(
-                    retry_after=retry, ambito=ambito, usuario=None, primero_en_ventana=False
+                    retry_after=retry,
+                    ambito=ambito,
+                    usuario=None,
+                    primero_en_ventana=self._primero_global(ambito, ahora),
                 )
             registro = self._registro(clave_usuario)
             primero = registro.ultimo_aviso is None or ahora - registro.ultimo_aviso >= VENTANA
@@ -144,6 +156,14 @@ class LimitadorSolicitudes:
                 usuario=usuario,
                 primero_en_ventana=primero,
             )
+
+    def _primero_global(self, ambito: str, ahora: datetime) -> bool:
+        """Indica si este rechazo global es el primero de su ámbito en la ventana, y lo anota."""
+        aviso = self._avisos_globales.get(ambito)
+        primero = aviso is None or ahora - aviso >= VENTANA
+        if primero:
+            self._avisos_globales[ambito] = ahora
+        return primero
 
     def _registro(self, clave: _Clave) -> _Registro:
         registro = self._registros.get(clave)

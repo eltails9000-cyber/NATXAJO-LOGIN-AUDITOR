@@ -28,6 +28,12 @@ CLEANUP_PERMISSION = "mantenimiento:nucleo:limpieza:ejecutar"
 EVENT_REQUEUE_PERMISSION = "mantenimiento:nucleo:eventos:ejecutar"
 # Restaura una copia de la configuración: sustituye ajustes que afectan a todo el sistema.
 CONFIGURATION_RESTORE_PERMISSION = "configuracion:nucleo:restauracion:ejecutar"
+# Copias de seguridad: listar y verificar (lectura) y restaurar la base (crítica: exige confirmación
+# escrita, reautenticación reciente y sesión de plataforma).
+BACKUP_READ_PERMISSION = "almacenamiento:nucleo:copia:leer"
+BACKUP_RESTORE_PERMISSION = "almacenamiento:nucleo:copia:restaurar"
+# Palabra que hay que escribir para confirmar una restauración. La comparten el servicio y la terminal.
+BACKUP_RESTORE_CONFIRMATION = "RESTAURAR"
 
 # Plugins: estado (lectura), cuarentena (escribir, no crítica: es una medida defensiva), liberar
 # la cuarentena y cambiar de versión (ambas críticas: cambian qué código puede habilitarse).

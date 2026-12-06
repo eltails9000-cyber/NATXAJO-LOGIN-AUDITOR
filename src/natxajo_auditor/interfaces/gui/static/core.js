@@ -21,9 +21,6 @@
     refrescoAutomatico: false,
   };
 
-  // Sondeos de las pruebas en curso. Siguen renovando la actividad como antes (decisión pendiente).
-  const SONDEOS_SIN_MARCA = ["/api/pruebas/trabajo", "/api/pruebas/ejecucion"];
-
   class ErrorApi extends Error {
     constructor(status, codigo, mensaje) {
       super(mensaje);
@@ -45,8 +42,8 @@
     }
     const cabeceras = { Accept: "application/json" };
     // Las lecturas de un refresco automático validan la sesión sin renovar su actividad: la
-    // inactividad sigue contando. Las acciones del usuario siempre la renuevan (core/actividad.py).
-    if (metodo === "GET" && N.estado.refrescoAutomatico && !SONDEOS_SIN_MARCA.includes(ruta)) {
+    // inactividad sigue contando. Los sondeos de pruebas lo hacen igual en el servidor.
+    if (metodo === "GET" && N.estado.refrescoAutomatico) {
       cabeceras["X-Natxajo-Actividad"] = "automatica";
     }
     const init = { method: metodo, headers: cabeceras, credentials: "same-origin", cache: "no-store" };

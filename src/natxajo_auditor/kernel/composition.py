@@ -37,8 +37,10 @@ from natxajo_auditor.security.service import SecurityService
 from natxajo_auditor.storage.audit import AuditConsumer, AuditLog
 from natxajo_auditor.storage.backups import BackupManager
 from natxajo_auditor.storage.database import Database
+from natxajo_auditor.storage.instancia import NOMBRE_BLOQUEO, BloqueoInstancia
 from natxajo_auditor.storage.migrations import apply_migrations, pending_versions
 from natxajo_auditor.storage.outbox import EventOutbox
+from natxajo_auditor.storage.restauracion import RestauracionService
 from natxajo_auditor.versioning.manager import VersionManager
 from natxajo_auditor.versioning.registry import VersionRegistry
 
@@ -59,6 +61,7 @@ SERVICE_AUDITING = "auditing"
 SERVICE_REPORTS = "reports"
 SERVICE_MAINTENANCE = "maintenance"
 SERVICE_PRUEBAS = "pruebas"
+SERVICE_RESTAURACION = "restauracion"
 MIGRATION_COPIES_DIR = "migraciones"
 
 DATABASE: ServiceKey[Database] = ServiceKey(SERVICE_DATABASE, Database)
@@ -71,6 +74,9 @@ CONFIGURATION_SERVICE: ServiceKey[ConfigurationService] = ServiceKey(
     SERVICE_CONFIGURATION_SERVICE, ConfigurationService
 )
 BACKUPS: ServiceKey[BackupManager] = ServiceKey(SERVICE_BACKUPS, BackupManager)
+RESTAURACION: ServiceKey[RestauracionService] = ServiceKey(
+    SERVICE_RESTAURACION, RestauracionService
+)
 MODULES: ServiceKey[ModuleManager] = ServiceKey(SERVICE_MODULES, ModuleManager)
 VERSIONS: ServiceKey[VersionManager] = ServiceKey(SERVICE_VERSIONS, VersionManager)
 SECURITY: ServiceKey[SecurityService] = ServiceKey(SERVICE_SECURITY, SecurityService)
@@ -79,6 +85,14 @@ AUDITING: ServiceKey[AuditingService] = ServiceKey(SERVICE_AUDITING, AuditingSer
 REPORTS: ServiceKey[ReportService] = ServiceKey(SERVICE_REPORTS, ReportService)
 MAINTENANCE: ServiceKey[MaintenanceService] = ServiceKey(SERVICE_MAINTENANCE, MaintenanceService)
 PRUEBAS: ServiceKey[PruebasService] = ServiceKey(SERVICE_PRUEBAS, PruebasService)
+
+
+def crear_bloqueo(context: RuntimeContext) -> BloqueoInstancia:
+    """Bloqueo de instancia de la carpeta de almacenamiento. El núcleo lo toma antes de abrir la base.
+
+    Se crea aquí porque solo la composición puede importar los subsistemas en tiempo de ejecución.
+    """
+    return BloqueoInstancia(context.storage_dir / NOMBRE_BLOQUEO)
 
 
 def compose(
@@ -135,6 +149,15 @@ def compose(
         password_iterations=password_iterations,
     )
     services.put(SECURITY, security)
+    services.put(
+        RESTAURACION,
+        RestauracionService(
+            database=database,
+            copias=backups,
+            audit=audit,
+            gate=security.guard,
+        ),
+    )
     services.put(
         PLUGINS,
         PluginManager(

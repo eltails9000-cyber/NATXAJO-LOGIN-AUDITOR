@@ -84,18 +84,54 @@ Lo que el sistema hace cuando algo se interrumpe, y dónde está probado:
 | Reversión de migraciones con SQLite antiguo | Se comprueba la versión antes de cambiar nada | `test_the_rollback_checks_the_sqlite_version_before_changing_anything` |
 
 No existe una herramienta general de reparación automática. Una base dañada se diagnostica con la
-opción 26. La restauración desde una copia de la base de datos no está expuesta: `kernel.backups`
-tiene `restore`, pero sin guardián ni llamadores, y restaurar sobre la base viva sobrescribiría datos.
+opción 26. La restauración de la base desde una copia está en la opción 35 de la terminal; no existe
+otra vía que sustituya la base viva (ver «Restauración de copias»).
 
 ## Restauración de copias
 
-`storage.backups` puede restaurar una copia, pero solo si su hash coincide con el registrado al
-crearla y con autorización explícita. **La terminal no expone esa operación todavía.** Queda pendiente
-junto con su confirmación y su reautenticación (`docs/IMPLEMENTATION_STATUS.md`).
+La base se restaura desde la opción 35 de la terminal. Es una operación crítica de plataforma:
+
+1. La terminal lista las copias de `storage/backups` con su estado. Una copia no válida se muestra
+   con su motivo y no se puede elegir.
+2. Muestra el plan: copia, tamaño, fecha, base que se sustituye y los siete pasos.
+3. Exige escribir `RESTAURAR` y reautenticarse. Cualquier otra respuesta cancela sin cambiar nada.
+4. Al terminar, la sesión se cierra y la terminal sale. **Reinicie la plataforma** antes de volver a
+   usarla: el proceso anterior tenía la base abierta.
+
+Antes de sustituir la base se guarda una copia previa en la misma carpeta, con la etiqueta
+`previa-restauracion`, y se verifica. Si falla algún paso, la base queda como estaba o se recupera
+desde esa copia previa, y queda `backup.restore_failed` con la fase en que falló.
+
+**Constancia.** `backup.restore_started` y `backup.restore_completed` quedan en la auditoría de la
+base restaurada. El diario `storage/restauraciones.jsonl` registra el mismo proceso fuera de la base,
+con escritura sincronizada. No guarda contraseñas ni contenido.
+
+**Antes de restaurar, compruebe:**
+
+- Que la copia es la que quiere. Una restauración deshace todo lo ocurrido en la base desde la fecha
+  de la copia, incluidas las cuentas y la auditoría.
+- Que hay espacio en disco para la copia previa.
+- Que ninguna otra instancia de la plataforma tiene abierta la base. Si la tiene, la restauración se
+  rechaza sin tocar nada (ver «Bloqueo de instancia»).
+
+**Límites conocidos:**
+
+- La copia no se compara con la versión de la plataforma antes de restaurarla. Una copia de una
+  versión más nueva que la instalada puede no arrancar. Una más antigua se migra al reiniciar, y la
+  migración guarda antes su propia copia en `storage/migraciones`.
+- Los nombres de las copias tienen precisión de segundo. Dos restauraciones en el mismo segundo
+  sobrescribirían la copia previa de la primera. Riesgo abierto.
+- El bloqueo de instancia en Windows (`msvcrt.locking`) no se ha comprobado en Windows.
+
+## Bloqueo de instancia
+
+El núcleo toma `storage/natxajo.lock` antes de abrir la base y lo libera al parar. Si el proceso
+termina de forma abrupta, el sistema operativo libera el bloqueo y no queda uno viejo. Una segunda
+instancia recibe el mensaje «Otra instancia de NATXAJO tiene abierta la base de datos» y no toca
+la base.
 
 ## Pendiente
 
-- Restauración de copias desde la terminal, con confirmación y reautenticación.
 - Reparación automática de incidencias. El diagnóstico solo informa.
 - Comprobación de migraciones desde una instalación anterior real (la cobertura usa una base
   construida con las migraciones 1 a 9, no una copia de una instalación en producción).

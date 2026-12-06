@@ -29,6 +29,8 @@ class Console:
     token: str = ""
     username: str = ""
     company: str = ""
+    # Verdadero tras restaurar la base: la sesión termina y la plataforma debe reiniciarse.
+    reinicio_requerido: bool = False
 
 
 @dataclass(frozen=True)

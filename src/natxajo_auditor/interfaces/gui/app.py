@@ -322,8 +322,10 @@ class GuiApp:
         if route.auth and web.token is None:
             return error_response(401, "no_autenticado", "Inicie sesión para continuar")
         try:
-            # Un refresco automático de la página valida la sesión, pero no renueva su actividad.
-            with actividad_automatica() if _pasiva(request) else nullcontext():
+            # Un refresco automático valida la sesión sin renovar su actividad, y lo mismo los
+            # sondeos de pruebas (decisión aprobada). La decisión la toma el servidor.
+            pasiva = _pasiva(request) or (request.method, path) in SONDEOS
+            with actividad_automatica() if pasiva else nullcontext():
                 result = route.handler(ctx)
         except SessionError:
             web.token = None
@@ -365,12 +367,11 @@ class GuiApp:
             )
         if rechazo is None:
             return None
-        # Solo se audita el primer rechazo de la ventana y solo para cuentas existentes: así la
-        # auditoría no crece con cada rechazo ni se llena de nombres inventados.
-        if (
-            rechazo.primero_en_ventana
-            and rechazo.usuario is not None
-            and self._cuenta_existe(rechazo.usuario)
+        # Solo se audita el primer rechazo de cada ventana, por usuario o global. Por usuario, solo
+        # para cuentas existentes, así no se llena la auditoría de nombres inventados. El global
+        # se registra con username nulo: no identifica a nadie.
+        if rechazo.primero_en_ventana and (
+            rechazo.usuario is None or self._cuenta_existe(rechazo.usuario)
         ):
             self._kernel.audit.record(
                 "security.rate_limited",
