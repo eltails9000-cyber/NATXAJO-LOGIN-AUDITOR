@@ -22,9 +22,11 @@ servicio. No hay migraciones: una copia de otra versión se migra al reiniciar l
 from __future__ import annotations
 
 import contextlib
+import getpass
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import uuid
@@ -61,6 +63,10 @@ TABLAS_MINIMAS: Final = ("accounts", "audit_events", "schema_migrations", "event
 _SUFIJOS_TRANSACCION: Final = ("-wal", "-shm", "-journal")
 _CABECERA_SQLITE: Final = b"SQLite format 3\x00"
 _MAX_MOTIVO: Final = 200
+_MARCA_RUTA: Final = "<ruta>"
+_MARCA_USUARIO: Final = "<usuario>"
+# Ruta absoluta: unidad de Windows, ruta UNC o ruta POSIX que empieza tras un espacio o al principio.
+_RUTA_ABSOLUTA: Final = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|(?<![\w.])/)[^\s'\"<>|,;()\[\]]+")
 
 
 @dataclass(frozen=True)
@@ -286,8 +292,11 @@ class RestauracionService:
                 )
 
     def _fallar(self, progreso: _Progreso, error: BaseException) -> None:
-        """Deshace lo que se pueda y deja constancia del fallo. No oculta el error original."""
-        motivo = _motivo(error)
+        """Deshace lo que se pueda y deja constancia del fallo. No oculta el error original.
+
+        El motivo se sanea aquí, antes de persistirlo. El error que se relanza no cambia.
+        """
+        motivo = _motivo(error, self._rutas())
         if progreso.temporal is not None:
             with contextlib.suppress(OSError):
                 progreso.temporal.unlink(missing_ok=True)
@@ -337,6 +346,11 @@ class RestauracionService:
                 temporal.unlink(missing_ok=True)
             return False
 
+    def _rutas(self) -> tuple[Path, ...]:
+        """Rutas locales que la constancia no debe mostrar: la base, su carpeta y la de copias."""
+        base = self._database.path
+        return (base, base.resolve(), base.parent, self._copias.backup_dir)
+
     def _diario(self, evento: str, actor: str, **datos: str) -> None:
         """Línea en el diario de restauraciones, independiente de la base. Sin contenido ni secretos."""
         registro = {"momento": to_iso(utc_now()), "evento": evento, "actor": actor, **datos}
@@ -347,7 +361,8 @@ class RestauracionService:
                 diario.flush()
                 os.fsync(diario.fileno())
         except OSError as exc:
-            raise StorageError(f"no se pudo escribir el diario: {_motivo(exc)}") from exc
+            motivo = _motivo(exc, self._rutas())
+            raise StorageError(f"no se pudo escribir el diario: {motivo}") from exc
 
 
 def _verificar_sqlite(path: Path) -> str | None:
@@ -429,10 +444,47 @@ def _sincronizar_carpeta(carpeta: Path) -> None:
             os.close(descriptor)
 
 
-def _motivo(error: BaseException) -> str:
-    """Motivo corto. Nuestros mensajes no llevan contenido; los del sistema, solo su texto."""
+def _motivo(error: BaseException, rutas: tuple[Path, ...]) -> str:
+    """Motivo corto para la constancia. Conserva el tipo y el texto útil, sin rutas ni cuenta.
+
+    El texto de nuestros errores y el de SQLite pueden llevar rutas; el del sistema, solo su
+    mensaje. Otros tipos de error se reducen a su nombre. Se sanea antes de truncar, para que una
+    ruta cortada no quede a medias.
+    """
     if isinstance(error, NatxajoError):
-        return str(error)[:_MAX_MOTIVO]
-    if isinstance(error, OSError) and error.strerror:
-        return error.strerror[:_MAX_MOTIVO]
-    return type(error).__name__
+        texto = str(error)
+    elif isinstance(error, OSError) and error.strerror:
+        texto = error.strerror
+    elif isinstance(error, sqlite3.Error):
+        texto = f"{type(error).__name__}: {error}"
+    else:
+        return type(error).__name__
+    return _sanear(texto, rutas)[:_MAX_MOTIVO]
+
+
+def _sanear(texto: str, rutas: tuple[Path, ...]) -> str:
+    """Sustituye rutas locales y el nombre de la cuenta del sistema por marcas.
+
+    Primero se sustituyen las rutas que el servicio conoce, de la más larga a la más corta. Después,
+    cualquier otra ruta absoluta. Así el diagnóstico conserva el mensaje y la fase, y no la carpeta
+    del usuario ni su nombre de cuenta.
+    """
+    limpio = texto
+    conocidas = {str(ruta) for ruta in rutas if str(ruta)}
+    for ruta in sorted(conocidas, key=len, reverse=True):
+        limpio = limpio.replace(ruta, _MARCA_RUTA)
+    limpio = _RUTA_ABSOLUTA.sub(_MARCA_RUTA, limpio)
+    cuenta = _cuenta_del_sistema()
+    if cuenta:
+        patron = rf"(?<![\w.]){re.escape(cuenta)}(?![\w.])"
+        limpio = re.sub(patron, _MARCA_USUARIO, limpio, flags=re.IGNORECASE)
+    return limpio
+
+
+def _cuenta_del_sistema() -> str:
+    """Nombre de la cuenta del sistema operativo. Vacío si no se puede leer o es demasiado corto."""
+    try:
+        cuenta = getpass.getuser()
+    except (OSError, KeyError, ImportError):
+        return ""
+    return cuenta if len(cuenta) >= 3 else ""

@@ -27,11 +27,16 @@ Estos límites vienen del documento maestro y no se relajan:
   `restauraciones.jsonl`, sin contraseñas ni contenido. Una copia alterada no se restaura. La versión
   de migración de la copia se comprueba antes de escribir nada: una de versión posterior, con nombres
   distintos o con huecos se rechaza. Una anterior se admite y se migra en el siguiente arranque.
+  Los motivos de fallo se sanean antes de persistirse: sin rutas locales ni nombre de la cuenta del
+  sistema (`<ruta>`, `<usuario>`). Se conservan el tipo de error, su mensaje y la fase.
 - **Bloqueo de instancia.** Solo una instancia tiene abierta la base. El núcleo toma
   `storage/natxajo.lock` antes de abrirla y lo libera al parar. Una segunda instancia se rechaza sin
   tocar la base. Los trabajos de la interfaz usan un núcleo compartido (`bloqueo_compartido=True`) que
-  no toma ni libera el bloqueo y solo arranca dentro del proceso que ya lo tiene. En Windows el
-  bloqueo usa `msvcrt.locking`, que solo se comprueba en Windows.
+  no toma ni libera el bloqueo y solo arranca dentro del proceso que ya lo tiene. Dentro del proceso,
+  la protección es un registro de los bloqueos tomados, no una barrera. Si un trabajo sigue vivo tras
+  los 30 s de cierre de la interfaz, el bloqueo se libera antes de que ese trabajo cierre su conexión
+  (ver `docs/MANTENIMIENTO.md`, «Límites de este bloqueo»). En Windows el bloqueo usa
+  `msvcrt.locking`, que solo se comprueba en Windows.
 - **Límites de frecuencia (AUT-016 y AUT-017).** El inicio de sesión admite 10 intentos por nombre y
   60 en total por minuto. Las peticiones de la interfaz admiten 60 por usuario y 600 en total. Los
   sondeos automáticos de pruebas no renuevan la sesión y solo cuentan en el total. Los rechazos
