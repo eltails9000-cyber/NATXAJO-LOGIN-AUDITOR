@@ -172,7 +172,8 @@ class GestorTrabajos:
     def _correr(self, trabajo: Trabajo, ejecutar: Ejecucion) -> None:
         kernel: Kernel | None = None
         try:
-            kernel = Kernel(RuntimeContext(project_root=self._raiz))
+            # El proceso de la interfaz ya tiene la instancia bloqueada: el trabajo no la vuelve a tomar.
+            kernel = Kernel(RuntimeContext(project_root=self._raiz), bloqueo_compartido=True)
             kernel.start()
             resultado = ejecutar(
                 kernel, lambda run_id: self._abierta(trabajo, run_id), trabajo.cancelacion

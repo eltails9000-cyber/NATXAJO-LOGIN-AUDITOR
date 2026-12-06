@@ -38,6 +38,8 @@ DOMAIN_SERVICES = (
     "pruebas",
     # Restauración de configuración con guardián: comparte el guardián y la auditoría.
     "configuration_service",
+    # Restauración de la base desde una copia: solo por el guardián, con constancia.
+    "restauracion",
 )
 ALL_SERVICES = {"database", "outbox", "audit", *DOMAIN_SERVICES}
 

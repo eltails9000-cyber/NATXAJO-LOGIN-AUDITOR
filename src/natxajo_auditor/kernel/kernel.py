@@ -33,6 +33,7 @@ from natxajo_auditor.kernel.composition import (
     PLUGINS,
     PRUEBAS,
     REPORTS,
+    RESTAURACION,
     SECURITY,
     SERVICE_AUDIT,
     SERVICE_BACKUPS,
@@ -45,6 +46,7 @@ from natxajo_auditor.kernel.composition import (
     SERVICE_VERSIONS,
     VERSIONS,
     compose,
+    crear_bloqueo,
 )
 from natxajo_auditor.kernel.context import RuntimeContext
 from natxajo_auditor.kernel.lifecycle import Lifecycle, LifecycleState
@@ -62,7 +64,9 @@ if TYPE_CHECKING:
     from natxajo_auditor.security.service import SecurityService
     from natxajo_auditor.storage.audit import AuditLog
     from natxajo_auditor.storage.backups import BackupManager
+    from natxajo_auditor.storage.instancia import BloqueoInstancia
     from natxajo_auditor.storage.outbox import EventOutbox
+    from natxajo_auditor.storage.restauracion import RestauracionService
     from natxajo_auditor.versioning.manager import VersionManager
 
 __all__ = [
@@ -87,7 +91,12 @@ class Kernel:
         *,
         password_iterations: int = DEFAULT_PASSWORD_ITERATIONS,
         clock: Clock = utc_now,
+        bloqueo_compartido: bool = False,
     ) -> None:
+        """`bloqueo_compartido` es True solo para un núcleo que se abre dentro de un proceso que ya
+        tiene la instancia bloqueada (los trabajos de la interfaz). Ese núcleo no toma ni libera el
+        bloqueo: el bloqueo protege frente a otros procesos, no frente a hilos del mismo proceso.
+        """
         if password_iterations < MIN_PASSWORD_ITERATIONS:
             raise ValueError(f"password_iterations debe ser al menos {MIN_PASSWORD_ITERATIONS}")
         self.context = context
@@ -96,15 +105,24 @@ class Kernel:
         self._clock = clock
         self.services = ServiceContainer()
         self._lifecycle = Lifecycle()
+        self._bloqueo: BloqueoInstancia | None = (
+            None if bloqueo_compartido else crear_bloqueo(context)
+        )
 
     @property
     def state(self) -> LifecycleState:
         return self._lifecycle.state
 
     def start(self) -> None:
-        """Arranca los servicios en orden. Si algo falla, el núcleo queda en estado FAILED."""
+        """Arranca los servicios en orden. Si algo falla, el núcleo queda en estado FAILED.
+
+        El bloqueo de instancia se toma antes de abrir la base. Si otra instancia lo tiene, el
+        arranque se rechaza sin tocar la base.
+        """
         self._lifecycle.transition(LifecycleState.STARTING)
         try:
+            if self._bloqueo is not None:
+                self._bloqueo.adquirir()
             compose(
                 self.services,
                 self.context,
@@ -197,7 +215,18 @@ class Kernel:
     def pruebas(self) -> PruebasService:
         return self.services.fetch(PRUEBAS)
 
+    @property
+    def restauracion(self) -> RestauracionService:
+        """Restauración de la base desde una copia. Solo con la instancia parada: ver storage/."""
+        return self.services.fetch(RESTAURACION)
+
     def _close_services(self) -> None:
-        if self.services.has(SERVICE_DATABASE):
-            self.services.fetch(DATABASE).close()
-        self.services.clear()
+        try:
+            if self.services.has(SERVICE_DATABASE):
+                self.services.fetch(DATABASE).close()
+            self.services.clear()
+        finally:
+            # El bloqueo se libera al final: mientras la base esté abierta, otra instancia no puede
+            # tomarlo.
+            if self._bloqueo is not None:
+                self._bloqueo.liberar()

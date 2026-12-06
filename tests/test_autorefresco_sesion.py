@@ -114,3 +114,23 @@ def test_usuario_de_no_renueva_la_actividad(kernel_con_reloj: Kernel, reloj: Rel
     assert sesiones.usuario_de(token) == ADMIN_USER
     reloj.avanzar(10 * 60)  # t=20 min: 20 min de inactividad si la consulta no renovó nada
     assert sesiones.usuario_de(token) is None
+
+
+def test_el_sondeo_de_pruebas_no_renueva_la_sesion(app: GuiApp, reloj: Reloj) -> None:
+    # Sin ninguna cabecera: el servidor reconoce el sondeo por su ruta. Entrar sí renueva (t=0).
+    cliente = _entrar(app)
+    reloj.avanzar(10 * 60)
+    # El sondeo llega con sesión válida (no es 401); el identificador no existe, y eso no importa.
+    assert cliente.pedir("GET", "/api/pruebas/trabajo", datos={"id": "sin-trabajo"}).estado != 401
+    reloj.avanzar(6 * 60)  # t=16 min: 16 min desde la última acción real, no 6 min desde el sondeo
+    assert cliente.pedir("GET", "/api/panel").estado == 401
+
+
+def test_el_sondeo_de_ejecucion_no_renueva_la_sesion(app: GuiApp, reloj: Reloj) -> None:
+    cliente = _entrar(app)
+    reloj.avanzar(10 * 60)
+    assert (
+        cliente.pedir("GET", "/api/pruebas/ejecucion", datos={"run": "sin-ejecucion"}).estado != 401
+    )
+    reloj.avanzar(6 * 60)
+    assert cliente.pedir("GET", "/api/panel").estado == 401

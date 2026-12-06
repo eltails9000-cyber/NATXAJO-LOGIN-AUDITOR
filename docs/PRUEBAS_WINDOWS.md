@@ -194,6 +194,20 @@ sin cambios) o si deja restos. Este caso es A-12.
 **5.5 Ejecución repetida.** Ejecute `pytest` dos veces seguidas. Anote si aparece algún
 `PermissionError` al limpiar directorios temporales.
 
+**5.6 Bloqueo de instancia.** Con la plataforma abierta en una ventana, arranque una segunda
+instancia desde otra. Anote si se rechaza con «Otra instancia de NATXAJO tiene abierta la base de
+datos» y si `storage\natxajo.db` conserva la hora de modificación anterior. Cierre la primera y
+compruebe que la segunda arranca. El bloqueo usa `msvcrt.locking`. Su prueba automática es
+`tests/test_bloqueo_instancia.py::test_el_bloqueo_con_msvcrt_se_toma_y_se_libera_en_windows`, que
+solo se ejecuta en Windows (en Linux aparece como omitida).
+
+**5.7 Restauración desde la terminal (opción 35).** Hágalo solo en una instalación de prueba, nunca en
+la real. Cree una copia, cambie algo en la plataforma, restaure la copia y anote: el mensaje de
+reinicio, que la sesión termina, y que al volver a arrancar la base tiene el estado de la copia. Con la
+base cerrada, la sustitución con `os.replace` debe funcionar; si Windows lo impide, la plataforma debe
+dejar la base intacta y registrar `backup.restore_failed`. No hay prueba automática de la sustitución
+en Windows: esta comprobación es manual.
+
 ## 6. Formulario de resultados
 
 Copie este bloque y rellénelo con los resultados reales. No rellene un campo que no haya observado.

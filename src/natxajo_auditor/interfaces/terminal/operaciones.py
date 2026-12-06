@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
-from natxajo_auditor.core.contracts import PLATFORM_COMPANY
+from natxajo_auditor.core.contracts import BACKUP_RESTORE_CONFIRMATION, PLATFORM_COMPANY
 from natxajo_auditor.core.exceptions import ValidationError
 from natxajo_auditor.interfaces.terminal.console import Console, confirm
 
@@ -187,6 +187,55 @@ def report_verify(console: Console) -> None:
     console.write(
         "Verificación correcta" if problems == 0 else f"Problemas encontrados: {problems}"
     )
+
+
+def restaurar_copia(console: Console) -> None:
+    """Restaura la base desde una copia verificada.
+
+    Pasos: elegir la copia, revisar el plan, escribir la palabra de confirmación y reautenticarse.
+    El servicio vuelve a comprobar todo con el guardián. Al terminar, la plataforma debe reiniciarse:
+    la terminal cierra la sesión (ver Console.reinicio_requerido).
+    """
+    servicio = console.kernel.restauracion
+    copias = servicio.listar(console.token)
+    if not copias:
+        console.write("No hay copias de seguridad en la carpeta de copias")
+        return
+    for indice, copia in enumerate(copias, start=1):
+        estado = "verificada" if copia.motivo is None else f"no válida: {copia.motivo}"
+        console.write(f"  {indice}. {copia.ruta.name} | {estado}")
+    elegida = console.read("Número de la copia a restaurar (vacío para cancelar): ").strip()
+    if not elegida:
+        console.write("Restauración cancelada")
+        return
+    if not elegida.isdigit() or not 1 <= int(elegida) <= len(copias):
+        console.write("Número no válido")
+        return
+    copia = copias[int(elegida) - 1]
+    if copia.motivo is not None:
+        console.write(f"No se puede restaurar esta copia: {copia.motivo}")
+        return
+    plan = servicio.plan(console.token, copia.ruta)
+    console.write(f"Copia: {plan.archivo} ({plan.tamano_bytes} bytes, {plan.fecha})")
+    console.write(f"Base que se sustituye: {plan.destino}")
+    console.write("Pasos:")
+    for paso in plan.pasos:
+        console.write(f"  {paso}")
+    console.write("Al terminar, la sesión se cierra y la plataforma debe reiniciarse.")
+    confirmacion = console.read(f"Escriba {BACKUP_RESTORE_CONFIRMATION} para continuar: ")
+    if confirmacion.strip() != BACKUP_RESTORE_CONFIRMATION:
+        console.write("Restauración cancelada")
+        return
+    password = console.read_secret("Contraseña para reautenticar: ")
+    console.kernel.security.reauthenticate(console.token, password)
+    resultado = servicio.restaurar(
+        console.token, copia.ruta, confirmacion=BACKUP_RESTORE_CONFIRMATION
+    )
+    console.write(
+        f"Base restaurada desde {resultado.archivo}. Copia previa: {resultado.copia_previa}"
+    )
+    console.write("Reinicie la plataforma antes de volver a usarla.")
+    console.reinicio_requerido = True
 
 
 def maintenance_diagnostics(console: Console) -> None:

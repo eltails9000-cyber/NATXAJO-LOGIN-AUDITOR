@@ -336,3 +336,109 @@ def test_el_primer_rechazo_de_una_cuenta_existente_se_audita_una_vez_por_ventana
     assert cliente.pedir("GET", "/api/panel").estado == 200
     assert cliente.pedir("GET", "/api/panel").estado == 429
     assert len(_eventos_frecuencia(kernel_con_reloj)) == 2
+
+
+# --- Rechazos globales: constancia sin inundar la auditoría -----------------------------------
+
+
+def test_el_rechazo_global_se_marca_como_primero_una_vez_por_ventana(reloj: Reloj) -> None:
+    limitador = LimitadorSolicitudes(reloj)
+    assert limitador.admitir(AMBITO_PETICIONES, None, por_usuario=None, total=1) is None
+    reloj.avanzar(1)
+    primero = limitador.admitir(AMBITO_PETICIONES, None, por_usuario=None, total=1)
+    assert primero is not None
+    assert primero.usuario is None
+    assert primero.primero_en_ventana
+    reloj.avanzar(29)
+    segundo = limitador.admitir(AMBITO_PETICIONES, None, por_usuario=None, total=1)
+    assert segundo is not None
+    assert not segundo.primero_en_ventana
+    # En t=61 la admitida en t=0 ya ha salido de la ventana: la petición pasa y satura de nuevo.
+    reloj.avanzar(31)
+    assert limitador.admitir(AMBITO_PETICIONES, None, por_usuario=None, total=1) is None
+    reloj.avanzar(1)
+    tercero = limitador.admitir(AMBITO_PETICIONES, None, por_usuario=None, total=1)
+    assert tercero is not None
+    # El primer aviso fue en t=1 y ya han pasado 61 s: vuelve a ser el primero de la ventana.
+    assert tercero.primero_en_ventana
+
+
+def test_el_tope_de_claves_se_marca_como_global_y_se_anota_una_vez(reloj: Reloj) -> None:
+    limitador = LimitadorSolicitudes(reloj, max_claves=1)
+    assert limitador.admitir(AMBITO_PETICIONES, None, por_usuario=None, total=100) is None
+    primero = limitador.admitir(AMBITO_INICIO, None, por_usuario=None, total=100)
+    assert primero is not None
+    assert primero.usuario is None
+    assert primero.primero_en_ventana
+    segundo = limitador.admitir(AMBITO_INICIO, None, por_usuario=None, total=100)
+    assert segundo is not None
+    assert not segundo.primero_en_ventana
+
+
+def test_el_limite_total_de_inicio_se_audita_una_vez_por_ventana(
+    kernel_con_reloj: Kernel,
+    app_reloj: GuiApp,
+    reloj: Reloj,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gui_app, "LIMITE_INICIO_TOTAL", 3)
+    cliente = ClienteGui(app_reloj)
+    cliente.pedir("GET", "/api/sesion")
+    for indice in range(3):
+        intento = cliente.pedir(
+            "POST",
+            "/api/sesion/entrar",
+            datos={"usuario": f"cuenta_{indice}", "contrasena": CONTRASENA_LARGA},
+        )
+        assert intento.estado == 401
+    for indice in range(3, 6):
+        rechazado = cliente.pedir(
+            "POST",
+            "/api/sesion/entrar",
+            datos={"usuario": f"cuenta_{indice}", "contrasena": CONTRASENA_LARGA},
+        )
+        assert rechazado.estado == 429
+    eventos = _eventos_frecuencia(kernel_con_reloj)
+    assert len(eventos) == 1
+    # El rechazo global no identifica a nadie: username nulo.
+    assert eventos[0]["payload"] == {"scope": AMBITO_INICIO, "username": None}
+    # Pasada la ventana, la nueva saturación vuelve a auditarse una vez.
+    reloj.avanzar(60)
+    for indice in range(3):
+        assert (
+            cliente.pedir(
+                "POST",
+                "/api/sesion/entrar",
+                datos={"usuario": f"nueva_{indice}", "contrasena": CONTRASENA_LARGA},
+            ).estado
+            == 401
+        )
+    assert (
+        cliente.pedir(
+            "POST",
+            "/api/sesion/entrar",
+            datos={"usuario": "nueva_final", "contrasena": CONTRASENA_LARGA},
+        ).estado
+        == 429
+    )
+    assert len(_eventos_frecuencia(kernel_con_reloj)) == 2
+
+
+def test_el_limite_total_de_peticiones_se_audita_una_vez_por_ventana(
+    kernel_con_reloj: Kernel,
+    app_reloj: GuiApp,
+    reloj: Reloj,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gui_app, "LIMITE_USUARIO", 100)
+    monkeypatch.setattr(gui_app, "LIMITE_TOTAL", 3)
+    cliente = _entrar(app_reloj)
+    estados = [cliente.pedir("GET", "/api/panel").estado for _ in range(5)]
+    assert 429 in estados
+    eventos = _eventos_frecuencia(kernel_con_reloj)
+    assert len(eventos) == 1
+    assert eventos[0]["payload"] == {"scope": AMBITO_PETICIONES, "username": None}
+    reloj.avanzar(60)
+    estados = [cliente.pedir("GET", "/api/panel").estado for _ in range(5)]
+    assert 429 in estados
+    assert len(_eventos_frecuencia(kernel_con_reloj)) == 2

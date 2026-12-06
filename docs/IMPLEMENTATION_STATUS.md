@@ -38,7 +38,7 @@ aparece en el documento maestro.
 | 9 | Motor de auditoría defensiva: evaluación sin conexión (etapa 4). Pruebas HTTP, de formularios, de cabeceras, TLS (con autoridad propia opcional), de tiempos y editor de formularios contra objetivos registrados (etapas 5 y 5.1). Política de destinos con excepciones autorizadas. Validación en Windows pendiente | PARCIAL |
 | 10 | Aplicación de escritorio y terminal avanzada | PENDIENTE |
 | 11 | Diagnósticos, informes y analítica: informes JSON, CSV, HTML y TXT con verificación (etapa 4). Analítica pendiente | PARCIAL |
-| 12 | Mantenimiento, actualizaciones y recuperación: diagnóstico, limpieza de temporales y comprobación de migraciones (etapa 4). Restauración desde la terminal y actualizaciones pendientes | PARCIAL |
+| 12 | Mantenimiento, actualizaciones y recuperación: diagnóstico, limpieza de temporales y comprobación de migraciones (etapa 4). Restauración desde la terminal (opción 35) implementada; actualizaciones pendientes | PARCIAL |
 | 13 | Pruebas integrales y distribución | PENDIENTE |
 
 Pruebas automatizadas de la etapa 3: 325 casos. Rama de la etapa 4: 498 recogidas, 497 aprobadas, 0 fallidas y 1 omitida (lanzador sin PowerShell), de ellas 173 nuevas (`docs/MATRIZ_ETAPA_4.md`). Desglose de la etapa 3: 279 de las etapas 1 y 2 y de la auditoría posterior
@@ -287,7 +287,8 @@ Pendiente:
 
 - Pruebas de TLS y de cabeceras HTTP: implementadas en la etapa 5.1 (ver su sección), sin validar en Windows.
 - Plugins: instalación y habilitación desde la terminal no existen. No hay ejecución de plugins.
-- Restauración de copias desde la terminal. Existe en la API, con autorización explícita.
+- Restauración de copias desde la terminal: implementada (opción 35) y probada en Linux. Pendiente
+  de comprobar en Windows (`docs/PRUEBAS_WINDOWS.md`, 5.6 y 5.7).
 - Verificación criptográfica de la autorización escrita y firma de informes. No hay PDF.
 - Interfaz de escritorio (fase 10).
 - Windows: el lanzador no se ha ejecutado y la terminal no se ha probado en Windows.

@@ -19,6 +19,7 @@ from natxajo_auditor.core.contracts import (
     APPROVE_PERMISSION,
     AUDIT_READ_PERMISSION,
     AUDIT_RUN_PERMISSION,
+    BACKUP_RESTORE_PERMISSION,
     CLEANUP_PERMISSION,
     DIAGNOSTIC_PERMISSION,
     HTTP_READ_PERMISSION,
@@ -54,6 +55,7 @@ from natxajo_auditor.interfaces.terminal.operaciones import (
     report_export,
     report_history,
     report_verify,
+    restaurar_copia,
     rules_list,
     run_audit_from_file,
 )
@@ -71,7 +73,6 @@ PENDING_FEATURES = (
     "Instalación, habilitación y desinstalación de plugins desde la terminal (fase 6)",
     "Motor de automatización (fase 8)",
     "Auditoría activa de sistemas fuera de HTTP (red, puertos y servicios): no implementada",
-    "Restauración de copias desde la terminal: la operación existe, falta exponerla",
     "Interfaz de escritorio (fase 10)",
     "Ejecución de módulos y plugins (sin fase asignada)",
 )
@@ -210,6 +211,11 @@ def _session(console: Console) -> str:
             return _EXPIRED
         except NatxajoError as exc:
             console.write(f"Error: {exc}")
+        if console.reinicio_requerido:
+            # Tras restaurar, la base ha cambiado por debajo de la sesión: se cierra y se sale.
+            console.write("Sesión cerrada. Reinicie la plataforma antes de volver a usarla.")
+            console.kernel.security.logout(console.token)
+            return _EXIT
 
 
 def _dispatch(console: Console, choice: str) -> None:
@@ -767,6 +773,16 @@ _OPTIONS: dict[str, Option] = {
             HTTP_READ_PERMISSION,
             False,
             pruebas_http,
+            guarded=True,
+        ),
+        # La restauración comprueba el guardián con check, no run: el éxito lo registra el servicio.
+        Option(
+            "35",
+            "Restaurar la base desde una copia (requiere reinicio)",
+            BACKUP_RESTORE_PERMISSION,
+            True,
+            restaurar_copia,
+            scope=SCOPE_PLATFORM,
             guarded=True,
         ),
     )
