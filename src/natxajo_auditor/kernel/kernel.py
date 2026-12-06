@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from natxajo_auditor import __version__
+from natxajo_auditor.core.exceptions import StorageError
 from natxajo_auditor.core.utilities import Clock, utc_now
 from natxajo_auditor.kernel.composition import (
     AUDIT,
@@ -45,6 +46,7 @@ from natxajo_auditor.kernel.composition import (
     SERVICE_SECURITY,
     SERVICE_VERSIONS,
     VERSIONS,
+    bloqueo_de_este_proceso,
     compose,
     crear_bloqueo,
 )
@@ -93,9 +95,10 @@ class Kernel:
         clock: Clock = utc_now,
         bloqueo_compartido: bool = False,
     ) -> None:
-        """`bloqueo_compartido` es True solo para un núcleo que se abre dentro de un proceso que ya
-        tiene la instancia bloqueada (los trabajos de la interfaz). Ese núcleo no toma ni libera el
-        bloqueo: el bloqueo protege frente a otros procesos, no frente a hilos del mismo proceso.
+        """`bloqueo_compartido` es True solo para un núcleo interno que comparte el proceso con otro
+        núcleo que ya tiene la instancia bloqueada (los trabajos de la interfaz). Ese núcleo no toma
+        ni libera el bloqueo, y su arranque se rechaza si el proceso no tiene el bloqueo de esa
+        carpeta. Así un núcleo ajeno al proceso no entra nunca por esta vía.
         """
         if password_iterations < MIN_PASSWORD_ITERATIONS:
             raise ValueError(f"password_iterations debe ser al menos {MIN_PASSWORD_ITERATIONS}")
@@ -123,6 +126,11 @@ class Kernel:
         try:
             if self._bloqueo is not None:
                 self._bloqueo.adquirir()
+            elif not bloqueo_de_este_proceso(self.context):
+                raise StorageError(
+                    "Un núcleo compartido solo puede arrancar dentro del proceso que ya tiene la "
+                    "instancia bloqueada. No se ha cambiado nada."
+                )
             compose(
                 self.services,
                 self.context,

@@ -103,8 +103,14 @@ Antes de sustituir la base se guarda una copia previa en la misma carpeta, con l
 desde esa copia previa, y queda `backup.restore_failed` con la fase en que falló.
 
 **Constancia.** `backup.restore_started` y `backup.restore_completed` quedan en la auditoría de la
-base restaurada. El diario `storage/restauraciones.jsonl` registra el mismo proceso fuera de la base,
-con escritura sincronizada. No guarda contraseñas ni contenido.
+base restaurada. `backup.restore_started` persiste aunque después falle la sustitución o la base
+previa se recupere. El diario `storage/restauraciones.jsonl` registra el mismo proceso fuera de la
+base, con escritura sincronizada, y en el fallo incluye la fase, el SHA-256 de la copia y el nombre
+de la copia previa. No guarda contraseñas ni contenido.
+
+Un rechazo antes de escribir (copia alterada, versión incompatible, manifiesto ajeno) deja solo
+`backup.restore_failed` en la auditoría y una línea en el diario. No cambia los datos de negocio de
+la base ni la copia.
 
 **Antes de restaurar, compruebe:**
 
@@ -116,11 +122,18 @@ con escritura sincronizada. No guarda contraseñas ni contenido.
 
 **Límites conocidos:**
 
-- La copia no se compara con la versión de la plataforma antes de restaurarla. Una copia de una
-  versión más nueva que la instalada puede no arrancar. Una más antigua se migra al reiniciar, y la
-  migración guarda antes su propia copia en `storage/migraciones`.
-- Los nombres de las copias tienen precisión de segundo. Dos restauraciones en el mismo segundo
-  sobrescribirían la copia previa de la primera. Riesgo abierto.
+- **Versión de la copia.** Antes de restaurarla, la copia se compara con las migraciones de esta
+  instalación, sin migrarla. Se rechaza si es de una versión posterior, si tiene una migración
+  desconocida, si el nombre de una migración no coincide, si le faltan migraciones intermedias o si
+  su control de versiones está vacío o no existe. Una de versión anterior se admite: la base
+  restaurada conserva su versión y la migración pendiente la aplica el siguiente arranque, que antes
+  guarda su copia en `storage/migraciones`.
+- **Nombres de las copias.** Llevan el instante con microsegundos. Si el nombre ya existe, la copia
+  nueva toma el siguiente número (`-2`, `-3`…). Ninguna copia se sobrescribe, y el nombre de una copia
+  existente no cambia.
+- **Manifiesto.** Cada copia nueva guarda el nombre de la copia en su manifiesto, y una copia solo
+  supera la verificación si el manifiesto nombra ese archivo. Una copia renombrada deja de superarla.
+  Los manifiestos anteriores, sin ese campo, se validan solo por hash.
 - El bloqueo de instancia en Windows (`msvcrt.locking`) no se ha comprobado en Windows.
 
 ## Bloqueo de instancia
@@ -129,6 +142,12 @@ El núcleo toma `storage/natxajo.lock` antes de abrir la base y lo libera al par
 termina de forma abrupta, el sistema operativo libera el bloqueo y no queda uno viejo. Una segunda
 instancia recibe el mensaje «Otra instancia de NATXAJO tiene abierta la base de datos» y no toca
 la base.
+
+Los trabajos en segundo plano de la interfaz (pruebas HTTP y similares) crean su propio núcleo con
+`bloqueo_compartido=True`. Ese núcleo no toma ni libera el bloqueo: usa el del proceso. Su arranque
+se rechaza si el proceso no tiene el bloqueo de esa carpeta, por ejemplo si el núcleo principal ya se
+paró. Un núcleo compartido nunca abre la base de otra instancia. Si el arranque del principal falla,
+el bloqueo se libera, y la siguiente instancia puede tomarlo.
 
 ## Pendiente
 

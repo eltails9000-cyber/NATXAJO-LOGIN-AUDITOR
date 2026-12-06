@@ -7,11 +7,17 @@ segunda instancia recibe StorageError sin tocar la base.
 El bloqueo se toma sobre un archivo dentro de la carpeta de almacenamiento. En Windows se usa
 msvcrt.locking y en los demás sistemas, fcntl.flock. Los dos caminos son distintos: el de Windows
 solo se puede comprobar en Windows.
+
+El bloqueo protege frente a otros procesos. Dentro del proceso, este módulo lleva además un registro
+de los bloqueos tomados aquí (`bloqueado_en_este_proceso`). Así un núcleo interno que comparte el
+proceso solo puede arrancar si el proceso ya tiene la instancia; uno ajeno al proceso se rechaza.
 """
 
 from __future__ import annotations
 
+import os
 import sys
+import threading
 from pathlib import Path
 from typing import IO, Final
 
@@ -44,6 +50,21 @@ else:
         fcntl.flock(archivo.fileno(), fcntl.LOCK_UN)
 
 
+_CERROJO_REGISTRO: Final = threading.Lock()
+# Rutas de bloqueos que este proceso tiene tomados. Solo las anota BloqueoInstancia.
+_TENIDOS: set[str] = set()
+
+
+def _clave(ruta: Path) -> str:
+    return os.path.normcase(str(ruta.resolve()))
+
+
+def bloqueado_en_este_proceso(ruta: Path) -> bool:
+    """True si este proceso tiene tomado el bloqueo de esa ruta. Un bloqueo ajeno no cuenta."""
+    with _CERROJO_REGISTRO:
+        return _clave(ruta) in _TENIDOS
+
+
 class BloqueoInstancia:
     """Exclusión entre instancias sobre un archivo de bloqueo."""
 
@@ -67,6 +88,8 @@ class BloqueoInstancia:
             archivo.close()
             raise StorageError(MENSAJE_OCUPADO) from exc
         self._archivo = archivo
+        with _CERROJO_REGISTRO:
+            _TENIDOS.add(_clave(self.path))
 
     def liberar(self) -> None:
         """Libera el bloqueo. No hace nada si no se tenía."""
@@ -77,3 +100,5 @@ class BloqueoInstancia:
             _desbloquear(archivo)
         finally:
             archivo.close()
+            with _CERROJO_REGISTRO:
+                _TENIDOS.discard(_clave(self.path))

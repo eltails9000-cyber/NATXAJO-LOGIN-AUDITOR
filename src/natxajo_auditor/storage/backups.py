@@ -1,8 +1,10 @@
 """Copias de seguridad con manifiesto SHA-256.
 
-Una copia solo se restaura si su hash coincide con el registrado al crearla. La restauración
-requiere autorización explícita y nunca sobrescribe un destino existente sin confirmación
-adicional (overwrite=True).
+Una copia solo se restaura si su hash coincide con el registrado al crearla, y su manifiesto debe
+nombrar esa copia. Cada copia nueva reserva su nombre con creación exclusiva: nunca sobrescribe una
+copia existente, ni siquiera si el nombre coincide en el mismo instante. La restauración requiere
+autorización explícita y nunca sobrescribe un destino existente sin confirmación adicional
+(overwrite=True).
 """
 
 from __future__ import annotations
@@ -24,6 +26,8 @@ from natxajo_auditor.core.utilities import (
 )
 
 MANIFEST_SUFFIX = ".manifest.json"
+# Intentos de nombre libre antes de rendirse. Con microsegundos en el nombre, basta con uno.
+_MAX_NOMBRES = 1000
 
 
 class BackupManager:
@@ -33,9 +37,9 @@ class BackupManager:
     def create(self, source: Path, label: str) -> Path:
         if not source.is_file():
             raise StorageError(f"No existe el archivo a copiar: {source}")
-        target = self.backup_dir / f"{utc_stamp()}-{_slug(label)}-{source.name}"
+        # Antes de tocar nada se reserva el nombre: si está ocupado, no se usa.
+        target = self._reservar(f"{utc_stamp()}-{_slug(label)}", source.name)
         try:
-            self.backup_dir.mkdir(parents=True, exist_ok=True)
             if _es_sqlite(source):
                 # Con WAL, los cambios confirmados pueden no estar en el archivo principal.
                 _copiar_sqlite(source, target)
@@ -51,13 +55,43 @@ class BackupManager:
                 _manifest_path(target), json.dumps(manifest, ensure_ascii=False, indent=2)
             )
         except (OSError, sqlite3.Error) as exc:
-            # Una copia incompleta no debe quedar. Si su borrado falla, queda sin manifiesto y
-            # la verificación de copias la marca como problema.
+            # Una copia incompleta no debe quedar. Solo se borran los archivos que esta llamada
+            # reservó: una copia anterior con el mismo nombre no se toca nunca.
             with contextlib.suppress(OSError):
                 target.unlink(missing_ok=True)
                 _manifest_path(target).unlink(missing_ok=True)
             raise StorageError(f"No se pudo crear la copia: {_motivo(exc)}") from exc
         return target
+
+    def _reservar(self, base: str, nombre_origen: str) -> Path:
+        """Reserva un nombre libre con creación exclusiva. Nunca toma uno ya ocupado.
+
+        Se crean vacíos la copia y su manifiesto, con modo exclusivo, y después se rellenan. Si el
+        nombre está ocupado, como copia o como manifiesto huérfano, se prueba el sufijo siguiente:
+        `<instante>-<etiqueta>-<n>-<origen>`. El primer intento no lleva sufijo, así que los nombres
+        de las copias existentes siguen igual.
+        """
+        try:
+            self.backup_dir.mkdir(parents=True, exist_ok=True)
+            for indice in range(1, _MAX_NOMBRES + 1):
+                sufijo = "" if indice == 1 else f"-{indice}"
+                target = self.backup_dir / f"{base}{sufijo}-{nombre_origen}"
+                try:
+                    with target.open("xb"):
+                        pass
+                except FileExistsError:
+                    continue
+                try:
+                    with _manifest_path(target).open("xb"):
+                        pass
+                except FileExistsError:
+                    # Manifiesto huérfano con ese nombre. La copia recién creada es nuestra.
+                    target.unlink(missing_ok=True)
+                    continue
+                return target
+        except OSError as exc:
+            raise StorageError(f"No se pudo crear la copia: {_motivo(exc)}") from exc
+        raise StorageError("No hay un nombre libre para la copia")
 
     def problem(self, backup: Path) -> str | None:
         """Devuelve el motivo por el que la copia no es válida, o None si lo es.
@@ -78,6 +112,11 @@ class BackupManager:
         expected = manifest.get("sha256") if isinstance(manifest, dict) else None
         if not isinstance(expected, str):
             return "el manifiesto no contiene sha256"
+        # Un manifiesto que nombra otra copia no describe esta, aunque el hash coincidiera. Los
+        # manifiestos anteriores sin el campo se validan solo con el hash.
+        nombrada = manifest.get("backup") if isinstance(manifest, dict) else None
+        if nombrada is not None and nombrada != backup.name:
+            return "el manifiesto no corresponde a esta copia"
         try:
             actual = sha256_file(backup)
         except OSError as exc:

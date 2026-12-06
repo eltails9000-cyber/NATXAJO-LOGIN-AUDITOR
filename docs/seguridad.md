@@ -24,10 +24,14 @@ Estos límites vienen del documento maestro y no se relajan:
   `quick_check` y tablas mínimas). Antes de sustituir la base se guarda y verifica una copia previa.
   Si falla un paso, la base queda como estaba o se recupera desde esa copia previa. Cada etapa queda
   en `backup.restore_started`, `backup.restore_completed` o `backup.restore_failed`, y en el diario
-  `restauraciones.jsonl`, sin contraseñas ni contenido. Una copia alterada no se restaura.
+  `restauraciones.jsonl`, sin contraseñas ni contenido. Una copia alterada no se restaura. La versión
+  de migración de la copia se comprueba antes de escribir nada: una de versión posterior, con nombres
+  distintos o con huecos se rechaza. Una anterior se admite y se migra en el siguiente arranque.
 - **Bloqueo de instancia.** Solo una instancia tiene abierta la base. El núcleo toma
   `storage/natxajo.lock` antes de abrirla y lo libera al parar. Una segunda instancia se rechaza sin
-  tocar la base. En Windows el bloqueo usa `msvcrt.locking`, que solo se comprueba en Windows.
+  tocar la base. Los trabajos de la interfaz usan un núcleo compartido (`bloqueo_compartido=True`) que
+  no toma ni libera el bloqueo y solo arranca dentro del proceso que ya lo tiene. En Windows el
+  bloqueo usa `msvcrt.locking`, que solo se comprueba en Windows.
 - **Límites de frecuencia (AUT-016 y AUT-017).** El inicio de sesión admite 10 intentos por nombre y
   60 en total por minuto. Las peticiones de la interfaz admiten 60 por usuario y 600 en total. Los
   sondeos automáticos de pruebas no renuevan la sesión y solo cuentan en el total. Los rechazos
@@ -273,9 +277,11 @@ Estos límites vienen del documento maestro y no se relajan:
   confirmación y reautenticación). `create_account` es la vía interna del instalador y de las
   pruebas, y no comprueba quién la pide.
 - **Copias de la base de datos.** `BackupManager.restore` sigue sin llamadores. La base solo se
-  restaura por `kernel.restauracion`. Riesgo abierto: los nombres de las copias tienen precisión de
-  segundo, así que dos restauraciones en el mismo segundo sobrescribirían la copia previa de la
-  primera (ver `docs/MANTENIMIENTO.md`).
+  restaura por `kernel.restauracion`. Los nombres de las copias llevan el instante con microsegundos.
+  Si el nombre ya existe, la copia nueva toma el siguiente número (`-2`, `-3`…) con creación
+  exclusiva: nunca sobrescribe una copia ni su manifiesto, y un fallo al crear solo borra lo que
+  esa llamada reservó. Un manifiesto que nombra otra copia no supera la verificación (ver
+  `docs/MANTENIMIENTO.md`).
 - **Trazabilidad del actor.** Los cambios de estado y de contraseña de la API interna no registran
   quién los hizo.
 - **Huella de evaluaciones.** La evaluación guarda la huella del documento, no el documento. La
