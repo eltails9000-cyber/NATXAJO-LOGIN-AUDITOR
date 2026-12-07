@@ -1,0 +1,1117 @@
+{
+  "checks": {
+    "completadas": 647,
+    "revalidacion_igual_peticiones": 647,
+    "peticiones_lab_igual_motor": 647,
+    "cero_validaciones_sesion_en_ventana": 647,
+    "actividad_sin_renovar": 647,
+    "total": 684,
+    "estado:completado": 647,
+    "estado:fallido": 37
+  },
+  "base": {
+    "validation": {
+      "casos": 6,
+      "peticiones": 12,
+      "ejecucion": {
+        "n": 100,
+        "min": 0.027376707000001943,
+        "max": 0.054266068000004,
+        "media": 0.04201676567000078,
+        "mediana": 0.04182007100001073,
+        "desv_tipica": 0.002992588312207899,
+        "p95": 0.04510480900000857,
+        "p99": 0.049834750999991684
+      },
+      "preparacion": {
+        "n": 100,
+        "min": 0.04072531300001003,
+        "max": 0.08171306799999911,
+        "media": 0.05411495066000015,
+        "mediana": 0.053393264999989754,
+        "desv_tipica": 0.006613385162772901,
+        "p95": 0.06753916499999946,
+        "p99": 0.07840793699999438
+      },
+      "creacion": {
+        "n": 100,
+        "min": 0.0027678090000051725,
+        "max": 0.006120215000009921,
+        "media": 0.003850236429999967,
+        "mediana": 0.003730819499999427,
+        "desv_tipica": 0.0005287270953958109,
+        "p95": 0.004914212000002749,
+        "p99": 0.005627775999997198
+      }
+    },
+    "format": {
+      "casos": 4,
+      "peticiones": 8,
+      "ejecucion": {
+        "n": 100,
+        "min": 0.02111552000002348,
+        "max": 0.043382737000001725,
+        "media": 0.03469069374000014,
+        "mediana": 0.03960286249999001,
+        "desv_tipica": 0.008483449755380902,
+        "p95": 0.042914606000010735,
+        "p99": 0.043114357999996855
+      },
+      "preparacion": {
+        "n": 100,
+        "min": 0.044879006000002164,
+        "max": 0.07494021900001258,
+        "media": 0.055468820179999906,
+        "mediana": 0.054617813500001944,
+        "desv_tipica": 0.006217593341028916,
+        "p95": 0.06580795700000408,
+        "p99": 0.07479692399999749
+      },
+      "creacion": {
+        "n": 100,
+        "min": 0.003092656000006855,
+        "max": 0.006843812999989041,
+        "media": 0.003981402939998872,
+        "mediana": 0.0038736439999951244,
+        "desv_tipica": 0.0006407903338194258,
+        "p95": 0.005169867000006434,
+        "p99": 0.006120965000008027
+      }
+    },
+    "credentials": {
+      "casos": 3,
+      "peticiones": 6,
+      "ejecucion": {
+        "n": 100,
+        "min": 0.02097957800000927,
+        "max": 0.05635548199998652,
+        "media": 0.029935553069999513,
+        "mediana": 0.02943101049999086,
+        "desv_tipica": 0.007609013759859981,
+        "p95": 0.04189305799999943,
+        "p99": 0.04289030199998933
+      },
+      "preparacion": {
+        "n": 100,
+        "min": 0.04269558199999324,
+        "max": 0.07299599600000306,
+        "media": 0.05595613704999949,
+        "mediana": 0.05445825050000508,
+        "desv_tipica": 0.006831621703034812,
+        "p95": 0.06778296100000603,
+        "p99": 0.0708787690000463
+      },
+      "creacion": {
+        "n": 100,
+        "min": 0.003016961000014362,
+        "max": 0.008037961000013638,
+        "media": 0.0040605931299998585,
+        "mediana": 0.003851819999994177,
+        "desv_tipica": 0.0008402853996891329,
+        "p95": 0.005392818999979454,
+        "p99": 0.007593520000000353
+      }
+    },
+    "synthetic-accounts": {
+      "casos": 4,
+      "peticiones": 8,
+      "ejecucion": {
+        "n": 100,
+        "min": 0.021173617999977523,
+        "max": 0.05329570099996772,
+        "media": 0.036435992899996564,
+        "mediana": 0.041264489999974785,
+        "desv_tipica": 0.007879205663854407,
+        "p95": 0.04352486400000544,
+        "p99": 0.04557424600000104
+      },
+      "preparacion": {
+        "n": 100,
+        "min": 0.04133149000000458,
+        "max": 0.09939449299997705,
+        "media": 0.0569224056100029,
+        "mediana": 0.0559165135000228,
+        "desv_tipica": 0.008671454516031607,
+        "p95": 0.07164242900000772,
+        "p99": 0.07958495399998355
+      },
+      "creacion": {
+        "n": 100,
+        "min": 0.003123419000019112,
+        "max": 0.00751048800003673,
+        "media": 0.004074587000000065,
+        "mediana": 0.0039029639999625942,
+        "desv_tipica": 0.0007361048517259868,
+        "p95": 0.005429918999993788,
+        "p99": 0.00684099900001911
+      }
+    },
+    "login-validation": {
+      "casos": 10,
+      "peticiones": 20,
+      "ejecucion": {
+        "n": 100,
+        "min": 0.04109925200003772,
+        "max": 0.07151043100003562,
+        "media": 0.04771905508000316,
+        "mediana": 0.04337929649997818,
+        "desv_tipica": 0.008202305436312922,
+        "p95": 0.06289711400000897,
+        "p99": 0.06758731900004022
+      },
+      "preparacion": {
+        "n": 100,
+        "min": 0.0417708950000133,
+        "max": 0.07923352999995359,
+        "media": 0.05355749489000232,
+        "mediana": 0.052256941000024426,
+        "desv_tipica": 0.007028792923026484,
+        "p95": 0.06529144799998221,
+        "p99": 0.0782511069999714
+      },
+      "creacion": {
+        "n": 100,
+        "min": 0.0026883089999500953,
+        "max": 0.010340200000030109,
+        "media": 0.0038482141799937608,
+        "mediana": 0.003724288000000797,
+        "desv_tipica": 0.0008234022107072383,
+        "p95": 0.004885862999969959,
+        "p99": 0.005460421000009319
+      }
+    },
+    "custom-fields": {
+      "casos": 1,
+      "peticiones": 2,
+      "ejecucion": {
+        "n": 100,
+        "min": 0.019218690000002425,
+        "max": 0.03960861199999499,
+        "media": 0.02412286775999462,
+        "mediana": 0.02249980399997753,
+        "desv_tipica": 0.003702410511431925,
+        "p95": 0.0310521619999804,
+        "p99": 0.03946447399999897
+      },
+      "preparacion": {
+        "n": 100,
+        "min": 0.04357721799999581,
+        "max": 0.07216946300002292,
+        "media": 0.05654925919999698,
+        "mediana": 0.05668156500001942,
+        "desv_tipica": 0.006680400559702464,
+        "p95": 0.06654891099998395,
+        "p99": 0.07184141599998384
+      },
+      "creacion": {
+        "n": 100,
+        "min": 0.002846678000025804,
+        "max": 0.008263306000003467,
+        "media": 0.0041264756000060744,
+        "mediana": 0.003945562500035749,
+        "desv_tipica": 0.0007868609091913868,
+        "p95": 0.005132785000000695,
+        "p99": 0.006672578000006979
+      }
+    }
+  },
+  "otros": {
+    "defecto": [
+      {
+        "nombre": "validation",
+        "tipo": "suite",
+        "concurrencia": 1,
+        "pausa_ms": 5000,
+        "retardo_s": 0.2,
+        "solicitudes_db": 12,
+        "t_ejecucion_s": 61.25480495700003,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 12,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "validation",
+        "tipo": "suite",
+        "concurrencia": 4,
+        "pausa_ms": 5000,
+        "retardo_s": 0.2,
+        "solicitudes_db": 0,
+        "t_ejecucion_s": 0.029236706000006052,
+        "estado_trabajo": "fallido",
+        "error_trabajo": "Error de base de datos: SQLite objects created in a thread can only be used in that same thread. The object was created in thread id 139788820666048 and this is thread id 139788803880640.",
+        "revalidaciones": 6,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      }
+    ],
+    "escala": [
+      {
+        "nombre": "synthetic-accounts",
+        "tipo": "suite",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.0,
+        "solicitudes_db": 40,
+        "t_ejecucion_s": 0.08370197699991877,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 40,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "synthetic-accounts",
+        "tipo": "suite",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.0,
+        "solicitudes_db": 40,
+        "t_ejecucion_s": 0.06194765999998708,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 40,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "synthetic-accounts",
+        "tipo": "suite",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.0,
+        "solicitudes_db": 40,
+        "t_ejecucion_s": 0.06161643000007189,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 40,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "rate-limit",
+        "tipo": "procedimiento",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.0,
+        "solicitudes_db": 12,
+        "t_ejecucion_s": 0.04246260699994764,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 12,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "rate-limit",
+        "tipo": "procedimiento",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.0,
+        "solicitudes_db": 12,
+        "t_ejecucion_s": 0.042937777000020105,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 12,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "rate-limit",
+        "tipo": "procedimiento",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.0,
+        "solicitudes_db": 12,
+        "t_ejecucion_s": 0.04130965199999537,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 12,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      }
+    ],
+    "procedimientos": [
+      {
+        "nombre": "csrf",
+        "tipo": "procedimiento",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.0,
+        "solicitudes_db": 6,
+        "t_ejecucion_s": 0.039578599000037684,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 6,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "mfa",
+        "tipo": "procedimiento",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.0,
+        "solicitudes_db": 3,
+        "t_ejecucion_s": 0.021285057999989476,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 3,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "rate-limit",
+        "tipo": "procedimiento",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.0,
+        "solicitudes_db": 20,
+        "t_ejecucion_s": 0.041348032999962925,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 20,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "response-check",
+        "tipo": "procedimiento",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.0,
+        "solicitudes_db": 4,
+        "t_ejecucion_s": 0.029436481000061576,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 4,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "security-headers",
+        "tipo": "procedimiento",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.0,
+        "solicitudes_db": 1,
+        "t_ejecucion_s": 0.04537123000000065,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 1,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "sessions",
+        "tipo": "procedimiento",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.0,
+        "solicitudes_db": 2,
+        "t_ejecucion_s": 0.022238811999955033,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 2,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "timing",
+        "tipo": "procedimiento",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.0,
+        "solicitudes_db": 20,
+        "t_ejecucion_s": 0.042844208000019535,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 20,
+        "salto": null,
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      }
+    ],
+    "expiracion": [
+      {
+        "nombre": "validation",
+        "tipo": "suite",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.5,
+        "solicitudes_db": 6,
+        "t_ejecucion_s": 1.5346507159999874,
+        "estado_trabajo": "fallido",
+        "error_trabajo": "la credencial del trabajo ha vencido",
+        "revalidaciones": 7,
+        "salto": {
+          "aplicado_antes_del_fin": true,
+          "peticiones_lab_antes_del_salto": 6,
+          "peticiones_lab_despues_del_salto": 0,
+          "peticiones_lab_total": 6
+        },
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "validation",
+        "tipo": "suite",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.5,
+        "solicitudes_db": 6,
+        "t_ejecucion_s": 1.5317589369999496,
+        "estado_trabajo": "fallido",
+        "error_trabajo": "la credencial del trabajo ha vencido",
+        "revalidaciones": 7,
+        "salto": {
+          "aplicado_antes_del_fin": true,
+          "peticiones_lab_antes_del_salto": 6,
+          "peticiones_lab_despues_del_salto": 0,
+          "peticiones_lab_total": 6
+        },
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "validation",
+        "tipo": "suite",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.5,
+        "solicitudes_db": 6,
+        "t_ejecucion_s": 1.5365626949999296,
+        "estado_trabajo": "fallido",
+        "error_trabajo": "la credencial del trabajo ha vencido",
+        "revalidaciones": 7,
+        "salto": {
+          "aplicado_antes_del_fin": true,
+          "peticiones_lab_antes_del_salto": 6,
+          "peticiones_lab_despues_del_salto": 0,
+          "peticiones_lab_total": 6
+        },
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      }
+    ],
+    "limite": [
+      {
+        "nombre": "validation",
+        "tipo": "suite",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.5,
+        "solicitudes_db": 12,
+        "t_ejecucion_s": 3.0444319770000448,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 12,
+        "salto": {
+          "aplicado_antes_del_fin": true,
+          "peticiones_lab_antes_del_salto": 6,
+          "peticiones_lab_despues_del_salto": 6,
+          "peticiones_lab_total": 12
+        },
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "validation",
+        "tipo": "suite",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.5,
+        "solicitudes_db": 12,
+        "t_ejecucion_s": 3.052574649999997,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 12,
+        "salto": {
+          "aplicado_antes_del_fin": true,
+          "peticiones_lab_antes_del_salto": 6,
+          "peticiones_lab_despues_del_salto": 6,
+          "peticiones_lab_total": 12
+        },
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "validation",
+        "tipo": "suite",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.5,
+        "solicitudes_db": 12,
+        "t_ejecucion_s": 3.052921025000046,
+        "estado_trabajo": "completado",
+        "error_trabajo": null,
+        "revalidaciones": 12,
+        "salto": {
+          "aplicado_antes_del_fin": true,
+          "peticiones_lab_antes_del_salto": 6,
+          "peticiones_lab_despues_del_salto": 6,
+          "peticiones_lab_total": 12
+        },
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "validation",
+        "tipo": "suite",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.5,
+        "solicitudes_db": 6,
+        "t_ejecucion_s": 1.5404438410000694,
+        "estado_trabajo": "fallido",
+        "error_trabajo": "la credencial del trabajo ha vencido",
+        "revalidaciones": 7,
+        "salto": {
+          "aplicado_antes_del_fin": true,
+          "peticiones_lab_antes_del_salto": 6,
+          "peticiones_lab_despues_del_salto": 0,
+          "peticiones_lab_total": 6
+        },
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "validation",
+        "tipo": "suite",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.5,
+        "solicitudes_db": 6,
+        "t_ejecucion_s": 1.5369754189999867,
+        "estado_trabajo": "fallido",
+        "error_trabajo": "la credencial del trabajo ha vencido",
+        "revalidaciones": 7,
+        "salto": {
+          "aplicado_antes_del_fin": true,
+          "peticiones_lab_antes_del_salto": 6,
+          "peticiones_lab_despues_del_salto": 0,
+          "peticiones_lab_total": 6
+        },
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      },
+      {
+        "nombre": "validation",
+        "tipo": "suite",
+        "concurrencia": 1,
+        "pausa_ms": 0,
+        "retardo_s": 0.5,
+        "solicitudes_db": 6,
+        "t_ejecucion_s": 1.5333061470000757,
+        "estado_trabajo": "fallido",
+        "error_trabajo": "la credencial del trabajo ha vencido",
+        "revalidaciones": 7,
+        "salto": {
+          "aplicado_antes_del_fin": true,
+          "peticiones_lab_antes_del_salto": 6,
+          "peticiones_lab_despues_del_salto": 0,
+          "peticiones_lab_total": 6
+        },
+        "validaciones_sesion_en_ventana": 0,
+        "actividad_sin_renovar": true
+      }
+    ]
+  },
+  "sensibilidad_ok": [
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 0.041489093999985016,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 0.04170830600003228,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 0.04154301999994914,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 0.04166230999999243,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 0.04185764999999719,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.022560424999994666,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.022338170000011814,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.02121273199998086,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.02460138399999323,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.02258545900002673,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 1.256551695999974,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 1.262133356999982,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 1.2574539820000155,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 1.2529417950000266,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 1.2549909779999666,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.021320928000022832,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.029846779000024526,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.021237304000010226,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.02122178900003746,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.0,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.029246774999990066,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 0.6500849150000363,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 0.6478942800000027,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 0.6463473829999771,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 0.6488813610000079,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 0.6475450249999994,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.024149349000026632,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.024208928999996715,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.030661807000001318,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.029470244000037837,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.022346041999981026,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 1.8571544239999866,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 1.8562569310000185,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 1.856366539000021,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 1.8611456849999968,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 1.8607786540000006,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.021076101000005565,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.023439848999998958,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.021246458999996776,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.024677465000024768,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.1,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.04121587000003046,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 1.5587585000000104,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 1.5564273940000248,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 1.5433644369999797,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 1.7208000680000168,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 0,
+      "concurrencia": 1,
+      "t": 1.5600339220000592,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.02914599600001111,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.021400494000090475,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.02256021999994573,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.039462581999941904,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 0,
+      "concurrencia": 4,
+      "t": 0.02134054099997229,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 3.215535650999982,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 2.7520867219999445,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 2.7551328159999002,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 2.750698231000001,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 100,
+      "concurrencia": 1,
+      "t": 2.756316458000015,
+      "R": 12,
+      "estado": "completado"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.021143485999914446,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.02211863699994865,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.021000257000082456,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.022243301999992582,
+      "R": 0,
+      "estado": "fallido"
+    },
+    {
+      "retardo_s": 0.25,
+      "pausa_ms": 100,
+      "concurrencia": 4,
+      "t": 0.02214612099999158,
+      "R": 0,
+      "estado": "fallido"
+    }
+  ]
+}
