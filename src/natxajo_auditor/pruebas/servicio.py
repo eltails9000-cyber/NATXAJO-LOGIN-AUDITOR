@@ -143,6 +143,19 @@ class _Latido:
             database.close()
 
 
+# Mitigación temporal (docs/MEDICION_DURACION_TRABAJOS.md, hallazgo 1). Un trabajo con credencial revalida
+# cada petición, y esa consulta usa la conexión SQLite del hilo del trabajo. Desde un hilo de concurrencia,
+# SQLite la rechaza. Hasta la corrección definitiva, los trabajos con credencial envían una petición cada vez.
+# Solo cambia la concurrencia efectiva de esos trabajos: la configuración guardada y los demás límites no.
+CONCURRENCIA_EFECTIVA_CON_CREDENCIAL: Final = 1
+
+
+def _limites_de(token: Autoridad, configurados: Limites) -> Limites:
+    if isinstance(token, CredencialTrabajo):
+        return dataclasses.replace(configurados, concurrencia=CONCURRENCIA_EFECTIVA_CON_CREDENCIAL)
+    return configurados
+
+
 class _Sumidero:
     """Recibe cada resultado en cuanto se produce y lo guarda en su propia transacción.
 
@@ -893,7 +906,7 @@ class PruebasService:
             )
             origen = plan.origen
             formulario = plan.formulario
-            limites = plan.limites
+            limites = _limites_de(token, plan.limites)
             seleccion = plan.seleccion
             credenciales = plan.credenciales
             casos = plan.casos

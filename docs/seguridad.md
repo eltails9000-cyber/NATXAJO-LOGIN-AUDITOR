@@ -77,6 +77,13 @@ Estos límites vienen del documento maestro y no se relajan:
   - Límite de esta versión: la credencial no sobrevive a un reinicio del proceso. Los trabajos en
     curso se pierden con él, y sus ejecuciones quedan en la base y `recuperar` las cierra. Hacerla
     persistente exige una migración de base de datos y una decisión de seguridad aparte.
+  - **Mitigación temporal de concurrencia.** Un trabajo con credencial envía una petición cada vez, aunque
+    el límite `concurrencia` guardado sea mayor. Esto evita que la revalidación de cada petición consulte la
+    base desde un hilo de concurrencia, donde SQLite la rechaza (hallazgo 1 de
+    `docs/MEDICION_DURACION_TRABAJOS.md`). La configuración guardada no cambia, y las ejecuciones con sesión
+    conservan la concurrencia configurada. Es temporal: la corrección definitiva, una conexión de lectura
+    independiente por hilo, requiere aprobar antes su diseño. Mientras tanto, cualquier cambio en la
+    concurrencia de los trabajos debe revisarse junto con esta nota.
 - **Lista de contraseñas comunes.** Se rechazan las entradas de una lista local
   (`security/contrasenas_comunes.py`) tras `strip().lower()`. Es provisional y cubre patrones
   genéricos. No sustituye a una comprobación contra listas filtradas, no detecta variantes que no
@@ -198,7 +205,8 @@ Estos límites vienen del documento maestro y no se relajan:
 - **Matrices acotadas.** Valores fijos de prueba y longitudes límite. No se generan contraseñas
   candidatas ni variantes, y no hay fuerza bruta ni credential stuffing. El límite de frecuencia hace
   como mucho diez intentos incorrectos y se detiene en el primer bloqueo.
-- **Límites de ejecución.** Presupuesto de peticiones (500 como máximo), concurrencia (4), pausa (5 s),
+- **Límites de ejecución.** Presupuesto de peticiones (500 como máximo), concurrencia (4; los trabajos con
+  credencial usan 1 mientras dure la mitigación temporal de «Trabajos en curso»), pausa (5 s),
   tiempo máximo por petición (30 s) y cancelación cooperativa con Ctrl+C.
 - **Respuestas acotadas.** El cuerpo de respuesta se limita a 256 KiB. Los motivos son textos fijos o
   códigos HTTP, nunca fragmentos del cuerpo. Las cookies se analizan por atributos, sin guardar sus

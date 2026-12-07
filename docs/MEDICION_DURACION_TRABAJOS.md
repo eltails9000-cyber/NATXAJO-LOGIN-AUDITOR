@@ -7,7 +7,7 @@ Estado: medición de laboratorio completada. Código medido: commit `098aab6`, r
 - **Con los datos disponibles, 120 minutos son suficientes para los trabajos que la interfaz gráfica puede lanzar.** El peor caso derivado es de unos 23 minutos, con margen de más de cinco veces. Ese peor caso supone que cada petición agota el timeout máximo (30 s) y que la pausa es la máxima permitida (5 s).
 - **No hay datos suficientes para afirmar que el límite sea adecuado frente a objetivos reales.** Todas las latencias medidas son de bucle local. No se ha medido el perfil con MFA en todos sus casos, ni TLS, ni la escala con campos personalizados.
 - **No se recomienda aumentar el límite.** No hay evidencia que lo justifique.
-- **Defecto abierto, introducido por `098aab6`:** los trabajos con concurrencia mayor que 1 fallan en su primera petición (ver «Hallazgos»). Con la concurrencia por defecto (1) no afecta. Requiere decisión antes de cambiar nada.
+- **Defecto introducido por `098aab6`, mitigado temporalmente:** los trabajos con concurrencia mayor que 1 fallaban en su primera petición (ver «Hallazgos»). Ahora los trabajos con credencial envían una petición cada vez. La corrección definitiva, una conexión de lectura por hilo, sigue pendiente de diseño aprobado. Con la concurrencia por defecto (1) nunca afectó.
 - **El límite no es una cota dura frente a un servidor que gotea.** Se comprueba entre peticiones, y `timeout_s` no acota el tiempo total de una petición.
 
 Comprobado en todas las ejecuciones completadas: los trabajos no renuevan la sesión, la revalidación de permisos actúa en cada petición, y el vencimiento absoluto se aplica en 7200 s.
@@ -28,7 +28,7 @@ Es una regresión de mi commit de continuidad. Lo he comprobado con una prueba A
 - **Por qué no lo detectaron las pruebas:** el test de concurrencia (`test_concurrencia_limitada_y_resultados_en_orden`) ejecuta el servicio directamente, sin credencial de trabajo. No hay ninguna prueba por la interfaz con concurrencia mayor que 1. Con el mismo servicio directo y `concurrencia = 4` la suite completa correctamente.
 - **Alcance:** la concurrencia por defecto (1) no se ve afectada. Están afectadas las configuraciones con concurrencia mayor que 1, probadas con 4. Con 2 y 3 no se ha probado por la ruta de trabajos.
 
-Opciones, no implementadas porque tocan la autorización y el almacenamiento, y requieren decisión:
+Mitigación temporal aplicada (fase 1): los trabajos con credencial usan concurrencia efectiva 1, sin cambiar la configuración guardada. Corrección definitiva, opción (b), pendiente de diseño aprobado. Opciones consideradas:
 
 - **a.** Revalidar en el hilo del trabajo y no en los hilos de concurrencia.
 - **b.** Dar a cada hilo su propia conexión de lectura a la base.
