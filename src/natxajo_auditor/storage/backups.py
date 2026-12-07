@@ -112,10 +112,14 @@ class BackupManager:
         expected = manifest.get("sha256") if isinstance(manifest, dict) else None
         if not isinstance(expected, str):
             return "el manifiesto no contiene sha256"
-        # Un manifiesto que nombra otra copia no describe esta, aunque el hash coincidiera. Los
-        # manifiestos anteriores sin el campo se validan solo con el hash.
-        nombrada = manifest.get("backup") if isinstance(manifest, dict) else None
-        if nombrada is not None and nombrada != backup.name:
+        # Un manifiesto que nombra otra copia no describe esta, aunque el hash coincidiera. Solo se
+        # acepta la ausencia de la clave (manifiestos anteriores, que se validan por hash). Un valor
+        # nulo o de otro tipo no es ausencia: no corresponde a ninguna copia.
+        if (
+            isinstance(manifest, dict)
+            and "backup" in manifest
+            and manifest["backup"] != backup.name
+        ):
             return "el manifiesto no corresponde a esta copia"
         try:
             actual = sha256_file(backup)

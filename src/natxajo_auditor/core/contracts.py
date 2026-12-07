@@ -12,6 +12,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol, TypeVar
 
+from natxajo_auditor.core.credenciales import Autoridad, CredencialTrabajo
+
 PLATFORM_COMPANY = "plataforma"
 SCOPE_DENIED = "la operación pertenece a otra empresa"
 APPROVE_PERMISSION = "seguridad:nucleo:permiso:aprobar"
@@ -59,6 +61,9 @@ HTTP_FORM_PERMISSION = "pruebas:nucleo:formulario:administrar"
 HTTP_RUN_PERMISSION = "pruebas:nucleo:ejecucion:ejecutar"
 HTTP_READ_PERMISSION = "pruebas:nucleo:resultado:leer"
 HTTP_EXPORT_PERMISSION = "pruebas:nucleo:informe:escribir"
+# Permisos que un trabajo de pruebas necesita durante toda su ejecución. Su credencial solo los lleva a
+# ellos: no puede ejecutar nada más aunque la cuenta tenga otros permisos.
+PERMISOS_DEL_TRABAJO: frozenset[str] = frozenset({HTTP_RUN_PERMISSION})
 
 T = TypeVar("T")
 
@@ -70,13 +75,13 @@ class OperationGate(Protocol):
     operación es de plataforma.
     """
 
-    def username_for(self, token: str) -> str:
-        """Cuenta de una sesión válida. Lanza una excepción si la sesión no es válida."""
+    def username_for(self, token: Autoridad) -> str:
+        """Cuenta de una sesión válida o de una credencial de trabajo vigente. Lanza si no lo es."""
         ...
 
     def check(
         self,
-        token: str,
+        token: Autoridad,
         permission: str,
         *,
         confirmed: bool = False,
@@ -87,12 +92,16 @@ class OperationGate(Protocol):
 
     def run(
         self,
-        token: str,
+        token: Autoridad,
         permission: str,
         operation: Callable[[], T],
         *,
         confirmed: bool = False,
         company_id: str | None = None,
     ) -> T:
-        """Ejecuta operation solo si la sesión tiene el permiso y se cumple el ámbito."""
+        """Ejecuta operation solo si la autoridad tiene el permiso y se cumple el ámbito."""
+        ...
+
+    def revalidar(self, credencial: CredencialTrabajo, permission: str) -> None:
+        """Revalida antes de cada petición una credencial de trabajo. Lanza si ya no vale."""
         ...

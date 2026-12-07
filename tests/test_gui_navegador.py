@@ -9,10 +9,14 @@ NATXAJO_CAPTURAS con una carpeta existente.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -118,3 +122,200 @@ def test_every_page_loads_without_errors_in_chromium(tmp_path: Path) -> None:
         finally:
             navegador.close()
     assert problemas == [], "\n".join(problemas)
+
+
+# --- Sondeos ante 429 y 401 -----------------------------------------------------------------
+# Las respuestas de la API se simulan con rutas de Playwright: así se prueba cómo reacciona la
+# vista, sin depender de un trabajo real ni de su duración.
+
+ID_TRABAJO = "trabajo-simulado"
+_TRABAJO_EN_CURSO = {
+    "id": ID_TRABAJO,
+    "estado": "en_curso",
+    "run_id": None,
+    "resultado": None,
+    "error": None,
+    "fase": None,
+    "progreso": [],
+    "puede_decidir": False,
+    "cuerpo_completo": None,
+}
+_ACTIVOS = {
+    "trabajos": [
+        {"id": ID_TRABAJO, "tipo": "ejecucion", "estado": "en_curso", "fase": None, "run_id": None}
+    ]
+}
+_SONDEO = re.compile(r".*/api/pruebas/trabajo\?.*")
+_ACTIVOS_RUTA = re.compile(r".*/api/pruebas/trabajos/activos.*")
+
+
+def _responder(ruta, estado: int, cuerpo: dict[str, object], cabeceras: dict[str, str]) -> None:
+    ruta.fulfill(
+        status=estado,
+        headers=cabeceras,
+        content_type="application/json",
+        body=json.dumps(cuerpo),
+    )
+
+
+def _abrir_pruebas_con_sondeo(
+    navegador,  # type: ignore[no-untyped-def]
+    url: str,
+    respuesta_sondeo: Callable[[object], None],
+    respuesta_activos: Callable[[object], None] | None = None,
+):
+    """Entra como administrador, simula un trabajo activo y abre la vista de pruebas."""
+    pagina = navegador.new_page(viewport={"width": 1440, "height": 900})
+    listado = respuesta_activos or (lambda ruta: _responder(ruta, 200, _ACTIVOS, {}))
+    pagina.route(_ACTIVOS_RUTA, listado)
+    pagina.route(_SONDEO, respuesta_sondeo)
+    pagina.goto(url)
+    pagina.wait_for_selector("#usuario")
+    pagina.fill("#usuario", ADMIN_USER)
+    pagina.fill("#contrasena", ADMIN_PASSWORD)
+    pagina.click("button[type=submit]")
+    pagina.wait_for_selector(".app", timeout=15_000)
+    pagina.evaluate("location.hash = '#/pruebas'")
+    return pagina
+
+
+def _con_navegador(prueba: Callable[[object, str], None], tmp_path: Path) -> None:
+    with interfaz_en_hilo(tmp_path / "proyecto") as url, sync_api.sync_playwright() as pw:
+        try:
+            navegador = pw.chromium.launch()
+        except sync_api.Error as error:
+            pytest.skip(f"Chromium no disponible: {error}")
+        try:
+            prueba(navegador, url)
+        finally:
+            navegador.close()
+
+
+def test_un_429_espera_retry_after_y_el_sondeo_se_reanuda(tmp_path: Path) -> None:
+    marcas: list[float] = []
+
+    def prueba(navegador: object, url: str) -> None:
+        contador = {"n": 0}
+
+        def responder(ruta: object) -> None:
+            marcas.append(time.monotonic())
+            contador["n"] += 1
+            if contador["n"] <= 2:
+                _responder(
+                    ruta,
+                    429,
+                    {"error": {"codigo": "frecuencia", "mensaje": "Demasiadas solicitudes."}},
+                    {"Retry-After": "1"},
+                )
+            else:
+                _responder(ruta, 200, _TRABAJO_EN_CURSO, {})
+
+        pagina = _abrir_pruebas_con_sondeo(navegador, url, responder)
+        pagina.wait_for_timeout(6_000)
+        pagina.close()
+
+    _con_navegador(prueba, tmp_path)
+    # Dos rechazos y luego la respuesta buena: el sondeo sigue sin ráfagas.
+    assert len(marcas) >= 4
+    intervalos = [b - a for a, b in pairwise(marcas)]
+    assert min(intervalos) >= 0.9
+
+
+def test_los_429_seguidos_se_acotan_y_no_hay_bucle(tmp_path: Path) -> None:
+    marcas: list[float] = []
+
+    def prueba(navegador: object, url: str) -> None:
+        def siempre_429(ruta: object) -> None:
+            marcas.append(time.monotonic())
+            _responder(
+                ruta,
+                429,
+                {"error": {"codigo": "frecuencia", "mensaje": "Demasiadas solicitudes."}},
+                {"Retry-After": "1"},
+            )
+
+        pagina = _abrir_pruebas_con_sondeo(navegador, url, siempre_429)
+        pagina.get_by_role("button", name="Reanudar seguimiento").wait_for(timeout=20_000)
+        tras_parar = len(marcas)
+        pagina.wait_for_timeout(3_000)
+        # Tras agotar los reintentos no se sigue consultando por su cuenta.
+        assert len(marcas) == tras_parar
+        pagina.close()
+
+    _con_navegador(prueba, tmp_path)
+    # Una petición inicial y cinco reintentos como máximo.
+    assert len(marcas) <= 6
+
+
+def test_reanudar_con_doble_clic_no_duplica_el_sondeo(tmp_path: Path) -> None:
+    # Carrera: dos reanudaciones seguidas no deben dejar dos bucles de sondeo activos. Dos bucles
+    # harían peticiones a menos de un segundo de separación.
+    rechazos: list[float] = []
+    tras_reanudar: list[float] = []
+
+    def prueba(navegador: object, url: str) -> None:
+        def responder(ruta: object) -> None:
+            if len(rechazos) < 6:
+                rechazos.append(time.monotonic())
+                _responder(
+                    ruta,
+                    429,
+                    {"error": {"codigo": "frecuencia", "mensaje": "Demasiadas solicitudes."}},
+                    {"Retry-After": "1"},
+                )
+            else:
+                tras_reanudar.append(time.monotonic())
+                _responder(ruta, 200, _TRABAJO_EN_CURSO, {})
+
+        pagina = _abrir_pruebas_con_sondeo(navegador, url, responder)
+        boton = pagina.get_by_role("button", name="Reanudar seguimiento")
+        boton.wait_for(timeout=20_000)
+        boton.dblclick()
+        pagina.wait_for_timeout(4_000)
+        pagina.close()
+
+    _con_navegador(prueba, tmp_path)
+    assert len(tras_reanudar) >= 3
+    intervalos = [b - a for a, b in pairwise(tras_reanudar)]
+    assert min(intervalos) >= 0.9
+
+
+def test_un_401_detiene_el_sondeo_sin_reintentar(tmp_path: Path) -> None:
+    marcas: list[float] = []
+
+    def prueba(navegador: object, url: str) -> None:
+        sesion = {"caducada": False}
+
+        def sesion_caducada(ruta: object) -> None:
+            marcas.append(time.monotonic())
+            sesion["caducada"] = True
+            _responder(
+                ruta,
+                401,
+                {"error": {"codigo": "sesion", "mensaje": "La sesión ha caducado."}},
+                {},
+            )
+
+        def activos_coherentes(ruta: object) -> None:
+            # Con la sesión caducada, el listado también responde 401 (misma validación).
+            if sesion["caducada"]:
+                _responder(
+                    ruta,
+                    401,
+                    {"error": {"codigo": "sesion", "mensaje": "La sesión ha caducado."}},
+                    {},
+                )
+            else:
+                _responder(ruta, 200, _ACTIVOS, {})
+
+        pagina = _abrir_pruebas_con_sondeo(
+            navegador, url, sesion_caducada, respuesta_activos=activos_coherentes
+        )
+        pagina.get_by_text("La sesión ha caducado").first.wait_for(timeout=15_000)
+        tras_caducar = len(marcas)
+        pagina.wait_for_timeout(4_000)
+        assert len(marcas) == tras_caducar
+        pagina.close()
+
+    _con_navegador(prueba, tmp_path)
+    assert len(marcas) >= 1

@@ -11,11 +11,16 @@ gestor de plugins y se quedan en la API interna hasta la etapa de terminal de pl
 from __future__ import annotations
 
 import threading
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
-from natxajo_auditor.core.contracts import MODULE_EXECUTE_PERMISSION, PLATFORM_COMPANY
+from natxajo_auditor.core.contracts import (
+    MODULE_EXECUTE_PERMISSION,
+    PERMISOS_DEL_TRABAJO,
+    PLATFORM_COMPANY,
+)
 from natxajo_auditor.interfaces.gui.trabajos import (
     FASE_CONFIRMACION,
     ControlInteractivo,
@@ -112,7 +117,8 @@ class Actions:
         confirmed: bool,
     ) -> dict[str, object]:
         """Valida el plan con el servicio antes de crear el trabajo: si el plan no es válido, no hay
-        trabajo ni respuesta de éxito. La ejecución real aplica otra vez el guardián dentro del hilo."""
+        trabajo ni respuesta de éxito. La sesión autoriza el trabajo una sola vez, aquí, con una credencial
+        propia. Desde entonces el trabajo no usa la sesión (ver `core/credenciales.py`)."""
         pruebas = self._kernel.pruebas
         pruebas.validar_plan(
             token,
@@ -123,14 +129,17 @@ class Actions:
             cuentas=cuentas,
             confirmed=confirmed,
         )
-        usuario = self._kernel.security.guard.username_for(token)
+        trabajo_id = str(uuid.uuid4())
+        credencial = self._kernel.security.guard.emitir_credencial(
+            token, trabajo_id=trabajo_id, permisos=PERMISOS_DEL_TRABAJO, confirmed=confirmed
+        )
 
         def ejecutar(
             kernel: Kernel, al_abrir: Callable[[str], None], cancelacion: threading.Event
         ) -> dict[str, object]:
             if tipo == "procedimiento":
                 return kernel.pruebas.ejecutar_procedimiento(
-                    token,
+                    credencial,
                     nombre=nombre,
                     objetivo=objetivo,
                     formulario_id=formulario,
@@ -140,7 +149,7 @@ class Actions:
                     al_abrir=al_abrir,
                 )
             return kernel.pruebas.ejecutar_suite(
-                token,
+                credencial,
                 suite=nombre,
                 objetivo=objetivo,
                 formulario_id=formulario,
@@ -150,7 +159,11 @@ class Actions:
                 al_abrir=al_abrir,
             )
 
-        return {"trabajo": trabajos.iniciar(usuario, ejecutar)}
+        return {
+            "trabajo": trabajos.iniciar(
+                credencial.cuenta, ejecutar, trabajo_id=trabajo_id, credencial=credencial
+            )
+        }
 
     def iniciar_interactiva(
         self,
@@ -183,11 +196,15 @@ class Actions:
             confirmed=confirmed,
         )
         navegador = self._navegador
+        trabajo_id = str(uuid.uuid4())
+        credencial = self._kernel.security.guard.emitir_credencial(
+            token, trabajo_id=trabajo_id, permisos=PERMISOS_DEL_TRABAJO, confirmed=confirmed
+        )
 
         def ejecutar(kernel: Kernel, control: ControlInteractivo) -> dict[str, object]:
             # La sesión se crea aquí: sus conexiones SQLite pertenecen a este hilo.
             sesion = kernel.pruebas.interactiva(
-                token,
+                credencial,
                 objetivo=objetivo,
                 ruta=ruta,
                 tipo_cuerpo=tipo_cuerpo,
@@ -248,8 +265,11 @@ class Actions:
                 "respuesta": respuesta.como_dato(),
             }
 
-        propietario = self._kernel.security.guard.username_for(token)
-        return {"trabajo": trabajos.iniciar_interactiva(propietario, ejecutar)}
+        return {
+            "trabajo": trabajos.iniciar_interactiva(
+                credencial.cuenta, ejecutar, trabajo_id=trabajo_id, credencial=credencial
+            )
+        }
 
     def exportar_pruebas(self, token: str, run_id: str, formato: str) -> dict[str, object]:
         return {"informe": self._kernel.pruebas.exportar(token, run_id, formato)}

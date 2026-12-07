@@ -33,6 +33,7 @@ from natxajo_auditor.core.contracts import (
     PLATFORM_COMPANY,
     OperationGate,
 )
+from natxajo_auditor.core.credenciales import Autoridad, CredencialTrabajo
 from natxajo_auditor.core.exceptions import AuthorizationError, StorageError, ValidationError
 from natxajo_auditor.core.utilities import Clock, atomic_write_bytes, sha256_bytes, to_iso
 from natxajo_auditor.pruebas import editor
@@ -481,7 +482,7 @@ class PruebasService:
 
     def ejecutar_suite(
         self,
-        token: str,
+        token: Autoridad,
         *,
         suite: str,
         objetivo: str,
@@ -537,7 +538,7 @@ class PruebasService:
 
     def interactiva(
         self,
-        token: str,
+        token: Autoridad,
         *,
         objetivo: str,
         ruta: str,
@@ -572,7 +573,9 @@ class PruebasService:
             def registrar(tipo: str, datos: dict[str, object]) -> None:
                 self._audit.record(tipo, datos, company_id=PLATFORM_COMPANY, actor=usuario)
 
-            sesion = SesionInteractiva(peticion, cliente, registrar)
+            sesion = SesionInteractiva(
+                peticion, cliente, registrar, revalidar=self._revalidador(token)
+            )
             registrar(
                 "pruebas.interactiva_iniciada",
                 {
@@ -589,7 +592,7 @@ class PruebasService:
 
     def ejecutar_procedimiento(
         self,
-        token: str,
+        token: Autoridad,
         *,
         nombre: str,
         objetivo: str,
@@ -868,7 +871,7 @@ class PruebasService:
 
     def _ejecutar(
         self,
-        token: str,
+        token: Autoridad,
         *,
         nombre: str,
         procedimiento: bool,
@@ -943,6 +946,7 @@ class PruebasService:
                         presupuesto=presupuesto,
                         cancelacion=cancelacion_activa,
                         sumidero=sumidero,
+                        revalidar=self._revalidador(token),
                     )
                     if procedimiento:
                         primera = seleccion[0]
@@ -975,6 +979,13 @@ class PruebasService:
             operacion,
             confirmed=confirmed,
         )
+
+    def _revalidador(self, token: Autoridad) -> Callable[[], None] | None:
+        """Con credencial de trabajo, cada petición revalida la credencial. Con sesión no hace falta: la sesión
+        se valida al iniciar la operación y no se vuelve a consultar durante la ejecución."""
+        if not isinstance(token, CredencialTrabajo):
+            return None
+        return lambda: self._gate.revalidar(token, HTTP_RUN_PERMISSION)
 
     def _cliente(self, origen: Origen, limites: Limites) -> ClienteHttp:
         # Una configuración de autoridades inválida lanza ValidationError antes de abrir la ejecución.

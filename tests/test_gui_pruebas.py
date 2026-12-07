@@ -16,13 +16,15 @@ from typing import Any
 
 import pytest
 
-from natxajo_auditor.core.utilities import utc_now
+from natxajo_auditor.core import credenciales
+from natxajo_auditor.core.utilities import to_iso, utc_now
 from natxajo_auditor.interfaces.gui.app import GuiApp
 from natxajo_auditor.kernel.composition import DATABASE
 from natxajo_auditor.kernel.kernel import Kernel
 from natxajo_auditor.pruebas.modelo import Resultado, ResultadoCaso
 from natxajo_auditor.pruebas.repositorio import RepositorioPruebas
 from natxajo_auditor.pruebas.servicio import PruebasService
+from natxajo_auditor.security.accounts import DISABLED
 from tests.conftest import ADMIN_PASSWORD, ADMIN_USER
 from tests.gui_cliente import PORT, ClienteGui, Respuesta
 from tests.laboratorio_http import CLAVE_A, CLAVE_B, Escenario, LaboratorioHttp
@@ -403,6 +405,131 @@ def test_un_trabajo_solo_lo_consulta_y_cancela_su_cuenta(
             assert (consulta.estado, consulta.codigo) == (404, "no_encontrado")
             assert cancelacion.datos == {"cancelacion_pedida": False}
         final = esperar(admin, trabajo)
+
+    assert final["estado"] == "completado"
+
+
+def test_los_trabajos_activos_solo_se_listan_a_su_cuenta(
+    app: GuiApp, admin: ClienteGui, cuentas: None
+) -> None:
+    with LaboratorioHttp(Escenario(retardo_s=0.5)) as lab:
+        assert registrar_objetivo(admin, lab.origen).estado == 200
+        trabajo = ejecutar(admin, plan(lab.origen)).datos["trabajo"]
+        propios = admin.pedir("GET", "/api/pruebas/trabajos/activos")
+        ajeno = entrar(app, "admin_segundo")
+        otros = ajeno.pedir("GET", "/api/pruebas/trabajos/activos")
+        assert propios.estado == 200
+        assert [t["id"] for t in propios.datos["trabajos"]] == [trabajo]
+        assert otros.estado == 200
+        assert otros.datos == {"trabajos": []}
+        esperar(admin, trabajo)
+
+
+def _actualizar_actividad(kernel: Kernel, usuario: str, instante: str) -> None:
+    with kernel.services.fetch(DATABASE).transaction() as conexion:
+        conexion.execute(
+            "UPDATE sessions SET last_activity = ? WHERE username = ?", (instante, usuario)
+        )
+
+
+def _actividad(kernel: Kernel, usuario: str) -> set[str]:
+    filas = kernel.services.fetch(DATABASE).fetchall(
+        "SELECT last_activity FROM sessions WHERE username = ?", (usuario,)
+    )
+    return {str(fila[0]) for fila in filas}
+
+
+def _esperar_ejecucion_terminada(kernel: Kernel) -> str:
+    """Espera a que la última ejecución se cierre en la base y devuelve su estado final."""
+    fin = time.monotonic() + PLAZO_S
+    while True:
+        filas = kernel.services.fetch(DATABASE).fetchall(
+            "SELECT status FROM http_runs ORDER BY rowid DESC LIMIT 1"
+        )
+        if filas and filas[0][0] != "en_curso":
+            return str(filas[0][0])
+        if time.monotonic() > fin:
+            pytest.fail("la ejecución no llegó a cerrarse")
+        time.sleep(0.05)
+
+
+def test_un_trabajo_sigue_con_la_sesion_inactiva_y_no_la_renueva(
+    app: GuiApp, plataforma: Kernel, admin: ClienteGui, cuentas: None
+) -> None:
+    with LaboratorioHttp(Escenario(retardo_s=1.0)) as lab:
+        assert registrar_objetivo(admin, lab.origen).estado == 200
+        trabajo = ejecutar(admin, plan(lab.origen)).datos["trabajo"]
+        # La sesión queda inactiva más de su plazo mientras el trabajo sigue. Nada del trabajo la renueva.
+        inactiva = to_iso(utc_now() - timedelta(minutes=16))
+        _actualizar_actividad(plataforma, ADMIN_USER, inactiva)
+        assert _esperar_ejecucion_terminada(plataforma) == "completada"
+        assert _actividad(plataforma, ADMIN_USER) == {inactiva}
+        nueva = entrar(app, ADMIN_USER, ADMIN_PASSWORD)
+        final = esperar(nueva, trabajo)
+
+    assert final["estado"] == "completado"
+
+
+def test_quitar_el_permiso_detiene_el_trabajo_en_curso(
+    app: GuiApp, plataforma: Kernel, admin: ClienteGui, cuentas: None
+) -> None:
+    with LaboratorioHttp(Escenario(retardo_s=1.0)) as lab:
+        assert registrar_objetivo(admin, lab.origen).estado == 200
+        otro = entrar(app, "admin_segundo")
+        reautenticar(otro, CLAVE)
+        trabajo = ejecutar(otro, plan(lab.origen)).datos["trabajo"]
+        esperar(otro, trabajo, lambda e: e["run_id"] is not None)
+        plataforma.security.accounts.set_roles("admin_segundo", ["auditor"])
+        final = esperar(otro, trabajo)
+
+    assert final["estado"] == "fallido"
+    assert "sin permiso" in final["error"]
+
+
+def test_deshabilitar_la_cuenta_detiene_el_trabajo_en_curso(
+    app: GuiApp, plataforma: Kernel, admin: ClienteGui, cuentas: None
+) -> None:
+    with LaboratorioHttp(Escenario(retardo_s=1.0)) as lab:
+        assert registrar_objetivo(admin, lab.origen).estado == 200
+        otro = entrar(app, "admin_segundo")
+        reautenticar(otro, CLAVE)
+        trabajo = ejecutar(otro, plan(lab.origen)).datos["trabajo"]
+        esperar(otro, trabajo, lambda e: e["run_id"] is not None)
+        plataforma.security.accounts.set_status("admin_segundo", DISABLED)
+        final = esperar(otro, trabajo)
+
+    assert final["estado"] == "fallido"
+    assert "deshabilitada" in final["error"]
+
+
+def test_un_trabajo_vence_al_pasar_la_duracion_de_su_credencial(
+    app: GuiApp, admin: ClienteGui, cuentas: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(credenciales, "DURACION_CREDENCIAL_TRABAJO_S", 0.5)
+    with LaboratorioHttp(Escenario(retardo_s=1.0)) as lab:
+        assert registrar_objetivo(admin, lab.origen).estado == 200
+        trabajo = ejecutar(admin, plan(lab.origen)).datos["trabajo"]
+        final = esperar(admin, trabajo)
+
+    assert final["estado"] == "fallido"
+    assert "ha vencido" in final["error"]
+
+
+def test_un_trabajo_sigue_tras_caducar_la_sesion_y_se_recupera_al_volver_a_entrar(
+    app: GuiApp, admin: ClienteGui, cuentas: None
+) -> None:
+    with LaboratorioHttp(Escenario(retardo_s=1.5)) as lab:
+        assert registrar_objetivo(admin, lab.origen).estado == 200
+        trabajo = ejecutar(admin, plan(lab.origen)).datos["trabajo"]
+        # La sesión termina mientras el trabajo sigue en curso.
+        assert admin.pedir("POST", "/api/sesion/salir", datos={}).estado == 200
+        assert admin.pedir("GET", "/api/pruebas/trabajos/activos").estado == 401
+        # Al volver a entrar, el trabajo sigue en el proceso y aparece en la lista de su cuenta.
+        nueva = entrar(app, ADMIN_USER, ADMIN_PASSWORD)
+        reanudable = nueva.pedir("GET", "/api/pruebas/trabajos/activos")
+        assert reanudable.estado == 200
+        assert [t["id"] for t in reanudable.datos["trabajos"]] == [trabajo]
+        final = esperar(nueva, trabajo)
 
     assert final["estado"] == "completado"
 

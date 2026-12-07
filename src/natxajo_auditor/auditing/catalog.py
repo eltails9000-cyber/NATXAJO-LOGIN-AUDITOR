@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from natxajo_auditor.core.exceptions import ValidationError
+from natxajo_auditor.core.limites import LIMITE_INICIO_TOTAL
 
 
 class Severity(StrEnum):
@@ -300,7 +301,10 @@ BUILTIN_RULES: tuple[Rule, ...] = (
         section="frecuencia",
         field="solicitudes_por_minuto",
         operator=Operator.AT_MOST,
-        maximum=60,
+        # Fuente de verdad: el total por minuto del inicio de sesión del código. Es el límite de
+        # peticiones de autenticación. Los sondeos y las peticiones anónimas no son intentos de
+        # autenticación y no tienen regla AUT propia.
+        maximum=LIMITE_INICIO_TOTAL,
         overridable=(1, 10000),
         severity=Severity.BAJO,
         recommendation="Establezca un límite conservador de solicitudes por minuto.",

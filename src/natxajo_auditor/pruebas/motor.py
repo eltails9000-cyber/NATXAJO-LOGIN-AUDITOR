@@ -78,11 +78,16 @@ class Contexto:
     cancelacion: threading.Event
     # Destino de cada resultado en cuanto se produce. None en pruebas que no persisten nada.
     sumidero: Callable[[ResultadoCaso], None] | None = None
+    # Revalida la autoridad del trabajo antes de cada petición. Lanza AuthorizationError si ya no vale: esa
+    # excepción no se convierte en un resultado del caso, así que la ejecución se detiene. None sin trabajo.
+    revalidar: Callable[[], None] | None = None
 
     def reservar(self) -> None:
-        """Comprueba la cancelación y reserva una solicitud del presupuesto."""
+        """Comprueba la cancelación, revalida la autoridad y reserva una solicitud del presupuesto."""
         if self.cancelacion.is_set():
             raise Detenida("ejecución cancelada por el operador")
+        if self.revalidar is not None:
+            self.revalidar()
         if not self.presupuesto.reservar():
             raise Detenida("presupuesto de solicitudes agotado")
 

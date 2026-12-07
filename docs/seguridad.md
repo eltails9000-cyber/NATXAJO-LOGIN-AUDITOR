@@ -27,17 +27,56 @@ Estos límites vienen del documento maestro y no se relajan:
   `restauraciones.jsonl`, sin contraseñas ni contenido. Una copia alterada no se restaura. La versión
   de migración de la copia se comprueba antes de escribir nada: una de versión posterior, con nombres
   distintos o con huecos se rechaza. Una anterior se admite y se migra en el siguiente arranque.
+  Los motivos de fallo se sanean antes de persistirse: sin rutas locales ni nombre de la cuenta del
+  sistema (`<ruta>`, `<usuario>`). Se conservan el tipo de error, su mensaje y la fase.
 - **Bloqueo de instancia.** Solo una instancia tiene abierta la base. El núcleo toma
   `storage/natxajo.lock` antes de abrirla y lo libera al parar. Una segunda instancia se rechaza sin
   tocar la base. Los trabajos de la interfaz usan un núcleo compartido (`bloqueo_compartido=True`) que
-  no toma ni libera el bloqueo y solo arranca dentro del proceso que ya lo tiene. En Windows el
-  bloqueo usa `msvcrt.locking`, que solo se comprueba en Windows.
-- **Límites de frecuencia (AUT-016 y AUT-017).** El inicio de sesión admite 10 intentos por nombre y
-  60 en total por minuto. Las peticiones de la interfaz admiten 60 por usuario y 600 en total. Los
-  sondeos automáticos de pruebas no renuevan la sesión y solo cuentan en el total. Los rechazos
-  quedan en `security.rate_limited`: por usuario, solo para cuentas existentes, y los globales con
-  usuario nulo. Cada ventana registra como mucho un rechazo por usuario o ámbito, así que la
-  auditoría no crece con cada intento. El estado vive en memoria del proceso.
+  no toma ni libera el bloqueo y solo arranca dentro del proceso que ya lo tiene. Dentro del proceso,
+  la protección es un registro de los bloqueos tomados, no una barrera. Si un trabajo sigue vivo tras
+  los 30 s de cierre de la interfaz, el bloqueo se libera antes de que ese trabajo cierre su conexión
+  (ver `docs/MANTENIMIENTO.md`, «Límites de este bloqueo»). En Windows el bloqueo usa
+  `msvcrt.locking`, que solo se comprueba en Windows.
+- **Límites de frecuencia (AUT-016 y AUT-017).** Cuatro ámbitos independientes, cada uno con su
+  propio total por minuto:
+  - Inicio de sesión: 10 intentos por nombre y 60 en total (aprobado).
+  - Peticiones autenticadas de la interfaz: 60 por usuario y 600 en total (aprobado).
+  - Peticiones anónimas, sin sesión válida: 30 en total (aprobado tras medir: una carga de la
+    pantalla de acceso hace una petición).
+  - Sondeos de progreso: 480 por usuario y 1200 en total (aprobado tras medir en Chromium: una vista
+    de ejecución hace unas 118 peticiones/min y una interactiva unas 84/min). Capacidad real: 480
+    cubre cuatro vistas de ejecución de una cuenta; 1200 cubre unas diez vistas de ejecución a la vez
+    en el proceso. Con cinco vistas de ejecución en una cuenta, la quinta recibe 429 y el cliente
+    espera `Retry-After`: el progreso se retrasa, no se pierde.
+    No consumen las cuotas de peticiones autenticadas ni anónimas, ni al revés. Los sondeos no
+    renuevan la sesión, y tampoco lo hacen las operaciones de un trabajo: usan su propia credencial
+    (ver «Trabajos en curso»).
+  Ante un 429 el cliente espera `Retry-After` (entre 1 y 60 s) y reintenta como máximo cinco veces
+  seguidas; después se detiene y ofrece reanudar a mano. Ante un 401 el sondeo se detiene sin
+  reintentar. AUT-017 toma su umbral de `LIMITE_INICIO_TOTAL`, la constante del código; no hay una
+  segunda configuración. Los rechazos quedan en `security.rate_limited`, con el ámbito en `scope`:
+  por usuario, solo para cuentas existentes, y los globales con usuario nulo. Cada ventana registra
+  como mucho un rechazo por usuario o ámbito, así que la auditoría no crece con cada intento. El
+  estado vive en memoria del proceso.
+- **Trabajos en curso.** Cada trabajo pertenece a la cuenta que lo inició. `GET
+  /api/pruebas/trabajos/activos` lista solo los de la cuenta que consulta, y la vista de pruebas
+  retoma el más reciente al cargarse. La sesión de quien lo inicia autoriza el trabajo una sola vez,
+  al iniciarse, con confirmación y reautenticación reciente. Esa autorización es una credencial
+  propia (`core/credenciales.py`): vive solo en memoria, no tiene forma serializable y no sale del
+  proceso. Ninguna respuesta ni registro contiene su contenido.
+  - Cada petición del trabajo revalida la credencial sin usar ni renovar la sesión. Comprueba que
+    la credencial no está revocada ni vencida, que la cuenta sigue habilitada en plataforma y que
+    el permiso sigue concedido. Un trabajo sigue tras cerrar sesión o tras un periodo de
+    inactividad. Se detiene si se revoca la credencial, si se deshabilita la cuenta, si se le quita
+    el permiso o si pasan 120 minutos desde su emisión. La revocación se aplica en la siguiente
+    petición; una petición HTTP en curso termina antes de detener el trabajo.
+  - Un envío interactivo revalida antes de salir hacia el servidor, así que una revocación entre la
+    comprobación y el envío evita el POST y descarta los valores de los campos.
+  - Al terminar, el trabajo revoca su credencial. La emisión queda en `trabajo.credencial_emitida`
+    y cada denegación de una credencial en `operation.denied`.
+  - Límite de esta versión: la credencial no sobrevive a un reinicio del proceso. Los trabajos en
+    curso se pierden con él, y sus ejecuciones quedan en la base y `recuperar` las cierra. Hacerla
+    persistente exige una migración de base de datos y una decisión de seguridad aparte.
 - **Lista de contraseñas comunes.** Se rechazan las entradas de una lista local
   (`security/contrasenas_comunes.py`) tras `strip().lower()`. Es provisional y cubre patrones
   genéricos. No sustituye a una comprobación contra listas filtradas, no detecta variantes que no

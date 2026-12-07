@@ -13,10 +13,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from natxajo_auditor.core.limites import (
+    AMBITO_ANONIMO,
     AMBITO_INICIO,
     AMBITO_PETICIONES,
+    AMBITO_SONDEOS,
+    LIMITE_ANONIMO_TOTAL,
     LIMITE_INICIO_TOTAL,
     LIMITE_INICIO_USUARIO,
+    LIMITE_SONDEO_TOTAL,
+    LIMITE_SONDEO_USUARIO,
     LIMITE_TOTAL,
     LIMITE_USUARIO,
     VENTANA,
@@ -293,18 +298,20 @@ def test_las_peticiones_normales_tienen_cuota_individual(
     assert cliente.pedir("GET", "/api/panel").estado == 429
 
 
-def test_los_sondeos_quedan_fuera_de_la_cuota_individual_pero_cuentan_en_el_total(
+def test_los_sondeos_tienen_su_propio_total_y_no_consumen_el_de_peticiones(
     app_reloj: GuiApp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(gui_app, "LIMITE_USUARIO", 2)
-    monkeypatch.setattr(gui_app, "LIMITE_TOTAL", 6)
+    # Antes los sondeos contaban en el total de peticiones. Ahora tienen un total propio: agotarlo
+    # no bloquea la API, y la API no agota el total de sondeos.
+    monkeypatch.setattr(gui_app, "LIMITE_SONDEO_USUARIO", 100)
+    monkeypatch.setattr(gui_app, "LIMITE_SONDEO_TOTAL", 3)
+    monkeypatch.setattr(gui_app, "LIMITE_TOTAL", 2)
     cliente = _entrar(app_reloj)
-    # La petición inicial a /api/sesion también cuenta en el total: quedan 5 huecos.
-    sondeos = [cliente.pedir("GET", "/api/pruebas/trabajo").estado for _ in range(5)]
-    # Cinco sondeos superan la cuota individual de 2 y ninguno se rechaza por ella.
+    sondeos = [cliente.pedir("GET", "/api/pruebas/trabajo").estado for _ in range(3)]
     assert all(estado != 429 for estado in sondeos)
-    # El sexto supera el total del proceso y sí se rechaza.
     assert cliente.pedir("GET", "/api/pruebas/trabajo").estado == 429
+    # El total de peticiones autenticadas sigue libre: la API responde.
+    assert cliente.pedir("GET", "/api/panel").estado == 200
 
 
 def test_un_sondeo_no_queda_bloqueado_por_una_cuota_individual_agotada(
@@ -315,6 +322,45 @@ def test_un_sondeo_no_queda_bloqueado_por_una_cuota_individual_agotada(
     assert cliente.pedir("GET", "/api/panel").estado == 200
     assert cliente.pedir("GET", "/api/panel").estado == 429
     assert cliente.pedir("GET", "/api/pruebas/trabajo").estado != 429
+
+
+def test_las_peticiones_anonimas_no_agotan_la_cuota_autenticada(
+    app_reloj: GuiApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gui_app, "LIMITE_ANONIMO_TOTAL", 2)
+    cliente = _entrar(app_reloj)
+    anonimo = ClienteGui(app_reloj)
+    estados = [anonimo.pedir("GET", "/api/sesion").estado for _ in range(3)]
+    assert 429 in estados
+    # Un cliente sin sesión agotó su total; el autenticado sigue con su cuota completa.
+    assert cliente.pedir("GET", "/api/panel").estado == 200
+
+
+def test_los_ambitos_anonimo_y_sondeos_no_comparten_cuota(reloj: Reloj) -> None:
+    limitador = LimitadorSolicitudes(reloj)
+    assert limitador.admitir(AMBITO_ANONIMO, None, por_usuario=None, total=1) is None
+    assert limitador.admitir(AMBITO_ANONIMO, None, por_usuario=None, total=1) is not None
+    assert limitador.admitir(AMBITO_SONDEOS, "ana", por_usuario=1, total=1) is None
+    assert limitador.admitir(AMBITO_PETICIONES, "ana", por_usuario=1, total=1) is None
+
+
+def test_agotar_la_cuota_de_sondeo_no_agota_la_de_peticiones_del_mismo_usuario(
+    reloj: Reloj,
+) -> None:
+    limitador = LimitadorSolicitudes(reloj)
+    assert limitador.admitir(AMBITO_SONDEOS, "ana", por_usuario=1, total=100) is None
+    assert limitador.admitir(AMBITO_SONDEOS, "ana", por_usuario=1, total=100) is not None
+    assert limitador.admitir(AMBITO_PETICIONES, "ana", por_usuario=1, total=100) is None
+
+
+def test_los_limites_de_los_ambitos_nuevos_son_los_aprobados() -> None:
+    # Aprobados tras medir: anónimo 30; sondeos 480 por usuario y 1200 en total. Si cambian, debe
+    # cambiar esta prueba con una nueva autorización y su justificación en docs/seguridad.md.
+    assert LIMITE_ANONIMO_TOTAL == 30
+    assert (LIMITE_SONDEO_USUARIO, LIMITE_SONDEO_TOTAL) == (480, 1200)
+    # Un usuario con cuatro vistas de ejecución (4 x ~118/min) no llega a su cuota.
+    assert 4 * 118 <= LIMITE_SONDEO_USUARIO
+    assert LIMITE_SONDEO_USUARIO <= LIMITE_SONDEO_TOTAL
 
 
 def test_el_primer_rechazo_de_una_cuenta_existente_se_audita_una_vez_por_ventana(

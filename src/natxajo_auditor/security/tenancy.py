@@ -21,7 +21,8 @@ class Actor:
 
     username: str
     company_id: str
-    session_id: int
+    # None cuando la operación la autoriza una credencial de trabajo y no una sesión.
+    session_id: int | None
 
     @property
     def is_platform(self) -> bool:

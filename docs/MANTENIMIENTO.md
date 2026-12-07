@@ -99,14 +99,22 @@ La base se restaura desde la opción 35 de la terminal. Es una operación críti
    usarla: el proceso anterior tenía la base abierta.
 
 Antes de sustituir la base se guarda una copia previa en la misma carpeta, con la etiqueta
-`previa-restauracion`, y se verifica. Si falla algún paso, la base queda como estaba o se recupera
-desde esa copia previa, y queda `backup.restore_failed` con la fase en que falló.
+`previa-restauracion`, y se verifica. Si falla algún paso antes de la sustitución, la base no cambia.
+Si falla después, la base se recupera desde esa copia previa, y queda `backup.restore_failed` con la
+fase en que falló. Si también falla la recuperación, la base queda con el contenido de la copia de
+origen, el motivo lo dice y la copia previa sigue en la carpeta de copias.
 
 **Constancia.** `backup.restore_started` y `backup.restore_completed` quedan en la auditoría de la
 base restaurada. `backup.restore_started` persiste aunque después falle la sustitución o la base
 previa se recupere. El diario `storage/restauraciones.jsonl` registra el mismo proceso fuera de la
 base, con escritura sincronizada, y en el fallo incluye la fase, el SHA-256 de la copia y el nombre
 de la copia previa. No guarda contraseñas ni contenido.
+
+Los motivos de fallo se sanean antes de persistirse: no llevan rutas locales ni el nombre de la cuenta
+del sistema, que se sustituyen por `<ruta>` y `<usuario>`. Se conservan el tipo de error, su mensaje
+y la fase. Para un error de SQLite el motivo es, por ejemplo, `OperationalError: …`. El error que ve
+quien ejecuta la restauración no cambia. El manifiesto de cada copia sí guarda la ruta de origen (campo
+`source`); no se ha cambiado porque su formato es el de las copias existentes.
 
 Un rechazo antes de escribir (copia alterada, versión incompatible, manifiesto ajeno) deja solo
 `backup.restore_failed` en la auditoría y una línea en el diario. No cambia los datos de negocio de
@@ -131,9 +139,17 @@ la base ni la copia.
 - **Nombres de las copias.** Llevan el instante con microsegundos. Si el nombre ya existe, la copia
   nueva toma el siguiente número (`-2`, `-3`…). Ninguna copia se sobrescribe, y el nombre de una copia
   existente no cambia.
-- **Manifiesto.** Cada copia nueva guarda el nombre de la copia en su manifiesto, y una copia solo
-  supera la verificación si el manifiesto nombra ese archivo. Una copia renombrada deja de superarla.
-  Los manifiestos anteriores, sin ese campo, se validan solo por hash.
+- **Manifiesto.** Campos de `<copia>.manifest.json`:
+  - `sha256`: obligatorio. Sin él el manifiesto no valida ninguna copia.
+  - `backup`: nombre de la copia. Lo escriben todas las copias nuevas. Es opcional solo por
+    compatibilidad: los manifiestos anteriores no lo tienen, y en ese caso solo valida el hash. Si la
+    clave está, debe ser igual al nombre del archivo; un valor nulo o de otro tipo no se acepta.
+  - `source` y `created_at`: informativos. No intervienen en la verificación.
+
+  Una copia solo supera la verificación si su hash coincide con `sha256` y, cuando el manifiesto
+  tiene `backup`, si ese campo nombra ese archivo. Un manifiesto de otra copia no puede validar esta,
+  porque el hash no coincide con un contenido distinto, y el nombre no coincide aunque el contenido
+  sea igual. Una copia renombrada, con su manifiesto, deja de superar la verificación.
 - El bloqueo de instancia en Windows (`msvcrt.locking`) no se ha comprobado en Windows.
 
 ## Bloqueo de instancia
@@ -148,6 +164,24 @@ Los trabajos en segundo plano de la interfaz (pruebas HTTP y similares) crean su
 se rechaza si el proceso no tiene el bloqueo de esa carpeta, por ejemplo si el núcleo principal ya se
 paró. Un núcleo compartido nunca abre la base de otra instancia. Si el arranque del principal falla,
 el bloqueo se libera, y la siguiente instancia puede tomarlo.
+
+Ningún trabajo puede liberar el bloqueo del principal: el núcleo compartido no tiene el objeto de
+bloqueo (su `stop()` no lo toca) y solo el `stop()` del principal lo libera. En el código actual, solo
+`interfaces/gui/trabajos.py` construye un núcleo con `bloqueo_compartido=True`; `main.py` construye el
+principal sin esa opción. Esa restricción es una práctica del código, no una comprobación de la
+clase: un nuevo llamador debería revisarse como esta.
+
+**Límites de este bloqueo:**
+
+- Es exclusión entre procesos y, dentro de un proceso, un registro de los bloqueos que ese proceso
+  tiene tomados. Cualquier código del mismo proceso que construya un núcleo compartido mientras el
+  principal tiene el bloqueo lo podrá arrancar. No hay una protección extra dentro del proceso.
+- Al cerrar la interfaz, `GuiServer.server_close` espera hasta 30 s a cada trabajo. Si un trabajo no
+  termina en ese plazo, el principal para y libera el bloqueo mientras el trabajo aún tiene abierta
+  su conexión a la base. El proceso termina enseguida y el sistema operativo cierra esa conexión,
+  pero durante ese intervalo otra instancia podría tomar el bloqueo. Evitarlo exigiría contar los
+  núcleos compartidos activos y retrasar la liberación hasta que el último se cierre. No está
+  implementado: es un mecanismo nuevo y su necesidad debe decidirla quien mantiene la plataforma.
 
 ## Pendiente
 

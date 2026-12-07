@@ -77,7 +77,7 @@ indica el intervalo permitido para `overrides`; las demás reglas no admiten sob
 | AUT-014 | Cabecera HSTS | `transporte.hsts` | activado | medio | — |
 | AUT-015 | Segundo factor para administradores | `mfa.administradores_obligatorio` | activado | alto | — |
 | AUT-016 | Control de frecuencia de intentos | `frecuencia.habilitado` | activado | alto | — |
-| AUT-017 | Límite de solicitudes de autenticación por minuto | `frecuencia.solicitudes_por_minuto` | como máximo 60 | bajo | 1 a 10000 |
+| AUT-017 | Límite de solicitudes de autenticación por minuto | `frecuencia.solicitudes_por_minuto` | como máximo 60 (`LIMITE_INICIO_TOTAL` de `core/limites.py`) | bajo | 1 a 10000 |
 
 Los textos de cada regla (título, criterio y recomendación) están en español en el catálogo.
 
