@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import Final
 
-from natxajo_auditor.core.exceptions import ValidationError
+from natxajo_auditor.core.exceptions import AuthorizationError, ValidationError
 from natxajo_auditor.pruebas.cliente import (
     TIPO_FORMULARIO,
     TIPO_JSON,
@@ -207,8 +207,12 @@ class SesionInteractiva:
         peticion: Peticion,
         cliente: ClienteHttp,
         registrar: Callable[[str, dict[str, object]], None],
+        *,
+        revalidar: Callable[[], None] | None = None,
     ) -> None:
         self.id = str(uuid.uuid4())
+        # Antes de cada petición al servidor, confirma que el trabajo sigue autorizado. None fuera de un trabajo.
+        self._revalidar = revalidar
         # La petición sin valores: solo nombres y marcas. Los valores viven únicamente en _campos hasta enviar o cancelar.
         self._peticion = dataclasses.replace(
             peticion,
@@ -232,6 +236,16 @@ class SesionInteractiva:
         campos = self._campos if self._campos is not None else self._peticion.campos
         return [{"nombre": c.nombre, "sensible": c.sensible} for c in campos]
 
+    def _revalidar_o_cancelar(self) -> None:
+        """Si la autoridad del trabajo ya no vale, descarta los valores y cancela antes de salir hacia el servidor."""
+        if self._revalidar is None:
+            return
+        try:
+            self._revalidar()
+        except AuthorizationError:
+            self.cancelar("autorizacion_revocada")
+            raise
+
     def comprobar(
         self, espera: Callable[[float], bool], progreso: Callable[[Comprobacion], None]
     ) -> bool:
@@ -242,6 +256,7 @@ class SesionInteractiva:
         """
         self.estado = "comprobando"
         for intento in range(1, self._peticion.intentos + 1):
+            self._revalidar_o_cancelar()
             respuesta = self._cliente.enviar("GET", self._peticion.ruta, None, Sesion())
             comprobacion = Comprobacion(
                 intento=intento,
@@ -282,6 +297,7 @@ class SesionInteractiva:
         """POST con los campos y el tipo de contenido elegidos. Solo se llama tras la confirmación."""
         if self._campos is None or self.disponible is not True:
             raise ValidationError("la petición no está confirmada o el servidor no está disponible")
+        self._revalidar_o_cancelar()
         campos = self._campos
         self.estado = "enviando"
         valores = {c.nombre: c.valor for c in campos}

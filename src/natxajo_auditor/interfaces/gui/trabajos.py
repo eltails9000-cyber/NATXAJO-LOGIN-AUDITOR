@@ -6,6 +6,9 @@ propio con su propia plataforma (su propia conexión). Cada resultado se guarda 
 en una transacción corta: la interfaz muestra el progreso leyendo esa misma base de datos.
 
 Un trabajo pertenece a la cuenta que lo inició. Cancelar y consultar comprueban esa cuenta.
+
+Cada trabajo se ejecuta con su propia credencial, emitida al iniciarlo. No usa la sesión de quien lo inició,
+así que sigue aunque la sesión caduque. La credencial se revoca al terminar el trabajo.
 """
 
 from __future__ import annotations
@@ -13,12 +16,12 @@ from __future__ import annotations
 import logging
 import threading
 import time
-import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
+from natxajo_auditor.core.credenciales import CredencialTrabajo
 from natxajo_auditor.core.exceptions import NatxajoError
 from natxajo_auditor.kernel.context import RuntimeContext
 from natxajo_auditor.kernel.kernel import Kernel
@@ -50,6 +53,8 @@ class Trabajo:
     decision: threading.Event = field(default_factory=threading.Event)
     accion: str | None = None
     cuerpo_completo: str | None = None
+    # Autoridad propia del trabajo. Nunca sale en estado ni en respuestas: solo la usa el hilo del trabajo.
+    credencial: CredencialTrabajo | None = None
 
 
 class GestorTrabajos:
@@ -60,8 +65,15 @@ class GestorTrabajos:
         self._cerrojo = threading.Lock()
         self._trabajos: dict[str, Trabajo] = {}
 
-    def iniciar(self, usuario: str, ejecutar: Ejecucion) -> str:
-        trabajo = Trabajo(id=str(uuid.uuid4()), usuario=usuario)
+    def iniciar(
+        self,
+        usuario: str,
+        ejecutar: Ejecucion,
+        *,
+        trabajo_id: str,
+        credencial: CredencialTrabajo,
+    ) -> str:
+        trabajo = Trabajo(id=trabajo_id, usuario=usuario, credencial=credencial)
         hilo = threading.Thread(
             target=self._correr,
             args=(trabajo, ejecutar),
@@ -122,10 +134,15 @@ class GestorTrabajos:
             return True
 
     def iniciar_interactiva(
-        self, usuario: str, ejecutar: Callable[[Kernel, ControlInteractivo], dict[str, object]]
+        self,
+        usuario: str,
+        ejecutar: Callable[[Kernel, ControlInteractivo], dict[str, object]],
+        *,
+        trabajo_id: str,
+        credencial: CredencialTrabajo,
     ) -> str:
         """Trabajo de una petición interactiva. Tiene fases, progreso y una decisión manual antes del envío."""
-        trabajo = Trabajo(id=str(uuid.uuid4()), usuario=usuario, interactivo=True)
+        trabajo = Trabajo(id=trabajo_id, usuario=usuario, interactivo=True, credencial=credencial)
         control = ControlInteractivo(self, trabajo)
 
         def correr(
@@ -212,6 +229,9 @@ class GestorTrabajos:
                 cancelado = estado == "cancelada"
                 self._terminar(trabajo, CANCELADO if cancelado else COMPLETADO, resultado=resultado)
         finally:
+            # Un trabajo terminado no vuelve a usar su autoridad: se revoca antes de cerrar la plataforma.
+            if trabajo.credencial is not None:
+                trabajo.credencial.revocar()
             if kernel is not None:
                 try:
                     kernel.stop()

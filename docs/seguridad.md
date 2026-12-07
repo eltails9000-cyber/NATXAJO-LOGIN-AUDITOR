@@ -49,8 +49,8 @@ Estos límites vienen del documento maestro y no se relajan:
     en el proceso. Con cinco vistas de ejecución en una cuenta, la quinta recibe 429 y el cliente
     espera `Retry-After`: el progreso se retrasa, no se pierde.
     No consumen las cuotas de peticiones autenticadas ni anónimas, ni al revés. Los sondeos no
-    renuevan la sesión. Las operaciones de un trabajo sí la renuevan hoy, porque se validan con el
-    token de la sesión; eliminarlo está pendiente del rediseño de continuidad.
+    renuevan la sesión, y tampoco lo hacen las operaciones de un trabajo: usan su propia credencial
+    (ver «Trabajos en curso»).
   Ante un 429 el cliente espera `Retry-After` (entre 1 y 60 s) y reintenta como máximo cinco veces
   seguidas; después se detiene y ofrece reanudar a mano. Ante un 401 el sondeo se detiene sin
   reintentar. AUT-017 toma su umbral de `LIMITE_INICIO_TOTAL`, la constante del código; no hay una
@@ -60,9 +60,23 @@ Estos límites vienen del documento maestro y no se relajan:
   estado vive en memoria del proceso.
 - **Trabajos en curso.** Cada trabajo pertenece a la cuenta que lo inició. `GET
   /api/pruebas/trabajos/activos` lista solo los de la cuenta que consulta, y la vista de pruebas
-  retoma el más reciente al cargarse. Hueco conocido: cada operación de un trabajo revalida el token
-  de la sesión, así que si la sesión se revoca (cierre de sesión), el trabajo falla. Que un trabajo
-  siga tras caducar la sesión exige cambiar esa validación; está pendiente de decisión de seguridad.
+  retoma el más reciente al cargarse. La sesión de quien lo inicia autoriza el trabajo una sola vez,
+  al iniciarse, con confirmación y reautenticación reciente. Esa autorización es una credencial
+  propia (`core/credenciales.py`): vive solo en memoria, no tiene forma serializable y no sale del
+  proceso. Ninguna respuesta ni registro contiene su contenido.
+  - Cada petición del trabajo revalida la credencial sin usar ni renovar la sesión. Comprueba que
+    la credencial no está revocada ni vencida, que la cuenta sigue habilitada en plataforma y que
+    el permiso sigue concedido. Un trabajo sigue tras cerrar sesión o tras un periodo de
+    inactividad. Se detiene si se revoca la credencial, si se deshabilita la cuenta, si se le quita
+    el permiso o si pasan 120 minutos desde su emisión. La revocación se aplica en la siguiente
+    petición; una petición HTTP en curso termina antes de detener el trabajo.
+  - Un envío interactivo revalida antes de salir hacia el servidor, así que una revocación entre la
+    comprobación y el envío evita el POST y descarta los valores de los campos.
+  - Al terminar, el trabajo revoca su credencial. La emisión queda en `trabajo.credencial_emitida`
+    y cada denegación de una credencial en `operation.denied`.
+  - Límite de esta versión: la credencial no sobrevive a un reinicio del proceso. Los trabajos en
+    curso se pierden con él, y sus ejecuciones quedan en la base y `recuperar` las cierra. Hacerla
+    persistente exige una migración de base de datos y una decisión de seguridad aparte.
 - **Lista de contraseñas comunes.** Se rechazan las entradas de una lista local
   (`security/contrasenas_comunes.py`) tras `strip().lower()`. Es provisional y cubre patrones
   genéricos. No sustituye a una comprobación contra listas filtradas, no detecta variantes que no

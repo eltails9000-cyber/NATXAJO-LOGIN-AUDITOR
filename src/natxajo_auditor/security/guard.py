@@ -1,11 +1,14 @@
 """Guardián de operaciones: ninguna acción de la plataforma se ejecuta sin pasar por aquí.
 
 Para cada operación comprueba, en este orden:
-1. La sesión es válida y no ha caducado.
-2. La cuenta tiene el permiso requerido.
+1. La autoridad es válida. Con una sesión: la sesión no ha caducado y se renueva por esta acción del
+   usuario. Con una credencial de trabajo: la credencial sigue vigente y la cuenta está habilitada. Las
+   credenciales de trabajo no usan ni renuevan la sesión (ver `credenciales.py`).
+2. La cuenta tiene el permiso requerido. Con credencial, el permiso también debe estar en la credencial.
 3. El actor puede actuar sobre la empresa indicada. Sin empresa indicada, la operación es de
    plataforma y solo la cuenta de la plataforma la ejecuta.
-4. Si la operación es crítica: el usuario la ha confirmado y ha reautenticado la sesión hace poco.
+4. Si la operación es crítica: el usuario la ha confirmado y ha reautenticado la sesión hace poco. En una
+   credencial de trabajo, esto se comprobó al emitirla, cuando la sesión de su dueño aún estaba viva.
 
 La empresa del actor se lee de su cuenta en la base de datos, nunca de la entrada del usuario.
 Las denegaciones, las ejecuciones y los fallos de una operación autorizada quedan en la auditoría
@@ -16,9 +19,11 @@ ni fichas de sesión, y de un fallo registra solo el tipo de error.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from typing import TypeVar
 
+from natxajo_auditor.core import credenciales
 from natxajo_auditor.core.contracts import (
     CLEANUP_PERMISSION,
     CONFIGURATION_RESTORE_PERMISSION,
@@ -30,8 +35,9 @@ from natxajo_auditor.core.contracts import (
     PLUGIN_VERSION_PERMISSION,
     SCOPE_DENIED,
 )
+from natxajo_auditor.core.credenciales import Autoridad, CredencialTrabajo
 from natxajo_auditor.core.exceptions import AuthorizationError
-from natxajo_auditor.security.accounts import AccountStore
+from natxajo_auditor.security.accounts import ACTIVE, Account, AccountStore
 from natxajo_auditor.security.authorization import Authorizer
 from natxajo_auditor.security.sessions import Session, SessionStore
 from natxajo_auditor.security.tenancy import Actor, may_act_on
@@ -97,8 +103,10 @@ class OperationGuard:
         session = self._sessions.validate(token)
         return self._actor(session.username, session.session_id)
 
-    def username_for(self, token: str) -> str:
-        """Cuenta de una sesión válida. Sin sesión válida no hay actor y la operación no empieza."""
+    def username_for(self, token: Autoridad) -> str:
+        """Cuenta de una sesión válida o de una credencial de trabajo vigente. Sin autoridad no hay actor."""
+        if isinstance(token, CredencialTrabajo):
+            return self._cuenta_habilitada(token).username
         return self._sessions.validate(token).username
 
     def check_scope(self, token: str, company_id: str, permission: str) -> Actor:
@@ -113,23 +121,31 @@ class OperationGuard:
 
     def run(
         self,
-        token: str,
+        token: Autoridad,
         permission: str,
         operation: Callable[[], T],
         *,
         confirmed: bool = False,
         company_id: str | None = None,
     ) -> T:
-        """Ejecuta operation si la sesión la autoriza. Registra denegación, éxito o fallo.
+        """Ejecuta operation si la autoridad la permite. Registra denegación, éxito o fallo.
+
+        Con una sesión, la comprobación valida y renueva la sesión. Con una credencial de trabajo, se
+        revalida la credencial sin tocar la sesión.
 
         Un error al escribir en la auditoría no oculta el resultado de la operación: si la
         operación ya se ejecutó, se devuelve su resultado y el fallo del registro se anota en el
         log del proceso. Si la operación falla, se relanza su excepción original.
         """
-        session = self._sessions.validate(token)
-        actor = self._actor(session.username, session.session_id)
+        if isinstance(token, CredencialTrabajo):
+            actor = self._autorizar_credencial(
+                token, permission, confirmed=confirmed, company_id=company_id
+            )
+        else:
+            session = self._sessions.validate(token)
+            actor = self._actor(session.username, session.session_id)
+            self._authorize(session, actor, permission, confirmed=confirmed, company_id=company_id)
         critical = permission in CRITICAL_PERMISSIONS
-        self._authorize(session, actor, permission, confirmed=confirmed, company_id=company_id)
         try:
             result = operation()
         except BaseException as exc:
@@ -142,20 +158,112 @@ class OperationGuard:
 
     def check(
         self,
-        token: str,
+        token: Autoridad,
         permission: str,
         *,
         confirmed: bool = False,
         company_id: str | None = None,
     ) -> None:
-        """Comprueba sesión, permiso, ámbito, confirmación y reautenticación sin ejecutar nada.
+        """Comprueba la autoridad, permiso, ámbito, confirmación y reautenticación sin ejecutar nada.
 
         Usa exactamente las mismas reglas que `run`. Una denegación queda registrada; una
         comprobación correcta no escribe en la auditoría, porque no hay operación que registrar.
         """
+        if isinstance(token, CredencialTrabajo):
+            self._autorizar_credencial(
+                token, permission, confirmed=confirmed, company_id=company_id
+            )
+            return
         session = self._sessions.validate(token)
         actor = self._actor(session.username, session.session_id)
         self._authorize(session, actor, permission, confirmed=confirmed, company_id=company_id)
+
+    def emitir_credencial(
+        self,
+        token: str,
+        *,
+        trabajo_id: str,
+        permisos: frozenset[str],
+        confirmed: bool,
+        duracion_s: float | None = None,
+    ) -> CredencialTrabajo:
+        """Autoriza un trabajo con la sesión de quien lo inicia. Es una acción del usuario, así que renueva la sesión.
+
+        Cada permiso se comprueba con las reglas de una operación de plataforma: permiso, ámbito,
+        confirmación y, si es crítico, reautenticación reciente. Si algo falla, no hay trabajo. La credencial
+        no sale del proceso: ninguna respuesta ni registro la contiene.
+        """
+        session = self._sessions.validate(token)
+        actor = self._actor(session.username, session.session_id)
+        for permiso in sorted(permisos):
+            self._authorize(session, actor, permiso, confirmed=confirmed, company_id=None)
+        duracion = credenciales.DURACION_CREDENCIAL_TRABAJO_S if duracion_s is None else duracion_s
+        credencial = CredencialTrabajo(
+            cuenta=actor.username,
+            empresa=actor.company_id,
+            trabajo_id=trabajo_id,
+            permisos=frozenset(permisos),
+            vence_en=time.monotonic() + duracion,
+        )
+        self._audit.record(
+            "trabajo.credencial_emitida",
+            {
+                "username": actor.username,
+                "trabajo": trabajo_id,
+                "permisos": " ".join(sorted(permisos)),
+            },
+            company_id=actor.company_id,
+        )
+        return credencial
+
+    def revalidar(self, credencial: CredencialTrabajo, permission: str) -> None:
+        """Comprueba antes de cada petición que la credencial del trabajo sigue autorizada.
+
+        No pide confirmación: la dio quien inició el trabajo, y la reautenticación se comprobó entonces.
+        """
+        self._autorizar_credencial(credencial, permission, confirmed=True, company_id=None)
+
+    def _cuenta_habilitada(self, credencial: CredencialTrabajo) -> Account:
+        """Vigencia de la credencial y cuenta habilitada. No usa la sesión ni la renueva."""
+        motivo = credencial.motivo_de_invalidez()
+        if motivo is not None:
+            raise AuthorizationError(motivo)
+        cuenta = self._accounts.find(credencial.cuenta)
+        if cuenta is None or cuenta.status != ACTIVE:
+            raise AuthorizationError("la cuenta del trabajo está deshabilitada")
+        return cuenta
+
+    def _autorizar_credencial(
+        self,
+        credencial: CredencialTrabajo,
+        permission: str,
+        *,
+        confirmed: bool,
+        company_id: str | None,
+    ) -> Actor:
+        """Revalida una credencial de trabajo con las reglas de `run`, sin usar la sesión.
+
+        Usa la empresa y los permisos actuales de la cuenta, no los del momento de emitir la credencial.
+        Una denegación queda auditada con la cuenta del trabajo.
+        """
+        actor = Actor(username=credencial.cuenta, company_id=credencial.empresa, session_id=None)
+        try:
+            cuenta = self._cuenta_habilitada(credencial)
+            actor = Actor(username=cuenta.username, company_id=cuenta.company_id, session_id=None)
+            if permission not in credencial.permisos:
+                raise AuthorizationError(
+                    f"la credencial del trabajo no incluye el permiso: {permission}"
+                )
+            self._authorizer.require(actor.username, permission)
+            if not _may_run_in(actor, company_id):
+                raise AuthorizationError(SCOPE_DENIED)
+            if permission in CRITICAL_PERMISSIONS and not confirmed:
+                raise AuthorizationError("operación crítica: se requiere confirmación")
+        except AuthorizationError as exc:
+            self._record_denied(actor, permission, str(exc), company_id)
+            _mark(exc)
+            raise
+        return actor
 
     def _authorize(
         self,
@@ -180,7 +288,7 @@ class OperationGuard:
             _mark(exc)
             raise
 
-    def _actor(self, username: str, session_id: int) -> Actor:
+    def _actor(self, username: str, session_id: int | None) -> Actor:
         return Actor(
             username=username,
             company_id=self._accounts.company_of(username),
