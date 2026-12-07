@@ -230,8 +230,11 @@ TRAFICO_ANONIMO = 400
 
 
 def test_anonymous_traffic_does_not_log_out_an_authenticated_user(
-    app: GuiApp, kernel: Kernel
+    app: GuiApp, kernel: Kernel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Esta prueba mide las sesiones, no la frecuencia: el presupuesto anónimo tiene sus propias
+    # pruebas (test_limite_solicitudes.py). Aquí se aparta para no mezclar ambas cosas.
+    monkeypatch.setattr(gui_app, "LIMITE_ANONIMO_TOTAL", 10_000)
     legitimo = ClienteGui(app)
     assert legitimo.entrar(ADMIN_USER, ADMIN_PASSWORD).estado == 200
     for _ in range(TRAFICO_ANONIMO):
@@ -241,7 +244,9 @@ def test_anonymous_traffic_does_not_log_out_an_authenticated_user(
 
 
 def test_visitor_pool_is_bounded(app: GuiApp, monkeypatch: pytest.MonkeyPatch) -> None:
-    # El límite de visitantes sigue protegiendo los recursos: el pool no crece sin fin.
+    # El límite de visitantes sigue protegiendo los recursos: el pool no crece sin fin. El presupuesto
+    # anónimo de frecuencia se aparta: esta prueba mide el pool, no la frecuencia.
+    monkeypatch.setattr(gui_app, "LIMITE_ANONIMO_TOTAL", 10_000)
     monkeypatch.setattr(gui_app, "ANONYMOUS_SESSION_LIMIT", 5)
     for _ in range(50):
         assert ClienteGui(app).pedir("GET", "/api/sesion").estado == 200

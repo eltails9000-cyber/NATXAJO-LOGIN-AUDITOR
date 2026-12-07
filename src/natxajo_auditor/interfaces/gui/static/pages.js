@@ -21,6 +21,27 @@
     return fallo && (fallo.codigo === "sesion" || fallo.codigo === "no_autenticado");
   }
 
+  /* Sondeos ante 429: se espera lo que indica Retry-After (entre 1 y 60 s). Tras esta cantidad de
+     reintentos seguidos el sondeo se detiene y la vista ofrece reanudarlo a mano. Nunca hay bucle
+     sin pausa. Un 401 detiene el sondeo sin reintentar: la interfaz muestra que la sesión caducó. */
+  const REINTENTOS_SONDEO = 5;
+
+  function esperaTrasLimite(fallo) {
+    const segundos = Number.isFinite(fallo.esperaSegundos) ? fallo.esperaSegundos : 1;
+    return Math.min(Math.max(segundos, 1), 60) * 1000;
+  }
+
+  // Un solo clic lanza el seguimiento: el botón se deshabilita al pulsarlo. Así dos clics seguidos
+  // no envían dos sondeos a la vez (carrera detectada por la prueba de doble clic).
+  function botonReanudar(accion) {
+    const boton = N.el("button", { class: "btn", type: "button", text: "Reanudar seguimiento" });
+    boton.addEventListener("click", () => {
+      boton.disabled = true;
+      accion();
+    });
+    return boton;
+  }
+
   /* Carga datos en una zona. Si llega otra carga mientras tanto, la respuesta antigua se descarta. */
   async function cargarEn(zona, cargador, construir) {
     zona.__carga = (zona.__carga || 0) + 1;
@@ -1261,6 +1282,8 @@
       const cargarZona = () => cargarEn(zona, () => N.api("GET", "/api/pruebas"), (datos) => {
         const ctx = ctxZona;
         const progreso = N.el("div", { class: "columna", role: "status" }, N.el("p", { class: "muted", text: "Aún no hay ninguna ejecución en esta sesión." }));
+        // Después de pintar la página: el seguimiento necesita el nodo ya conectado.
+        setTimeout(() => recuperarTrabajos(progreso, ctx), 0);
         const historial = N.el("div", { class: "columna" });
         return [
           N.el("div", { class: "rejilla" },
@@ -1358,15 +1381,23 @@
   function seguirPeticionInteractiva(destino, trabajo, ctx) {
     const marca = {};
     destino.__seguimiento = marca;
+    let reintentos = 0;
     const tick = async () => {
       if (destino.__seguimiento !== marca || !destino.isConnected) return;
       try {
         const estado = await N.api("GET", "/api/pruebas/trabajo", { query: { id: trabajo } });
         if (destino.__seguimiento !== marca) return;
+        reintentos = 0;
         N.pintar(destino, pintarPeticionInteractiva(estado, trabajo));
         if (estado.estado === "en_curso") setTimeout(tick, 700);
       } catch (fallo) {
-        if (!esSesionCaducada(fallo) && destino.__seguimiento === marca) N.pintar(destino, [N.alerta("peligro", `No se pudo consultar la petición. ${fallo.message}`)]);
+        if (destino.__seguimiento !== marca || esSesionCaducada(fallo)) return;
+        if (fallo.status === 429 && reintentos < REINTENTOS_SONDEO) {
+          reintentos += 1;
+          setTimeout(tick, esperaTrasLimite(fallo));
+          return;
+        }
+        N.pintar(destino, [N.alerta("peligro", `No se pudo consultar la petición. ${fallo.message}`), botonReanudar(() => seguirPeticionInteractiva(destino, trabajo, ctx))]);
       }
     };
     tick();
@@ -1588,19 +1619,47 @@
   function seguir(progreso, trabajo, ctx) {
     const marca = {};
     progreso.__seguimiento = marca;
+    let reintentos = 0;
     const tick = async () => {
       if (progreso.__seguimiento !== marca || !progreso.isConnected) return;
       try {
         const estado = await N.api("GET", "/api/pruebas/trabajo", { query: { id: trabajo } });
         const ejecucion = estado.run_id ? await N.api("GET", "/api/pruebas/ejecucion", { query: { run: estado.run_id } }) : null;
         if (progreso.__seguimiento !== marca) return;
+        reintentos = 0;
         N.pintar(progreso, vistaProgreso(estado, ejecucion, trabajo, ctx));
         if (estado.estado === "en_curso") setTimeout(tick, 1000);
       } catch (fallo) {
-        if (!esSesionCaducada(fallo) && progreso.__seguimiento === marca) N.pintar(progreso, [N.alerta("peligro", `No se pudo consultar la ejecución. ${fallo.message}`)]);
+        if (progreso.__seguimiento !== marca || esSesionCaducada(fallo)) return;
+        if (fallo.status === 429 && reintentos < REINTENTOS_SONDEO) {
+          reintentos += 1;
+          setTimeout(tick, esperaTrasLimite(fallo));
+          return;
+        }
+        N.pintar(progreso, [N.alerta("peligro", `No se pudo consultar la ejecución. ${fallo.message}`), botonReanudar(() => seguir(progreso, trabajo, ctx))]);
       }
     };
     tick();
+  }
+
+  /* Tras volver a entrar, la vista retoma la ejecución en curso más reciente de la cuenta. Los
+     trabajos siguen en el servidor aunque la sesión caducara: se listan por cuenta, no por una
+     ficha guardada en el navegador. Llamar solo cuando `progreso` ya está en la página. */
+  async function recuperarTrabajos(progreso, ctx) {
+    let activos;
+    try {
+      activos = (await N.api("GET", "/api/pruebas/trabajos/activos")).trabajos || [];
+    } catch (fallo) {
+      if (!esSesionCaducada(fallo) && !progreso.__seguimiento) N.pintar(progreso, [N.alerta("peligro", `No se pudieron consultar las ejecuciones en curso. ${fallo.message}`)]);
+      return;
+    }
+    if (activos.length === 0 || progreso.__seguimiento) return;
+    const reciente = activos[activos.length - 1];
+    N.pintar(progreso, [
+      N.alerta("info", activos.length === 1 ? "Hay una ejecución en curso en su cuenta." : `Hay ${activos.length} ejecuciones en curso en su cuenta. Se muestra la más reciente.`),
+    ]);
+    if (reciente.tipo === "interactiva") seguirPeticionInteractiva(progreso, reciente.id, ctx);
+    else seguir(progreso, reciente.id, ctx);
   }
 
   function vistaProgreso(estado, ejecucion, trabajo, ctx) {

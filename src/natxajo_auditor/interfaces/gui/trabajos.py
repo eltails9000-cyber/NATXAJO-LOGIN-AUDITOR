@@ -94,6 +94,25 @@ class GestorTrabajos:
                 "cuerpo_completo": trabajo.cuerpo_completo if completo else None,
             }
 
+    def activos(self, usuario: str) -> list[dict[str, object]]:
+        """Trabajos en curso de la cuenta indicada, del más antiguo al más reciente.
+
+        Solo cuenta trabajos de esa cuenta. Caducar la sesión no los cancela: siguen en el proceso
+        hasta terminar, y se listan de nuevo al volver a iniciar sesión.
+        """
+        with self._cerrojo:
+            return [
+                {
+                    "id": trabajo.id,
+                    "tipo": "interactiva" if trabajo.interactivo else "ejecucion",
+                    "estado": trabajo.estado,
+                    "fase": trabajo.fase,
+                    "run_id": trabajo.run_id,
+                }
+                for trabajo in self._trabajos.values()
+                if trabajo.usuario == usuario and trabajo.estado == EN_CURSO
+            ]
+
     def cancelar(self, trabajo_id: str, usuario: str) -> bool:
         with self._cerrojo:
             trabajo = self._trabajos.get(trabajo_id)

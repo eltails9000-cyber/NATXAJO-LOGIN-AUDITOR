@@ -22,11 +22,13 @@
   };
 
   class ErrorApi extends Error {
-    constructor(status, codigo, mensaje) {
+    constructor(status, codigo, mensaje, esperaSegundos = null) {
       super(mensaje);
       this.name = "ErrorApi";
       this.status = status;
       this.codigo = codigo;
+      // Solo en 429: segundos que indica el servidor antes de volver a intentarlo (Retry-After).
+      this.esperaSegundos = esperaSegundos;
     }
   }
   N.ErrorApi = ErrorApi;
@@ -69,10 +71,12 @@
     }
     if (!respuesta.ok) {
       const detalle = (datos && datos.error) || {};
+      const retryAfter = Number.parseInt(respuesta.headers.get("Retry-After") || "", 10);
       const error = new ErrorApi(
         respuesta.status,
         detalle.codigo || "error",
-        detalle.mensaje || "Se produjo un error inesperado."
+        detalle.mensaje || "Se produjo un error inesperado.",
+        Number.isFinite(retryAfter) ? retryAfter : null
       );
       const credencialesIncorrectas = error.codigo === "credenciales";
       if (respuesta.status === 401 && !credencialesIncorrectas) {

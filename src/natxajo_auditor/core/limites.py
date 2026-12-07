@@ -7,9 +7,14 @@ cuántos intentos se admiten.
 
 Reglas (decididas y aprobadas):
 - Inicio de sesión: por nombre de usuario normalizado, exista o no la cuenta, y en total.
-- Peticiones /api/*: por usuario ya identificado, y en total. Los sondeos automáticos de solo
-  lectura no entran en la cuota individual, pero sí en el total: así el total sigue protegiendo al
-  proceso frente a la saturación.
+- Peticiones anónimas (sin sesión, fuera del inicio): solo un total propio. No hay identidad que
+  contar, y un servidor local no distingue clientes por IP.
+- Peticiones autenticadas /api/*: por usuario ya identificado, y en total propio.
+- Sondeos de progreso (SONDEOS): por usuario y en total propios. No consumen la cuota de peticiones
+  autenticadas ni la anónima, así que una vista de progreso no puede agotar el resto de la API.
+  Tienen sus propios límites para que el sondeo siga protegido frente a la saturación.
+- Los tres ámbitos anónimo, autenticado y sondeos son independientes: agotar uno no afecta a los
+  demás.
 - El límite por usuario nunca se calcula solo por IP, porque todos los clientes locales llegan
   desde 127.0.0.1.
 
@@ -47,12 +52,24 @@ VENTANA: Final = timedelta(minutes=1)
 MAX_CLAVES: Final = 2048
 
 AMBITO_INICIO: Final = "inicio"
+AMBITO_ANONIMO: Final = "anonimo"
 AMBITO_PETICIONES: Final = "peticiones"
+AMBITO_SONDEOS: Final = "sondeos"
 
+# Aprobados: inicio de sesión y peticiones autenticadas. No se reducen.
 LIMITE_INICIO_USUARIO: Final = 10
 LIMITE_INICIO_TOTAL: Final = 60
 LIMITE_USUARIO: Final = 60
 LIMITE_TOTAL: Final = 600
+
+# Aprobados por el responsable tras medir en Chromium (una vista de ejecución hace ~118
+# peticiones/min; una interactiva, ~84/min):
+# - Anónimo: 30 en total. Una carga de la pantalla de acceso hace una petición.
+# - Sondeos por usuario: 480. Cubre cuatro vistas de ejecución de una misma cuenta (~474/min).
+# - Sondeos en total: 1200. Cubre unas diez vistas de ejecución a la vez en el proceso.
+LIMITE_ANONIMO_TOTAL: Final = 30
+LIMITE_SONDEO_USUARIO: Final = 480
+LIMITE_SONDEO_TOTAL: Final = 1200
 
 MENSAJE_FRECUENCIA: Final = (
     "Demasiadas solicitudes en poco tiempo. Espere unos segundos y vuelva a intentarlo."
@@ -91,7 +108,7 @@ class LimitadorSolicitudes:
         self._max_claves = max_claves
         self._cerrojo = threading.Lock()
         self._registros: OrderedDict[_Clave, _Registro] = OrderedDict()
-        # Último aviso de rechazo global por ámbito. Solo hay dos ámbitos: tamaño acotado.
+        # Último aviso de rechazo global por ámbito. Hay cuatro ámbitos fijos: tamaño acotado.
         self._avisos_globales: dict[str, datetime] = {}
 
     def admitir(

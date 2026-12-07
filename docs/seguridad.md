@@ -37,12 +37,32 @@ Estos límites vienen del documento maestro y no se relajan:
   los 30 s de cierre de la interfaz, el bloqueo se libera antes de que ese trabajo cierre su conexión
   (ver `docs/MANTENIMIENTO.md`, «Límites de este bloqueo»). En Windows el bloqueo usa
   `msvcrt.locking`, que solo se comprueba en Windows.
-- **Límites de frecuencia (AUT-016 y AUT-017).** El inicio de sesión admite 10 intentos por nombre y
-  60 en total por minuto. Las peticiones de la interfaz admiten 60 por usuario y 600 en total. Los
-  sondeos automáticos de pruebas no renuevan la sesión y solo cuentan en el total. Los rechazos
-  quedan en `security.rate_limited`: por usuario, solo para cuentas existentes, y los globales con
-  usuario nulo. Cada ventana registra como mucho un rechazo por usuario o ámbito, así que la
-  auditoría no crece con cada intento. El estado vive en memoria del proceso.
+- **Límites de frecuencia (AUT-016 y AUT-017).** Cuatro ámbitos independientes, cada uno con su
+  propio total por minuto:
+  - Inicio de sesión: 10 intentos por nombre y 60 en total (aprobado).
+  - Peticiones autenticadas de la interfaz: 60 por usuario y 600 en total (aprobado).
+  - Peticiones anónimas, sin sesión válida: 30 en total (aprobado tras medir: una carga de la
+    pantalla de acceso hace una petición).
+  - Sondeos de progreso: 480 por usuario y 1200 en total (aprobado tras medir en Chromium: una vista
+    de ejecución hace unas 118 peticiones/min y una interactiva unas 84/min). Capacidad real: 480
+    cubre cuatro vistas de ejecución de una cuenta; 1200 cubre unas diez vistas de ejecución a la vez
+    en el proceso. Con cinco vistas de ejecución en una cuenta, la quinta recibe 429 y el cliente
+    espera `Retry-After`: el progreso se retrasa, no se pierde.
+    No consumen las cuotas de peticiones autenticadas ni anónimas, ni al revés. Los sondeos no
+    renuevan la sesión. Las operaciones de un trabajo sí la renuevan hoy, porque se validan con el
+    token de la sesión; eliminarlo está pendiente del rediseño de continuidad.
+  Ante un 429 el cliente espera `Retry-After` (entre 1 y 60 s) y reintenta como máximo cinco veces
+  seguidas; después se detiene y ofrece reanudar a mano. Ante un 401 el sondeo se detiene sin
+  reintentar. AUT-017 toma su umbral de `LIMITE_INICIO_TOTAL`, la constante del código; no hay una
+  segunda configuración. Los rechazos quedan en `security.rate_limited`, con el ámbito en `scope`:
+  por usuario, solo para cuentas existentes, y los globales con usuario nulo. Cada ventana registra
+  como mucho un rechazo por usuario o ámbito, así que la auditoría no crece con cada intento. El
+  estado vive en memoria del proceso.
+- **Trabajos en curso.** Cada trabajo pertenece a la cuenta que lo inició. `GET
+  /api/pruebas/trabajos/activos` lista solo los de la cuenta que consulta, y la vista de pruebas
+  retoma el más reciente al cargarse. Hueco conocido: cada operación de un trabajo revalida el token
+  de la sesión, así que si la sesión se revoca (cierre de sesión), el trabajo falla. Que un trabajo
+  siga tras caducar la sesión exige cambiar esa validación; está pendiente de decisión de seguridad.
 - **Lista de contraseñas comunes.** Se rechazan las entradas de una lista local
   (`security/contrasenas_comunes.py`) tras `strip().lower()`. Es provisional y cubre patrones
   genéricos. No sustituye a una comprobación contra listas filtradas, no detecta variantes que no

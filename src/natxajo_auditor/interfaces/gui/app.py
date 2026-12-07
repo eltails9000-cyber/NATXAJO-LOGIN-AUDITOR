@@ -39,10 +39,15 @@ from natxajo_auditor.core.exceptions import (
     SessionError,
 )
 from natxajo_auditor.core.limites import (
+    AMBITO_ANONIMO,
     AMBITO_INICIO,
     AMBITO_PETICIONES,
+    AMBITO_SONDEOS,
+    LIMITE_ANONIMO_TOTAL,
     LIMITE_INICIO_TOTAL,
     LIMITE_INICIO_USUARIO,
+    LIMITE_SONDEO_TOTAL,
+    LIMITE_SONDEO_USUARIO,
     LIMITE_TOTAL,
     LIMITE_USUARIO,
     MENSAJE_FRECUENCIA,
@@ -261,6 +266,7 @@ class GuiApp:
                 )
             ),
             ("GET", "/api/pruebas/trabajo"): Route(self._job_state),
+            ("GET", "/api/pruebas/trabajos/activos"): Route(self._jobs_active),
             ("POST", "/api/pruebas/trabajo/cancelar"): Route(self._job_cancel),
             ("POST", "/api/pruebas/trabajo/decidir"): Route(self._job_decide),
             ("POST", "/api/acciones/pruebas/interactiva/iniciar"): Route(self._interactive_start),
@@ -338,9 +344,11 @@ class GuiApp:
     ) -> Response | None:
         """Aplica los límites de frecuencia (AUT-016 y AUT-017). Devuelve 429, o None si admite.
 
-        El inicio de sesión se cuenta por nombre de usuario y en total. El resto de la API se cuenta
-        por usuario ya identificado y en total. Los sondeos de SONDEOS quedan fuera de la cuota
-        individual pero siempre cuentan en el total. Sin sesión solo cuenta el total.
+        Cuatro ámbitos independientes, cada uno con su propio total:
+        - Inicio de sesión: por nombre de usuario y en total.
+        - Anónimo: peticiones sin sesión válida, solo en total.
+        - Autenticado: peticiones de la API por usuario y en total.
+        - Sondeos (SONDEOS): consultas de progreso por usuario y en total. No consumen los otros.
         """
         if request.method == "POST" and path == "/api/sesion/entrar":
             usuario = ctx.params.get("usuario")
@@ -357,14 +365,30 @@ class GuiApp:
             )
         else:
             nombre = None
-            if web.token is not None and (request.method, path) not in SONDEOS:
+            if web.token is not None:
                 nombre = self._kernel.security.sessions.usuario_de(web.token)
-            rechazo = self._limitador.admitir(
-                AMBITO_PETICIONES,
-                nombre,
-                por_usuario=LIMITE_USUARIO if nombre is not None else None,
-                total=LIMITE_TOTAL,
-            )
+            if nombre is None:
+                # Sin sesión válida no hay identidad que contar: solo el total anónimo.
+                rechazo = self._limitador.admitir(
+                    AMBITO_ANONIMO,
+                    None,
+                    por_usuario=None,
+                    total=LIMITE_ANONIMO_TOTAL,
+                )
+            elif (request.method, path) in SONDEOS:
+                rechazo = self._limitador.admitir(
+                    AMBITO_SONDEOS,
+                    nombre,
+                    por_usuario=LIMITE_SONDEO_USUARIO,
+                    total=LIMITE_SONDEO_TOTAL,
+                )
+            else:
+                rechazo = self._limitador.admitir(
+                    AMBITO_PETICIONES,
+                    nombre,
+                    por_usuario=LIMITE_USUARIO,
+                    total=LIMITE_TOTAL,
+                )
         if rechazo is None:
             return None
         # Solo se audita el primer rechazo de cada ventana, por usuario o global. Por usuario, solo
@@ -673,6 +697,11 @@ class GuiApp:
         if estado is None:
             raise GuiError(404, "no_encontrado", "No hay ninguna ejecución con ese identificador")
         return estado
+
+    def _jobs_active(self, ctx: Context) -> dict[str, object]:
+        # Solo los trabajos en curso de la cuenta que consulta. Lo usa la vista al volver a entrar.
+        usuario = self._reads.viewer(ctx.token()).username
+        return {"trabajos": self._trabajos.activos(usuario)}
 
     def _job_decide(self, ctx: Context) -> dict[str, object]:
         reject_unknown(ctx.params, frozenset({"trabajo", "accion"}))

@@ -407,6 +407,22 @@ def test_un_trabajo_solo_lo_consulta_y_cancela_su_cuenta(
     assert final["estado"] == "completado"
 
 
+def test_los_trabajos_activos_solo_se_listan_a_su_cuenta(
+    app: GuiApp, admin: ClienteGui, cuentas: None
+) -> None:
+    with LaboratorioHttp(Escenario(retardo_s=0.5)) as lab:
+        assert registrar_objetivo(admin, lab.origen).estado == 200
+        trabajo = ejecutar(admin, plan(lab.origen)).datos["trabajo"]
+        propios = admin.pedir("GET", "/api/pruebas/trabajos/activos")
+        ajeno = entrar(app, "admin_segundo")
+        otros = ajeno.pedir("GET", "/api/pruebas/trabajos/activos")
+        assert propios.estado == 200
+        assert [t["id"] for t in propios.datos["trabajos"]] == [trabajo]
+        assert otros.estado == 200
+        assert otros.datos == {"trabajos": []}
+        esperar(admin, trabajo)
+
+
 # ----- Validación de entradas -------------------------------------------------------------------
 
 
