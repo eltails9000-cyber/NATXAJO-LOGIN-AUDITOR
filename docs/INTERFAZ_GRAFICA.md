@@ -22,8 +22,8 @@ Consecuencias que conviene conocer:
 
 - No es una ventana nativa: necesita un navegador y la pestaña debe seguir abierta mientras
   trabaja.
-- El servidor atiende una petición cada vez. Es obligatorio: la conexión SQLite del núcleo solo
-  puede usarse desde el hilo que la creó. Para un único operador local no supone un límite
+- El servidor atiende una petición cada vez, en un único hilo. Cada hilo de un trabajo usa su propia
+  conexión SQLite. Para un único operador local no supone un límite
   práctico.
 - Todo el tráfico queda dentro de la máquina. No hay acceso desde otros equipos.
 

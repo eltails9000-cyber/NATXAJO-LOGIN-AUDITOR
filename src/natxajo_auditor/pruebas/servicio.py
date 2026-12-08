@@ -947,6 +947,7 @@ class PruebasService:
                         cancelacion=cancelacion_activa,
                         sumidero=sumidero,
                         revalidar=self._revalidador(token),
+                        cerrar_conexion_del_hilo=self._db.cerrar_conexion_del_hilo,
                     )
                     if procedimiento:
                         primera = seleccion[0]

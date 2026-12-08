@@ -42,6 +42,7 @@ from natxajo_auditor.security.authorization import Authorizer
 from natxajo_auditor.security.sessions import Session, SessionStore
 from natxajo_auditor.security.tenancy import Actor, may_act_on
 from natxajo_auditor.storage.audit import AuditLog
+from natxajo_auditor.storage.database import Database
 
 T = TypeVar("T")
 LOG = logging.getLogger(__name__)
@@ -92,11 +93,13 @@ class OperationGuard:
         authorizer: Authorizer,
         audit: AuditLog,
         accounts: AccountStore,
+        database: Database,
     ) -> None:
         self._sessions = sessions
         self._authorizer = authorizer
         self._audit = audit
         self._accounts = accounts
+        self._database = database
 
     def actor_for(self, token: str) -> Actor:
         """Actor de una sesión válida. La empresa sale de la cuenta."""
@@ -244,26 +247,54 @@ class OperationGuard:
         """Revalida una credencial de trabajo con las reglas de `run`, sin usar la sesión.
 
         Usa la empresa y los permisos actuales de la cuenta, no los del momento de emitir la credencial.
-        Una denegación queda auditada con la cuenta del trabajo.
+        Todas las comprobaciones leen un único estado confirmado. La denegación se audita fuera de esa
+        lectura, con la cuenta del trabajo. Si la auditoría falla, se lanza igualmente el mismo
+        AuthorizationError: el fallo queda en el log y anotado en la excepción, sin afirmar que la
+        denegación quedó registrada.
         """
         actor = Actor(username=credencial.cuenta, company_id=credencial.empresa, session_id=None)
         try:
-            cuenta = self._cuenta_habilitada(credencial)
-            actor = Actor(username=cuenta.username, company_id=cuenta.company_id, session_id=None)
-            if permission not in credencial.permisos:
-                raise AuthorizationError(
-                    f"la credencial del trabajo no incluye el permiso: {permission}"
+            with self._database.lectura():
+                cuenta = self._cuenta_habilitada(credencial)
+                actor = Actor(
+                    username=cuenta.username, company_id=cuenta.company_id, session_id=None
                 )
-            self._authorizer.require(actor.username, permission)
-            if not _may_run_in(actor, company_id):
-                raise AuthorizationError(SCOPE_DENIED)
-            if permission in CRITICAL_PERMISSIONS and not confirmed:
-                raise AuthorizationError("operación crítica: se requiere confirmación")
+                if permission not in credencial.permisos:
+                    raise AuthorizationError(
+                        f"la credencial del trabajo no incluye el permiso: {permission}"
+                    )
+                self._authorizer.require(actor.username, permission)
+                if not _may_run_in(actor, company_id):
+                    raise AuthorizationError(SCOPE_DENIED)
+                if permission in CRITICAL_PERMISSIONS and not confirmed:
+                    raise AuthorizationError("operación crítica: se requiere confirmación")
         except AuthorizationError as exc:
-            self._record_denied(actor, permission, str(exc), company_id)
-            _mark(exc)
+            self._registrar_denegacion(actor, permission, str(exc), company_id, exc)
             raise
         return actor
+
+    def _registrar_denegacion(
+        self,
+        actor: Actor,
+        permission: str,
+        reason: str,
+        target: str | None,
+        error: AuthorizationError,
+    ) -> None:
+        """Audita una denegación. Si la auditoría falla, la excepción de autorización no cambia."""
+        try:
+            self._record_denied(actor, permission, reason, target)
+        except Exception as fallo:
+            # El motivo de la denegación se conserva siempre: la excepción original sigue siendo la que se lanza.
+            LOG.exception(
+                "Denegación NO registrada en la auditoría: permiso %s, cuenta %s, motivo: %s",
+                permission,
+                actor.username,
+                reason,
+            )
+            error.add_note(f"La denegación no quedó registrada en la auditoría: {fallo}")
+            return
+        _mark(error)
 
     def _authorize(
         self,
