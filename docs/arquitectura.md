@@ -9,6 +9,9 @@ interfaces  ──►  kernel  ──►  security, configuration, storage, vers
 
 - `core` no depende de nada del proyecto. Contiene excepciones y utilidades.
 - `storage` y `configuration` no conocen el núcleo ni la terminal.
+- `storage/database.py` da a cada hilo su propia conexión SQLite, que solo ese hilo usa y cierra. Ninguna
+  conexión se comparte entre hilos y no se usa `check_same_thread=False`. El estado de cada transacción y
+  sus callbacks `after_commit` también es propio de cada hilo.
 - `versioning` usa `storage` (base de datos y auditoría) y `core`.
 - `security` usa `storage` y `core`. El actor de cada operación sale de la base de datos, nunca de la
   entrada del usuario.

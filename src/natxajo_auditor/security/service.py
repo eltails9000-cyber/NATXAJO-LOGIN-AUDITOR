@@ -41,7 +41,7 @@ class SecurityService:
         self.grants = GrantStore(database, audit, clock)
         self.sessions = SessionStore(database, audit, clock)
         self.authorizer = Authorizer(database, self.roles, self.grants)
-        self.guard = OperationGuard(self.sessions, self.authorizer, audit, self.accounts)
+        self.guard = OperationGuard(self.sessions, self.authorizer, audit, self.accounts, database)
         self.installer = Installer(database, audit, clock, password_iterations, self.accounts)
         self.roles.ensure_builtins()
 

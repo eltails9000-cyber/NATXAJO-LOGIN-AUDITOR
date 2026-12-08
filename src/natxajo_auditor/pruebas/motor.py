@@ -81,6 +81,9 @@ class Contexto:
     # Revalida la autoridad del trabajo antes de cada petición. Lanza AuthorizationError si ya no vale: esa
     # excepción no se convierte en un resultado del caso, así que la ejecución se detiene. None sin trabajo.
     revalidar: Callable[[], None] | None = None
+    # Cierra la conexión a la base de datos que el hilo que llama abrió. Lo llama cada hilo del grupo al
+    # terminar un caso, porque SQLite no permite cerrar una conexión desde otro hilo. None sin base.
+    cerrar_conexion_del_hilo: Callable[[], None] | None = None
 
     def reservar(self) -> None:
         """Comprueba la cancelación, revalida la autoridad y reserva una solicitud del presupuesto."""
@@ -155,10 +158,26 @@ def ejecutar_casos(casos: Sequence[Caso], contexto: Contexto) -> list[ResultadoC
             anotar(contexto, resultados, _caso(caso, contexto))
     else:
         with ThreadPoolExecutor(max_workers=contexto.limites.concurrencia) as grupo:
-            pendientes = [grupo.submit(_caso, caso, contexto) for caso in casos]
-            for pendiente in pendientes:
-                anotar(contexto, resultados, pendiente.result())
+            pendientes = [grupo.submit(_caso_en_hilo, caso, contexto) for caso in casos]
+            try:
+                for pendiente in pendientes:
+                    anotar(contexto, resultados, pendiente.result())
+            except BaseException:
+                # Los casos que no han empezado se cancelan. Los que están en curso terminan su petición
+                # y se detienen en la siguiente revalidación. No se usa la cancelación del operador:
+                # cambiaría el motivo con el que se cierra la ejecución.
+                grupo.shutdown(wait=False, cancel_futures=True)
+                raise
     return numerar(resultados)
+
+
+def _caso_en_hilo(caso: Caso, contexto: Contexto) -> ResultadoCaso:
+    """Ejecuta un caso en un hilo del grupo y cierra al terminar la conexión que ese hilo abrió."""
+    try:
+        return _caso(caso, contexto)
+    finally:
+        if contexto.cerrar_conexion_del_hilo is not None:
+            contexto.cerrar_conexion_del_hilo()
 
 
 def numerar(resultados: Sequence[ResultadoCaso]) -> list[ResultadoCaso]:

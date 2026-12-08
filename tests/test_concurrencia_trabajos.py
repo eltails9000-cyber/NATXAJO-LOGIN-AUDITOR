@@ -1,15 +1,19 @@
-"""Trabajos con concurrencia configurada por encima de 1: mitigación temporal del hallazgo 1 de
-docs/MEDICION_DURACION_TRABAJOS.md.
+"""Trabajos con concurrencia configurada por encima de 1 (corrección del hallazgo 1 de
+docs/MEDICION_DURACION_TRABAJOS.md).
 
-Por la interfaz, un trabajo con credencial envía una petición cada vez aunque el límite guardado sea 4.
-Estas pruebas comprueban que no hay acceso SQLite desde varios hilos y que la continuidad, la revalidación
-de cada petición, la revocación y el aislamiento entre cuentas siguen igual. Las cuentas y contraseñas son
-sintéticas y el servidor es el de laboratorio en 127.0.0.1.
+Un trabajo con credencial de continuidad envía sus peticiones en paralelo, hasta el límite configurado. Cada
+petición revalida la credencial con la conexión SQLite de su propio hilo. Estas pruebas comprueban la
+concurrencia real sin errores SQLite, la revalidación de cada petición, la revocación, el aislamiento entre
+cuentas, la limpieza de transacciones e hilos al terminar y la auditoría de una denegación cuando la
+auditoría falla. Las cuentas y contraseñas son sintéticas y el servidor es el de laboratorio en 127.0.0.1.
 """
 
 from __future__ import annotations
 
 import json
+import logging
+import sqlite3
+import threading
 import time
 from collections.abc import Callable, Iterator
 from datetime import timedelta
@@ -24,6 +28,7 @@ from natxajo_auditor.kernel.composition import DATABASE
 from natxajo_auditor.kernel.context import RuntimeContext
 from natxajo_auditor.kernel.kernel import Kernel
 from natxajo_auditor.security.guard import OperationGuard
+from natxajo_auditor.storage.audit import AuditLog
 from tests.conftest import ADMIN_PASSWORD, ADMIN_USER
 from tests.gui_cliente import PORT, ClienteGui
 from tests.laboratorio_http import Escenario, LaboratorioHttp
@@ -36,8 +41,7 @@ PETICIONES_VALIDATION = 12
 
 @pytest.fixture
 def plataforma(arrancar: Callable[..., Kernel]) -> Kernel:
-    # Límite guardado en 4: el de la configuración del usuario. La prueba comprueba que la concurrencia
-    # efectiva de un trabajo con credencial sigue siendo 1.
+    # Límite guardado en 4: la concurrencia efectiva del trabajo con credencial también es 4.
     return arrancar(concurrencia=4)
 
 
@@ -139,8 +143,24 @@ def _esperar_ejecucion_terminada(kernel: Kernel) -> str:
         time.sleep(0.05)
 
 
+def _sin_transaccion_abierta(kernel: Kernel) -> None:
+    """Ninguna transacción retiene la base: una transacción nueva entra sin esperar."""
+    otra = sqlite3.connect(kernel.services.fetch(DATABASE).path, timeout=0, isolation_level=None)
+    try:
+        otra.execute("BEGIN IMMEDIATE")
+        otra.execute("ROLLBACK")
+    finally:
+        otra.close()
+
+
+def _hilos_del_grupo() -> list[str]:
+    return [
+        hilo.name for hilo in threading.enumerate() if hilo.name.startswith("ThreadPoolExecutor")
+    ]
+
+
 def test_concurrencia_4_completa_el_trabajo_sin_errores_sqlite(
-    admin: ClienteGui, context: RuntimeContext
+    admin: ClienteGui, plataforma: Kernel, context: RuntimeContext
 ) -> None:
     with LaboratorioHttp(Escenario(retardo_s=0.2)) as lab:
         registrar_objetivo(admin, lab.origen)
@@ -151,13 +171,16 @@ def test_concurrencia_4_completa_el_trabajo_sin_errores_sqlite(
     assert final["error"] is None
     assert [r["resultado"] for r in final["resultado"]["resultados"]] == ["PASS"] * 6
     assert peticiones == PETICIONES_VALIDATION
-    # Una petición cada vez: el trabajo con credencial no usa los hilos de concurrencia.
-    assert simultaneas == 1
+    # Concurrencia real: el laboratorio ha visto más de una petición a la vez, sin superar la configurada.
+    assert 1 < simultaneas <= 4
     # La configuración guardada no cambia: sigue en 4.
     guardado = json.loads(
         (context.config_dir / "pruebas" / "limites.json").read_text(encoding="utf-8")
     )
     assert guardado["concurrencia"] == 4
+    # Al terminar no queda ningún hilo del grupo ni ninguna transacción abierta.
+    assert _hilos_del_grupo() == []
+    _sin_transaccion_abierta(plataforma)
 
 
 def test_cada_peticion_del_trabajo_revalida_la_credencial(
@@ -234,8 +257,7 @@ def test_otra_cuenta_no_consulta_ni_controla_el_trabajo(
 
 
 def test_la_ejecucion_con_sesion_conserva_la_concurrencia_configurada(plataforma: Kernel) -> None:
-    # La mitigación solo afecta a los trabajos con credencial. Una ejecución directa con sesión sigue
-    # usando la concurrencia configurada.
+    # Una ejecución directa con sesión usa la concurrencia configurada, igual que el trabajo con credencial.
     token = plataforma.security.login(ADMIN_USER, ADMIN_PASSWORD)
     plataforma.security.reauthenticate(token, ADMIN_PASSWORD)
     with LaboratorioHttp(Escenario(retardo_s=0.5)) as lab:
@@ -252,3 +274,50 @@ def test_la_ejecucion_con_sesion_conserva_la_concurrencia_configurada(plataforma
 
     assert ejecucion["estado"] == "completada"
     assert 2 <= simultaneas <= 4
+
+
+def test_auditoria_fallida_conserva_la_denegacion_y_detiene_el_trabajo(
+    app: GuiApp,
+    plataforma: Kernel,
+    admin: ClienteGui,
+    cuentas: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    original = AuditLog.record
+
+    def auditoria_que_falla(
+        self: AuditLog, event_type: str, payload: Any, connection: Any = None, **kwargs: Any
+    ) -> None:
+        if event_type == "operation.denied":
+            raise sqlite3.OperationalError("database is locked")
+        original(self, event_type, payload, connection, **kwargs)
+
+    monkeypatch.setattr(AuditLog, "record", auditoria_que_falla)
+    caplog.set_level(logging.ERROR)
+    with LaboratorioHttp(Escenario(retardo_s=1.0)) as lab:
+        registrar_objetivo(admin, lab.origen)
+        otro = entrar(app, "admin_segundo")
+        reautenticar(otro)
+        trabajo = ejecutar_validation(otro, lab.origen)
+        esperar(otro, trabajo, lambda estado: estado["run_id"] is not None)
+        plataforma.security.accounts.set_roles("admin_segundo", ["auditor"])
+        final = esperar(otro, trabajo)
+        peticiones = lab.peticiones
+
+    # El motivo de parada sigue siendo la autorización, no el fallo de la auditoría.
+    assert final["estado"] == "fallido"
+    assert "sin permiso" in final["error"]
+    assert peticiones < PETICIONES_VALIDATION
+    # El fallo de la auditoría queda registrado a nivel ERROR.
+    assert any(
+        registro.levelno == logging.ERROR and "NO registrada" in registro.getMessage()
+        for registro in caplog.records
+    )
+    # No se afirma una denegación auditada que no existe en la base.
+    registradas = plataforma.services.fetch(DATABASE).fetchall(
+        "SELECT COUNT(*) FROM event_outbox WHERE name = 'operation.denied' AND payload LIKE ?",
+        ("%admin_segundo%",),
+    )
+    assert registradas == [(0,)]
+    _sin_transaccion_abierta(plataforma)

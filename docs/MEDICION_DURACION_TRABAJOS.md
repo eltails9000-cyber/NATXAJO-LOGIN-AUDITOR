@@ -7,7 +7,7 @@ Estado: medición de laboratorio completada. Código medido: commit `098aab6`, r
 - **Con los datos disponibles, 120 minutos son suficientes para los trabajos que la interfaz gráfica puede lanzar.** El peor caso derivado es de unos 23 minutos, con margen de más de cinco veces. Ese peor caso supone que cada petición agota el timeout máximo (30 s) y que la pausa es la máxima permitida (5 s).
 - **No hay datos suficientes para afirmar que el límite sea adecuado frente a objetivos reales.** Todas las latencias medidas son de bucle local. No se ha medido el perfil con MFA en todos sus casos, ni TLS, ni la escala con campos personalizados.
 - **No se recomienda aumentar el límite.** No hay evidencia que lo justifique.
-- **Defecto introducido por `098aab6`, mitigado temporalmente:** los trabajos con concurrencia mayor que 1 fallaban en su primera petición (ver «Hallazgos»). Ahora los trabajos con credencial envían una petición cada vez. La corrección definitiva, una conexión de lectura por hilo, sigue pendiente de diseño aprobado. Con la concurrencia por defecto (1) nunca afectó.
+- **Defecto introducido por `098aab6`, corregido:** los trabajos con concurrencia mayor que 1 fallaban en su primera petición (ver «Hallazgos»). La mitigación temporal (`cc00e03`) limitó a 1 la concurrencia de los trabajos con credencial. La corrección definitiva da a cada hilo su propia conexión a la base y retira esa mitigación. Con la concurrencia por defecto (1) nunca afectó. La duración de los trabajos no se ha vuelto a medir con concurrencia mayor que 1.
 - **El límite no es una cota dura frente a un servidor que gotea.** Se comprueba entre peticiones, y `timeout_s` no acota el tiempo total de una petición.
 
 Comprobado en todas las ejecuciones completadas: los trabajos no renuevan la sesión, la revalidación de permisos actúa en cada petición, y el vencimiento absoluto se aplica en 7200 s.
@@ -28,7 +28,7 @@ Es una regresión de mi commit de continuidad. Lo he comprobado con una prueba A
 - **Por qué no lo detectaron las pruebas:** el test de concurrencia (`test_concurrencia_limitada_y_resultados_en_orden`) ejecuta el servicio directamente, sin credencial de trabajo. No hay ninguna prueba por la interfaz con concurrencia mayor que 1. Con el mismo servicio directo y `concurrencia = 4` la suite completa correctamente.
 - **Alcance:** la concurrencia por defecto (1) no se ve afectada. Están afectadas las configuraciones con concurrencia mayor que 1, probadas con 4. Con 2 y 3 no se ha probado por la ruta de trabajos.
 
-Mitigación temporal aplicada (fase 1): los trabajos con credencial usan concurrencia efectiva 1, sin cambiar la configuración guardada. Corrección definitiva, opción (b), pendiente de diseño aprobado. Opciones consideradas:
+Mitigación temporal aplicada (fase 1, `cc00e03`): los trabajos con credencial usaron concurrencia efectiva 1, sin cambiar la configuración guardada. Corrección definitiva (fase 2): opción (b), implementada tras aprobar su diseño. Opciones consideradas:
 
 - **a.** Revalidar en el hilo del trabajo y no en los hilos de concurrencia.
 - **b.** Dar a cada hilo su propia conexión de lectura a la base.
@@ -153,7 +153,7 @@ En las 6 ejecuciones de vencimiento, las validaciones de sesión durante el trab
 
 ## Peor caso y margen
 
-Supuestos: concurrencia 1 (la única que funciona por la ruta de trabajos, ver hallazgo 1), pausa de 5 s, y cada petición agotando el timeout de 30 s. Sin goteo.
+Supuestos: concurrencia 1 (medición hecha antes de la corrección del hallazgo 1), pausa de 5 s, y cada petición agotando el timeout de 30 s. Sin goteo.
 
 | Caso | Peticiones | Duración máxima derivada | Frente a 120 min |
 |---|---|---|---|
@@ -171,7 +171,7 @@ El caso de 50 cuentas se ha confirmado a nivel de servicio (100 casos, 200 petic
 
 1. **Latencia de bucle local.** Los tiempos de red reales no están medidos. El modelo es lineal en lo observado, pero la latencia de un objetivo real no se conoce.
 2. **Muestras pequeñas en algunos grupos.** Sensibilidad con n = 5 y escala con n = 3. Las suites tienen n = 100, pero con un único perfil de laboratorio. Su variabilidad (desviación de milisegundos) refleja el bucle local, no la red.
-3. **Concurrencia no medida por la ruta de trabajos.** Está abierto el defecto del hallazgo 1, así que el efecto de la concurrencia sobre la duración no se ha medido.
+3. **Concurrencia no medida por la ruta de trabajos.** La medición se hizo con concurrencia 1, antes de la corrección del hallazgo 1. El efecto de la concurrencia 4 sobre la duración no se ha medido.
 4. **Perfiles incompletos.** Un solo caso por procedimiento. TLS no medido. Formulario MFA medido solo como procedimiento, no con todas sus suites.
 5. **Escala por campos personalizados no medida.** El conteo de peticiones sale de un perfil de laboratorio con 2 peticiones por caso en el formulario de login.
 6. **Goteo.** El límite no acota las peticiones en vuelo. La duración máxima de una petición no está acotada por `timeout_s`. Reproducido, no cuantificado para un ataque o un servidor real.

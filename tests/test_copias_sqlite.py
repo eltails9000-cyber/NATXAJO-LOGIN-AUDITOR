@@ -66,12 +66,15 @@ def test_una_copia_de_la_base_fallida_no_deja_archivo(
     base.open()
 
     class _ConexionQueFalla:
+        in_transaction = False
+
         def backup(self, destino: sqlite3.Connection) -> None:
             destino.execute("CREATE TABLE parcial (valor TEXT)")
             raise sqlite3.OperationalError("fallo simulado")
 
     destino = tmp_path / "previa.db"
-    monkeypatch.setattr(base, "_connection", _ConexionQueFalla())
+    # La conexión es propia del hilo: se sustituye la del hilo de esta prueba.
+    monkeypatch.setattr(base._estado, "conexion", _ConexionQueFalla())
     try:
         with pytest.raises(StorageError, match="No se pudo copiar la base de datos"):
             base.snapshot(destino)

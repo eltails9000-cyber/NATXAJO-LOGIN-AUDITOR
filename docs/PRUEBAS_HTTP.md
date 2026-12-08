@@ -196,7 +196,7 @@ Las suites de siempre (`validation`, `format`, `credentials`, `synthetic-account
 |---|---|---|---|---|
 | `max_solicitudes` | 100 | 1 | 500 | Peticiones por ejecución (incluye las GET de token) |
 | `max_cuentas` | 10 | 1 | 50 | Cuentas sintéticas por ejecución |
-| `concurrencia` | 1 | 1 | 4 | Peticiones simultáneas. Los trabajos con credencial de continuidad usan 1 (mitigación temporal, ver `docs/seguridad.md`) |
+| `concurrencia` | 1 | 1 | 4 | Peticiones simultáneas. También aplica a los trabajos con credencial de continuidad, cada hilo con su propia conexión a la base (ver `docs/seguridad.md`) |
 | `pausa_ms` | 0 | 0 | 5000 | Pausa antes de cada envío |
 | `timeout_s` | 5 | 0.5 | 30 | Tiempo máximo por petición |
 | `max_intentos` | 6 | 1 | 10 | Intentos del procedimiento de límite de frecuencia |
@@ -290,9 +290,9 @@ o confirmación denegada; `4` error técnico, ejecución cancelada o interrupci�
 ## Control de la ejecución
 
 - **Presupuesto**: al agotarse, los casos restantes quedan `SKIPPED` con su motivo.
-- **Concurrencia y pausas**: aplicadas por el motor antes de cada petición. Mitigación temporal: un trabajo
-  con credencial de continuidad envía una petición cada vez, aunque `concurrencia` sea mayor; las ejecuciones
-  con sesión no cambian.
+- **Concurrencia y pausas**: aplicadas por el motor antes de cada petición. Los trabajos con credencial de
+  continuidad usan la concurrencia configurada; cada hilo del grupo cierra su conexión a la base al terminar
+  cada caso.
 - **Cancelación**: durante una ejecución, Ctrl+C solo solicita la cancelación. El motor no envía más
   peticiones, una pausa en curso termina de inmediato y la ejecución se cierra como `cancelada` con los
   resultados ya evaluados. Una petición en curso termina o expira según `timeout_s`. Ctrl+C no fuerza
