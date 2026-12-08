@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -162,7 +163,9 @@ class EventOutbox:
         self._clock = clock
         self._max_attempts = max_attempts
         self._consumers: dict[str, Consumer] = {}
-        self._dispatching = False
+        # Como mucho un hilo despacha a la vez. El aviso indica que hay eventos nuevos por entregar.
+        self._cerrojo_despacho = threading.Lock()
+        self._trabajo_pendiente = threading.Event()
 
     def register(self, consumer: Consumer) -> None:
         if consumer.name in self._consumers:
@@ -199,14 +202,26 @@ class EventOutbox:
         self.dispatch_pending()
 
     def dispatch_pending(self) -> DispatchReport:
-        """Entrega los eventos pendientes. Es seguro llamarla varias veces."""
-        if self._dispatching:
-            return DispatchReport()
-        self._dispatching = True
-        try:
-            return self._dispatch()
-        finally:
-            self._dispatching = False
+        """Entrega los eventos pendientes. Es seguro llamarla varias veces y desde varios hilos.
+
+        El aviso se activa antes de intentar el cerrojo. Quien tiene el cerrojo lo comprueba al
+        terminar su pasada y, después de soltarlo, vuelve a comprobarlo: así un evento confirmado
+        mientras otro hilo despacha no queda sin entregar.
+        """
+        total = DispatchReport()
+        self._trabajo_pendiente.set()
+        while True:
+            if not self._cerrojo_despacho.acquire(blocking=False):
+                return total  # el titular del cerrojo verá el aviso antes de soltarlo
+            try:
+                while self._trabajo_pendiente.is_set():
+                    self._trabajo_pendiente.clear()
+                    total = _sumar(total, self._dispatch())
+            finally:
+                self._cerrojo_despacho.release()
+            # Un evento confirmado entre la última comprobación y la liberación se ve aquí.
+            if not self._trabajo_pendiente.is_set():
+                return total
 
     def pending_count(self) -> int:
         rows = self._database.fetchall(
@@ -271,6 +286,7 @@ class EventOutbox:
             "FROM event_outbox WHERE status = ? ORDER BY seq LIMIT ?",
             (PENDING, DISPATCH_BATCH),
         )
+        bloqueado = False
         for row in rows:
             event = _to_event(row)
             failure = self._deliver(event)
@@ -281,12 +297,20 @@ class EventOutbox:
                 )
                 delivered += 1
                 continue
+            estado = self._record_failure(event.event_id, failure)
+            if estado is None:
+                # Otro despachador ya entregó o cerró el evento: no hay fallo que contar.
+                continue
             failed += 1
-            if self._record_failure(event.event_id, failure) == DEAD:
+            if estado == DEAD:
                 dead += 1
                 continue
             # Pendiente: se corta la entrega para no adelantar eventos posteriores.
+            bloqueado = True
             break
+        if not bloqueado and len(rows) == DISPATCH_BATCH:
+            # Quedan más pendientes que este lote: otra pasada dentro de este mismo despacho.
+            self._trabajo_pendiente.set()
         return DispatchReport(delivered=delivered, failed=failed, dead=dead)
 
     def _deliver(self, event: Event) -> tuple[str, Exception] | None:
@@ -319,19 +343,35 @@ class EventOutbox:
         )
         return bool(rows)
 
-    def _record_failure(self, event_id: str, failure: tuple[str, Exception]) -> str:
+    def _record_failure(self, event_id: str, failure: tuple[str, Exception]) -> str | None:
+        """Anota un fallo de entrega y devuelve el nuevo estado del evento.
+
+        Lectura y escritura van en una misma transacción de escritura: dos despachadores, de esta
+        instancia o de otra, no pierden incrementos. Si el evento ya no está pendiente (lo entregó
+        o lo cerró otro despachador), no se modifica y se devuelve None.
+        """
         consumer, exc = failure
         message = f"{consumer}: {type(exc).__name__}: {str(exc)[:MAX_ERROR_LENGTH]}"
-        rows = self._database.fetchall(
-            "SELECT attempts FROM event_outbox WHERE event_id = ?", (event_id,)
-        )
-        attempts = int(rows[0][0]) + 1
-        status = DEAD if attempts >= self._max_attempts else PENDING
-        self._database.execute(
-            "UPDATE event_outbox SET attempts = ?, last_error = ?, status = ? WHERE event_id = ?",
-            (attempts, message, status, event_id),
-        )
-        return status
+        with self._database.transaction() as connection:
+            rows = connection.execute(
+                "SELECT attempts, status FROM event_outbox WHERE event_id = ?", (event_id,)
+            ).fetchall()
+            if not rows or rows[0][1] != PENDING:
+                return None
+            attempts = int(rows[0][0]) + 1
+            status = DEAD if attempts >= self._max_attempts else PENDING
+            connection.execute(
+                "UPDATE event_outbox SET attempts = ?, last_error = ?, status = ? "
+                "WHERE event_id = ?",
+                (attempts, message, status, event_id),
+            )
+            return status
+
+
+def _sumar(a: DispatchReport, b: DispatchReport) -> DispatchReport:
+    return DispatchReport(
+        delivered=a.delivered + b.delivered, failed=a.failed + b.failed, dead=a.dead + b.dead
+    )
 
 
 def _run_consumer(consumer: Consumer, event: Event, connection: sqlite3.Connection) -> None:
