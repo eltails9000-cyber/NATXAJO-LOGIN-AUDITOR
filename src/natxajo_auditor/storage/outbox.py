@@ -6,35 +6,50 @@ Ciclo de vida de un evento:
 2. Tras confirmar la transacción se entrega a cada consumidor. Cada entrega se hace en una
    transacción propia que incluye el efecto del consumidor y el registro de la entrega. Por eso
    un consumidor no aplica dos veces el mismo evento.
-3. Si un consumidor falla, la transacción de esa entrega se revierte, el fallo se guarda en el
-   evento y el evento se reintenta en la siguiente pasada. La entrega sigue en orden: un evento
-   pendiente bloquea a los posteriores hasta resolverse o pasar a la cola de fallidos.
-4. Tras MAX_ATTEMPTS fallos el evento pasa a `dead`. Se puede reencolar con requeue_dead().
-5. Al arrancar el núcleo se reintentan los eventos pendientes que quedaron sin entregar.
+3. Si un consumidor falla, la transacción de esa entrega se revierte, el fallo consume un intento y
+   el evento se reintenta en una pasada posterior. La entrega sigue en orden: un evento pendiente
+   bloquea a los posteriores hasta resolverse o pasar a la cola de fallidos.
+4. Tras MAX_ATTEMPTS fallos el evento pasa a `dead`. Se puede reencolar con requeue_dead(). Un
+   evento `dead` no vuelve a entregarse por su cuenta: una entrega local que tenga éxito no lo
+   reabre.
+5. Un error de almacenamiento (contención o E/S de la base) no es culpa del evento: el evento queda
+   pendiente y no consume intentos. Los errores persistentes se anotan en `last_error` y en la
+   memoria del proceso, y el diagnóstico los muestra.
+6. La entrega se reanuda al arrancar, después de cada emisión y en las lecturas de auditoría. Cada
+   llamada hace como mucho MAX_LOTES_POR_DESPACHO lotes de DISPATCH_BATCH eventos.
 
-Cada base de datos tiene un único bus por proceso (el del núcleo). Dos instancias sobre la misma
-tabla se reparten las entregas: una marca como entregado un evento que el consumidor de la otra
-nunca recibió. Por eso AuditLog debe recibir el bus compartido cuando hay consumidores propios.
+Todas las instancias que comparten una base deben registrar los mismos consumidores. El arranque
+lo comprueba con verificar_consumidores(): un bus con otros consumidores marcaría eventos como
+entregados sin que su consumidor los recibiera.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Protocol
 
 from natxajo_auditor.core.events import Category, Event, build_event
-from natxajo_auditor.core.exceptions import ValidationError
-from natxajo_auditor.core.utilities import Clock, to_iso
+from natxajo_auditor.core.exceptions import ConfigurationError, StorageError, ValidationError
+from natxajo_auditor.core.utilities import Clock, from_iso, to_iso
 from natxajo_auditor.storage.database import Database
+
+LOG = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 5
 MAX_ERROR_LENGTH = 200
 DISPATCH_BATCH = 200
+# Tope de lotes por llamada a dispatch_pending: 5 x 200 = 1000 eventos. Lo que quede se reanuda
+# en la siguiente llamada, sin depender de una nueva emisión.
+MAX_LOTES_POR_DESPACHO = 5
+CLAVE_CONSUMIDORES = "outbox_consumidores"
+PREFIJO_PERSISTENTE = "almacenamiento persistente"
 
 PENDING = "pending"
 DELIVERED = "delivered"
@@ -84,6 +99,31 @@ _ALLOWED_ACTIONS = frozenset(
     }
 )
 _WRITE_ACTIONS = frozenset({sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE})
+
+# Códigos primarios de SQLite (sqlite_errorcode & 0xFF; disponible desde Python 3.11).
+_SQLITE_BUSY = 5
+_SQLITE_LOCKED = 6
+_SQLITE_READONLY = 8
+_SQLITE_IOERR = 10
+_SQLITE_CORRUPT = 11
+_SQLITE_FULL = 13
+_SQLITE_CANTOPEN = 14
+_NOMBRES_SQLITE = {
+    _SQLITE_BUSY: "SQLITE_BUSY",
+    _SQLITE_LOCKED: "SQLITE_LOCKED",
+    _SQLITE_READONLY: "SQLITE_READONLY",
+    _SQLITE_IOERR: "SQLITE_IOERR",
+    _SQLITE_CORRUPT: "SQLITE_CORRUPT",
+    _SQLITE_FULL: "SQLITE_FULL",
+    _SQLITE_CANTOPEN: "SQLITE_CANTOPEN",
+}
+# Transitorios: contención entre conexiones. Pasan solos cuando el otro escritor termina.
+_CODIGOS_TRANSITORIOS = frozenset({_SQLITE_BUSY, _SQLITE_LOCKED})
+# Persistentes: la base no puede escribirse o leerse hasta que alguien lo arregle.
+_CODIGOS_PERSISTENTES = frozenset(
+    {_SQLITE_READONLY, _SQLITE_IOERR, _SQLITE_CORRUPT, _SQLITE_FULL, _SQLITE_CANTOPEN}
+)
+_CODIGOS_ALMACENAMIENTO = _CODIGOS_TRANSITORIOS | _CODIGOS_PERSISTENTES
 
 SqliteAuthorizer = Callable[[int, str | None, str | None, str | None, str | None], int]
 
@@ -148,9 +188,64 @@ class AuditRecorder(Protocol):
 
 @dataclass(frozen=True)
 class DispatchReport:
+    """Contadores de una llamada a dispatch_pending.
+
+    `delivered` y `dead` cuentan transiciones hechas por la llamada. `failed` cuenta intentos
+    registrados por la llamada, incluidos los que pasan a `dead`. `aplazados` cuenta entregas
+    detenidas por almacenamiento: no consumen intentos y el evento sigue pendiente.
+    """
+
     delivered: int = 0
     failed: int = 0
     dead: int = 0
+    aplazados: int = 0
+
+
+def _codigo_primario(exc: BaseException) -> int | None:
+    codigo = getattr(exc, "sqlite_errorcode", None)
+    return None if codigo is None else int(codigo) & 0xFF
+
+
+def _causa_sqlite(exc: BaseException) -> BaseException:
+    """El error de SQLite que originó `exc`: la causa si viene envuelto en StorageError."""
+    if isinstance(exc, StorageError) and exc.__cause__ is not None:
+        return exc.__cause__
+    return exc
+
+
+def _es_almacenamiento(exc: BaseException) -> bool:
+    """Error de contención o de E/S de la base: no es culpa del evento ni del consumidor."""
+    causa = _causa_sqlite(exc)
+    return isinstance(causa, sqlite3.Error) and _codigo_primario(causa) in _CODIGOS_ALMACENAMIENTO
+
+
+def _es_persistente(exc: BaseException) -> bool:
+    causa = _causa_sqlite(exc)
+    return isinstance(causa, sqlite3.Error) and _codigo_primario(causa) in _CODIGOS_PERSISTENTES
+
+
+def _texto_persistente(exc: BaseException) -> str:
+    causa = _causa_sqlite(exc)
+    codigo = _codigo_primario(causa)
+    nombre = _NOMBRES_SQLITE.get(codigo, f"SQLITE_{codigo}") if codigo is not None else "SQLITE"
+    return (
+        f"{PREFIJO_PERSISTENTE}: {nombre}: {type(causa).__name__}: {str(causa)[:MAX_ERROR_LENGTH]}"
+    )
+
+
+class _FalloConsumidor(Exception):
+    """Señal interna: el consumidor falló. Sale de la transacción para revertirla."""
+
+    def __init__(self, consumidor: str, exc: Exception) -> None:
+        super().__init__(consumidor)
+        self.consumidor = consumidor
+        self.exc = exc
+
+
+@dataclass(frozen=True)
+class _Fallo:
+    consumidor: str | None  # None: fallo de almacenamiento, no consume intentos
+    exc: Exception
 
 
 class EventOutbox:
@@ -166,11 +261,17 @@ class EventOutbox:
         # Como mucho un hilo despacha a la vez. El aviso indica que hay eventos nuevos por entregar.
         self._cerrojo_despacho = threading.Lock()
         self._trabajo_pendiente = threading.Event()
+        # Último error persistente de almacenamiento visto por este proceso. Sirve al diagnóstico
+        # cuando la base no admite la anotación en el propio evento. Se borra al entregar.
+        self._ultimo_error_persistente: str | None = None
 
     def register(self, consumer: Consumer) -> None:
         if consumer.name in self._consumers:
             raise ValidationError(f"el consumidor ya está registrado: {consumer.name}")
         self._consumers[consumer.name] = consumer
+
+    def nombres_de_consumidores(self) -> tuple[str, ...]:
+        return tuple(sorted(self._consumers))
 
     def emit(
         self,
@@ -199,10 +300,20 @@ class EventOutbox:
         return event
 
     def _dispatch_after_commit(self) -> None:
-        self.dispatch_pending()
+        # La confirmación ya se hizo: el emisor no recibe un error por el despacho. Lo que no se
+        # entregue queda pendiente y se reanuda en la siguiente llamada.
+        try:
+            self.dispatch_pending()
+        except Exception:
+            LOG.exception(
+                "El despacho posterior a la confirmación falló; el evento queda pendiente"
+            )
 
     def dispatch_pending(self) -> DispatchReport:
-        """Entrega los eventos pendientes. Es seguro llamarla varias veces y desde varios hilos.
+        """Entrega los pendientes. Es seguro llamarla varias veces y desde varios hilos.
+
+        Cada llamada hace como mucho MAX_LOTES_POR_DESPACHO lotes. Si queda trabajo al agotarlo, el
+        aviso se conserva y la siguiente llamada continúa.
 
         El aviso se activa antes de intentar el cerrojo. Quien tiene el cerrojo lo comprueba al
         terminar su pasada y, después de soltarlo, vuelve a comprobarlo: así un evento confirmado
@@ -213,14 +324,15 @@ class EventOutbox:
         while True:
             if not self._cerrojo_despacho.acquire(blocking=False):
                 return total  # el titular del cerrojo verá el aviso antes de soltarlo
+            lotes = 0
             try:
-                while self._trabajo_pendiente.is_set():
+                while self._trabajo_pendiente.is_set() and lotes < MAX_LOTES_POR_DESPACHO:
                     self._trabajo_pendiente.clear()
                     total = _sumar(total, self._dispatch())
+                    lotes += 1
             finally:
                 self._cerrojo_despacho.release()
-            # Un evento confirmado entre la última comprobación y la liberación se ve aquí.
-            if not self._trabajo_pendiente.is_set():
+            if lotes >= MAX_LOTES_POR_DESPACHO or not self._trabajo_pendiente.is_set():
                 return total
 
     def pending_count(self) -> int:
@@ -239,6 +351,33 @@ class EventOutbox:
             {"event_id": row[0], "name": row[1], "attempts": row[2], "last_error": row[3]}
             for row in rows
         ]
+
+    def errores_de_almacenamiento(self) -> list[dict[str, Any]]:
+        """Eventos pendientes cuyo último error de almacenamiento fue persistente."""
+        rows = self._database.fetchall(
+            "SELECT event_id, name, last_error FROM event_outbox "
+            "WHERE status = ? AND last_error LIKE ? ORDER BY seq",
+            (PENDING, f"{PREFIJO_PERSISTENTE}:%"),
+        )
+        return [{"event_id": row[0], "name": row[1], "last_error": row[2]} for row in rows]
+
+    def ultimo_error_persistente(self) -> str | None:
+        """Último error persistente de almacenamiento visto por este proceso, si no se ha entregado
+        nada desde entonces."""
+        return self._ultimo_error_persistente
+
+    def antiguedad_del_pendiente_mas_antiguo(self) -> float | None:
+        """Segundos desde que se emitió el evento pendiente más antiguo. None si no hay pendientes."""
+        rows = self._database.fetchall(
+            "SELECT occurred_at FROM event_outbox WHERE status = ? ORDER BY seq LIMIT 1",
+            (PENDING,),
+        )
+        if not rows:
+            return None
+        creado: datetime | None = from_iso(str(rows[0][0]))
+        if creado is None:
+            return None
+        return max(0.0, (self._clock() - creado).total_seconds())
 
     def requeue_event(self, event_id: str, *, audit: AuditRecorder, actor: str) -> None:
         """Devuelve a la cola un evento fallido. El evento no se borra.
@@ -280,24 +419,42 @@ class EventOutbox:
         return len(identifiers)
 
     def _dispatch(self) -> DispatchReport:
-        delivered = failed = dead = 0
-        rows = self._database.fetchall(
-            "SELECT event_id, name, category, company_id, actor, occurred_at, payload "
-            "FROM event_outbox WHERE status = ? ORDER BY seq LIMIT ?",
-            (PENDING, DISPATCH_BATCH),
-        )
+        delivered = failed = dead = aplazados = 0
+        try:
+            rows = self._database.fetchall(
+                "SELECT event_id, name, category, company_id, actor, occurred_at, payload "
+                "FROM event_outbox WHERE status = ? ORDER BY seq LIMIT ?",
+                (PENDING, DISPATCH_BATCH),
+            )
+        except (StorageError, sqlite3.Error) as exc:
+            if not _es_almacenamiento(exc):
+                raise
+            self._aplazar(None, exc)
+            return DispatchReport(aplazados=1)
         bloqueado = False
         for row in rows:
             event = _to_event(row)
-            failure = self._deliver(event)
-            if failure is None:
-                self._database.execute(
-                    "UPDATE event_outbox SET status = ?, last_error = NULL WHERE event_id = ?",
-                    (DELIVERED, event.event_id),
-                )
-                delivered += 1
-                continue
-            estado = self._record_failure(event.event_id, failure)
+            estado: str | None = None
+            try:
+                fallo = self._deliver(event)
+                if fallo is None:
+                    if self._marcar_entregado(event.event_id):
+                        delivered += 1
+                    self._ultimo_error_persistente = None
+                    continue
+                if fallo.consumidor is None:
+                    aplazados += 1
+                    self._aplazar(event.event_id, fallo.exc)
+                    bloqueado = True
+                    break
+                estado = self._record_failure(event.event_id, (fallo.consumidor, fallo.exc))
+            except (StorageError, sqlite3.Error) as exc:
+                if not _es_almacenamiento(exc):
+                    raise
+                aplazados += 1
+                self._aplazar(event.event_id, exc)
+                bloqueado = True
+                break
             if estado is None:
                 # Otro despachador ya entregó o cerró el evento: no hay fallo que contar.
                 continue
@@ -311,9 +468,53 @@ class EventOutbox:
         if not bloqueado and len(rows) == DISPATCH_BATCH:
             # Quedan más pendientes que este lote: otra pasada dentro de este mismo despacho.
             self._trabajo_pendiente.set()
-        return DispatchReport(delivered=delivered, failed=failed, dead=dead)
+        return DispatchReport(delivered=delivered, failed=failed, dead=dead, aplazados=aplazados)
 
-    def _deliver(self, event: Event) -> tuple[str, Exception] | None:
+    def _aplazar(self, event_id: str | None, exc: BaseException) -> None:
+        """Registra un aplazamiento por almacenamiento. No cambia los intentos del evento.
+
+        Los transitorios solo se registran en log: anotarlos con la base bloqueada costaría otra
+        espera. Los persistentes se anotan en el evento y en la memoria del proceso. Si la base no
+        admite la anotación, queda al menos la memoria del proceso.
+        """
+        if not _es_persistente(exc):
+            LOG.warning(
+                "Entrega aplazada por almacenamiento transitorio (%s); no consume intentos",
+                _causa_sqlite(exc),
+            )
+            return
+        texto = _texto_persistente(exc)
+        self._ultimo_error_persistente = texto
+        LOG.error("Error persistente de almacenamiento; el evento queda pendiente: %s", texto)
+        if event_id is None:
+            return
+        try:
+            with self._database.transaction() as connection:
+                connection.execute(
+                    "UPDATE event_outbox SET last_error = ? WHERE event_id = ? AND status = ?",
+                    (texto, event_id, PENDING),
+                )
+        except (StorageError, sqlite3.Error):
+            LOG.warning(
+                "No se pudo anotar el error persistente en el evento; queda en memoria",
+                exc_info=True,
+            )
+
+    def _marcar_entregado(self, event_id: str) -> bool:
+        """Pasa el evento a entregado solo si sigue pendiente. Devuelve True si lo hizo esta llamada.
+
+        Un evento que ya está `dead` no vuelve a `delivered`: sus efectos quedan registrados en
+        `event_deliveries`, así que reencolarlo después no los repite.
+        """
+        with self._database.transaction() as connection:
+            cursor = connection.execute(
+                "UPDATE event_outbox SET status = ?, last_error = NULL "
+                "WHERE event_id = ? AND status = ?",
+                (DELIVERED, event_id, PENDING),
+            )
+            return cursor.rowcount == 1
+
+    def _deliver(self, event: Event) -> _Fallo | None:
         """Entrega el evento a los consumidores pendientes. Devuelve el primer fallo, si lo hay."""
         for consumer in self._consumers.values():
             if not consumer.accepts(event):
@@ -325,15 +526,25 @@ class EventOutbox:
                     # visible aquí, y el consumidor no se ejecuta dos veces.
                     if self._delivered_to(event.event_id, consumer.name):
                         continue
-                    _run_consumer(consumer, event, connection)
+                    try:
+                        _run_consumer(consumer, event, connection)
+                    except Exception as exc:
+                        if _es_almacenamiento(exc):
+                            raise  # el error viene de la base, no del consumidor
+                        raise _FalloConsumidor(consumer.name, exc) from exc
                     connection.execute(
                         "INSERT OR IGNORE INTO event_deliveries (event_id, consumer, delivered_at) "
                         "VALUES (?, ?, ?)",
                         (event.event_id, consumer.name, to_iso(self._clock())),
                     )
-            # Frontera de entrega: cualquier fallo del consumidor se guarda y se reintenta.
+            except _FalloConsumidor as fallo:
+                return _Fallo(consumidor=fallo.consumidor, exc=fallo.exc)
+            # Frontera de entrega: cualquier error de almacenamiento se aplaza; cualquier otro es
+            # fallo del consumidor y consume un intento para que max_attempts lo cierre.
             except Exception as exc:  # noqa: BLE001
-                return consumer.name, exc
+                if _es_almacenamiento(exc):
+                    return _Fallo(consumidor=None, exc=exc)
+                return _Fallo(consumidor=consumer.name, exc=exc)
         return None
 
     def _delivered_to(self, event_id: str, consumer: str) -> bool:
@@ -368,9 +579,38 @@ class EventOutbox:
             return status
 
 
+def verificar_consumidores(database: Database, outbox: EventOutbox) -> None:
+    """Comprueba que el bus arrancado tiene el mismo conjunto de consumidores que la base.
+
+    La primera vez guarda el conjunto. Después, un bus con otro conjunto no arranca: marcaría los
+    eventos como entregados sin que su consumidor los recibiera. Cambiar el conjunto exige una
+    migración versionada que actualice la clave. Debe llamarse antes del primer despacho.
+    """
+    esperados = json.dumps(list(outbox.nombres_de_consumidores()), ensure_ascii=False)
+    with database.transaction() as connection:
+        connection.execute(
+            "INSERT OR IGNORE INTO platform_metadata (key, value) VALUES (?, ?)",
+            (CLAVE_CONSUMIDORES, esperados),
+        )
+        fila = connection.execute(
+            "SELECT value FROM platform_metadata WHERE key = ?", (CLAVE_CONSUMIDORES,)
+        ).fetchone()
+    guardados = str(fila[0]) if fila is not None else ""
+    if guardados != esperados:
+        raise ConfigurationError(
+            f"Los consumidores de este arranque ({esperados}) no coinciden con los de la base "
+            f"({guardados}). No se arranca: un bus con otros consumidores marcaría eventos como "
+            "entregados sin que su consumidor los recibiera. Cambiar el conjunto requiere una "
+            "migración versionada."
+        )
+
+
 def _sumar(a: DispatchReport, b: DispatchReport) -> DispatchReport:
     return DispatchReport(
-        delivered=a.delivered + b.delivered, failed=a.failed + b.failed, dead=a.dead + b.dead
+        delivered=a.delivered + b.delivered,
+        failed=a.failed + b.failed,
+        dead=a.dead + b.dead,
+        aplazados=a.aplazados + b.aplazados,
     )
 
 

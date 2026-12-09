@@ -43,7 +43,7 @@ from natxajo_auditor.storage.instancia import (
     bloqueado_en_este_proceso,
 )
 from natxajo_auditor.storage.migrations import apply_migrations, pending_versions
-from natxajo_auditor.storage.outbox import EventOutbox
+from natxajo_auditor.storage.outbox import EventOutbox, verificar_consumidores
 from natxajo_auditor.storage.restauracion import RestauracionService
 from natxajo_auditor.versioning.manager import VersionManager
 from natxajo_auditor.versioning.registry import VersionRegistry
@@ -130,6 +130,8 @@ def compose(
 
     outbox = EventOutbox(database, clock)
     outbox.register(AuditConsumer())
+    # Antes de entregar nada: un bus con otros consumidores no debe marcar eventos como entregados.
+    verificar_consumidores(database, outbox)
     services.put(OUTBOX, outbox)
     audit = AuditLog(database, outbox)
     services.put(AUDIT, audit)

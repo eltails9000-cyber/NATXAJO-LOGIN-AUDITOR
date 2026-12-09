@@ -2,6 +2,22 @@
 
 ## [Sin publicar]
 
+- Bus de eventos (outbox) más robusto ante la contención de SQLite:
+  - Un bloqueo transitorio (`database is locked`, `SQLITE_BUSY`) ya no consume intentos: la entrega se
+    aplaza y el evento queda pendiente.
+  - Los errores persistentes de almacenamiento (E/S, base de solo lectura, disco lleno, corrupción) se
+    anotan en el evento y en el diagnóstico, y tampoco consumen intentos.
+  - Un evento `dead` no vuelve a `delivered` por una entrega local. Reencolarlo sigue siendo la única forma
+    de reintentarlo.
+  - El informe de despacho cuenta solo las transiciones hechas por la llamada; no cuenta los eventos que
+    entregó otra instancia ni los fallos tardíos.
+  - La entrega se reanuda al arrancar, después de cada emisión y en las lecturas de auditoría. Cada llamada
+    hace como mucho cinco lotes de 200 eventos.
+  - El arranque se detiene con un error claro si el conjunto de consumidores no coincide con el guardado en
+    la base. La clave `outbox_consumidores` de `platform_metadata` se crea en el primer arranque; no hay
+    migración ni cambio de esquema.
+  - El diagnóstico (`eventos`) avisa de eventos fallidos y de errores persistentes, e indica la antigüedad
+    del pendiente más antiguo.
 - Desinstalación en Windows: `uninstall.ps1 -EliminarTodo` borra la carpeta completa del proyecto, con sus
   datos, solo después de escribir `ELIMINAR`. Sin esa opción, el comportamiento no cambia: solo se borra
   `.venv`.

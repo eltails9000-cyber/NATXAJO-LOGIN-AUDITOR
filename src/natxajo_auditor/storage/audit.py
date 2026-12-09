@@ -8,6 +8,7 @@ de la instalación no pertenecen a ninguna empresa y solo los ve la plataforma.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from collections.abc import Mapping
 from typing import Any
@@ -18,6 +19,7 @@ from natxajo_auditor.core.utilities import utc_now
 from natxajo_auditor.storage.database import Database
 from natxajo_auditor.storage.outbox import EventOutbox
 
+LOG = logging.getLogger(__name__)
 AUDIT_CONSUMER = "auditoria"
 _SELECT = (
     "SELECT id, event_type, payload, created_at, category, company_id, actor FROM audit_events"
@@ -76,6 +78,19 @@ class AuditLog:
         scope = company_id if company_id is not None else self._company_of(payload, connection)
         self._outbox.emit(event_type, payload, company_id=scope, actor=actor, connection=connection)
 
+    def _reanudar_despacho(self) -> None:
+        """Reanuda la entrega pendiente desde una lectura de auditoría.
+
+        Una lectura dentro de una transacción no despacha: el despacho abriría otra. Los errores
+        no llegan al lector: la auditoría se lee aunque la entrega falle, y el fallo queda en log.
+        """
+        if self._database.connection.in_transaction:
+            return
+        try:
+            self._outbox.dispatch_pending()
+        except Exception:
+            LOG.exception("La reanudación del despacho desde una lectura de auditoría falló")
+
     def list_events(
         self,
         limit: int = 50,
@@ -84,6 +99,7 @@ class AuditLog:
         category: str | None = None,
     ) -> list[dict[str, Any]]:
         """Eventos más recientes primero. Con company_id, solo los de esa empresa."""
+        self._reanudar_despacho()
         conditions: list[str] = []
         params: list[Any] = []
         if company_id is not None:
@@ -100,6 +116,7 @@ class AuditLog:
 
     def events_of_type(self, event_type: str) -> list[dict[str, Any]]:
         """Eventos de un tipo en orden cronológico."""
+        self._reanudar_despacho()
         rows = self._database.fetchall(
             f"{_SELECT} WHERE event_type = ? ORDER BY id ASC", (event_type,)
         )
