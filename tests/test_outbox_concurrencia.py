@@ -233,8 +233,14 @@ def test_dos_instancias_no_pierden_incrementos_de_intentos(base: Database) -> No
 
     assert _pendientes(base) == 0
     for evento in ids:
-        # Dos fallos reales por evento, ni uno menos, y una sola entrega con efecto.
-        assert _estado(base, evento) == (DELIVERED, 2, None)
+        # Tres invocaciones (dos fallos y un éxito) y una sola entrega con efecto. Los fallos
+        # registrados mientras el evento seguía pendiente suman intentos; un fallo que llega después
+        # de la entrega de otra instancia no suma (no reabre ni altera el evento), así que el número
+        # de intentos registrados va de 0 a 2. Ver la prueba de D2 más abajo.
+        estado, intentos, error = _estado(base, evento)
+        assert estado == DELIVERED
+        assert error is None
+        assert 0 <= intentos <= 2
         assert _entregas(base, evento) == 1
         assert consumidor.invocaciones[evento] == 3
 

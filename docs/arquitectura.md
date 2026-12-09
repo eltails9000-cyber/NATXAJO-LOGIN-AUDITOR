@@ -160,8 +160,14 @@ fallidos lo invalidan. Al completarse, la fila de instalación queda cerrada por
 **D12. Bus de eventos con outbox transaccional.** Los eventos tienen contrato: un catálogo cerrado
 con claves obligatorias, opcionales y categoría. Se guardan en la misma transacción que el cambio y
 se entregan después de confirmarla. Cada consumidor recibe cada evento una sola vez, gracias al
-registro de entregas. Los fallos se reintentan y, tras cinco intentos, el evento pasa a cola de
-fallidos. Al arrancar se entregan los pendientes. La auditoría es un consumidor más. Las categorías
+registro de entregas. Un fallo del consumidor consume un intento; tras cinco, el evento pasa a cola de
+fallidos y no se reintenta por sí solo. Un fallo de almacenamiento (contención o E/S de SQLite) no
+consume intentos: el evento queda pendiente y se reanuda después. Los errores persistentes se anotan en
+el evento, y el diagnóstico los muestra junto con la antigüedad del pendiente más antiguo. La entrega se
+reanuda al arrancar, después de cada emisión y en las lecturas de auditoría, con un máximo de cinco
+lotes de 200 eventos por llamada. El arranque se detiene si el conjunto de consumidores no coincide con
+el guardado en la base: todas las instancias que comparten una base registran los mismos consumidores.
+La auditoría es un consumidor más. Las categorías
 `operativo` y `seguridad` se guardan por separado.
 
 ## Dónde vive cada cosa

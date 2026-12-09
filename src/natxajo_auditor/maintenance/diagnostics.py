@@ -116,13 +116,24 @@ def _migrations(database: Database) -> Check:
 def _outbox(outbox: EventOutbox) -> Check:
     dead = outbox.dead_events()
     pending = outbox.pending_count()
+    persistentes = outbox.errores_de_almacenamiento()
+    reciente = outbox.ultimo_error_persistente()
+    antiguedad = outbox.antiguedad_del_pendiente_mas_antiguo()
+    partes: list[str] = []
     if dead:
-        return Check(
-            "eventos",
-            Status.AVISO,
-            f"{len(dead)} evento(s) fallido(s); pendientes de entrega: {pending}",
+        partes.append(f"{len(dead)} evento(s) fallido(s)")
+    if persistentes:
+        partes.append(
+            f"{len(persistentes)} pendiente(s) con error persistente de almacenamiento: "
+            f"{persistentes[0]['last_error']}"
         )
-    return Check("eventos", Status.OK, f"pendientes de entrega: {pending}")
+    elif reciente is not None:
+        partes.append(f"error persistente de almacenamiento en este proceso: {reciente}")
+    partes.append(f"pendientes de entrega: {pending}")
+    if antiguedad is not None:
+        partes.append(f"el más antiguo lleva {int(antiguedad)} s")
+    alerta = bool(dead or persistentes or reciente is not None)
+    return Check("eventos", Status.AVISO if alerta else Status.OK, "; ".join(partes))
 
 
 def _backups(backups: BackupManager) -> Check:
