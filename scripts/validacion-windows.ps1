@@ -1,4 +1,4 @@
-# Validacion de NATXAJO-LOGIN-AUDITOR en Windows.
+﻿# Validacion de NATXAJO-LOGIN-AUDITOR en Windows.
 # Ejecutar desde la raiz de un clon limpio del repositorio (la carpeta donde esta pyproject.toml).
 # No ejecuta install.ps1 ni modifica el PATH del usuario. Los resultados quedan en .\resultados-validacion.
 # Uso:
@@ -88,34 +88,98 @@ if (Get-Command pwsh -ErrorAction SilentlyContinue) {
     Anotar "PowerShell 7: no instalado (omitidas sus comprobaciones)"
 }
 
-# 2. Entornos virtuales y dependencias para Python 3.11 y 3.13
+# 2. Entornos virtuales y dependencias para Python 3.11, 3.13 y 3.14
 Anotar "--- Python"
-Ejecutar "Crear .venv311" "py" @("-3.11", "-m", "venv", ".venv311") "venv-311.txt"
-Ejecutar "Crear .venv313" "py" @("-3.13", "-m", "venv", ".venv313") "venv-313.txt"
 
-foreach ($version in @("311", "313")) {
-    $python = ".\.venv$version\Scripts\python.exe"
-    if (-not (Test-Path $python)) {
-        Anotar "OMITIDO py$version: no existe $python"
+$versionesPython = @(
+    @{ Version = "3.11"; Compacta = "311" },
+    @{ Version = "3.13"; Compacta = "313" },
+    @{ Version = "3.14"; Compacta = "314" }
+)
+
+foreach ($entrada in $versionesPython) {
+    $version = $entrada.Version
+    $compacta = $entrada.Compacta
+    $entorno = ".venv$compacta"
+    $python = Join-Path $entorno "Scripts\python.exe"
+
+    Write-Host ""
+    Write-Host ">>> Detectando Python $version"
+
+    $salidaProbe = & py "-$version" -c "import sys; print(sys.executable)" 2>$null
+    $codigoProbe = $LASTEXITCODE
+
+    if ($codigoProbe -ne 0 -or -not $salidaProbe) {
+        Anotar "OMITIDO Python ${version}: no hay un runtime funcional registrado"
         continue
     }
-    Ejecutar "Dependencias (py$version)" $python @("-m", "pip", "install", "-c", "requirements-dev.lock", "-e", ".[dev]") "pip-$version.txt"
-    Ejecutar "SQLite y version de Python (py$version)" $python @("-c", "import sqlite3,sys; print(sys.version); print(sqlite3.sqlite_version)") "sqlite-$version.txt"
+
+    $ejecutableBase = ($salidaProbe | Select-Object -Last 1).ToString().Trim()
+
+    if (-not (Test-Path -LiteralPath $ejecutableBase -PathType Leaf)) {
+        Anotar "OMITIDO Python ${version}: el launcher apunta a una ruta inexistente ($ejecutableBase)"
+        continue
+    }
+
+    Ejecutar "Crear $entorno (Python $version)" "py" @(
+        "-$version", "-m", "venv", $entorno
+    ) "venv-$compacta.txt"
+
+    if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
+        Anotar "OMITIDO Python ${version}: no se creó el ejecutable del entorno"
+        continue
+    }
+
+    Ejecutar "Comprobar Python $version" $python @("--version") "version-$compacta.txt"
+
+    Ejecutar "Dependencias (py$compacta)" $python @(
+        "-m", "pip", "install", "-c", "requirements-dev.lock", "-e", ".[dev]"
+    ) "pip-$compacta.txt"
+
+    Ejecutar "SQLite y version de Python (py$compacta)" $python @(
+        "-c", "import sqlite3,sys; print(sys.version); print(sqlite3.sqlite_version)"
+    ) "sqlite-$compacta.txt"
+
     $codigosPy = Join-Path $Salida "codigos-sqlite.py"
     $codigosTexto | Out-File -FilePath $codigosPy -Encoding ascii
-    Ejecutar "Codigos de error SQLite en Windows (py$version)" $python @($codigosPy) "codigos-sqlite-$version.txt"
 
-    # 3. Suite completa y pruebas de Windows
-    Ejecutar "Suite completa (py$version)" $python @("-m", "pytest", "-p", "no:cacheprovider", "-rs") "pytest-$version.txt"
-    Ejecutar "Scripts, lanzador, PATH, bloqueo msvcrt e integracion Windows (py$version)" $python @("-m", "pytest", "-p", "no:cacheprovider", "-rs", "-v", "tests/test_instalacion_windows.py", "tests/test_lanzador.py", "tests/test_instalador_path.py", "tests/test_windows_integracion.py", "tests/test_bloqueo_instancia.py", "tests/test_instalacion_primer_admin.py") "scripts-$version.txt"
-    Ejecutar "Concurrencia y contencion SQLite (py$version)" $python @("-m", "pytest", "-p", "no:cacheprovider", "-rs", "-v", "tests/test_outbox_concurrencia.py", "tests/test_outbox_contencion.py", "tests/test_outbox_fase_b.py") "concurrencia-$version.txt"
+    Ejecutar "Codigos de error SQLite en Windows (py$compacta)" $python @(
+        $codigosPy
+    ) "codigos-sqlite-$compacta.txt"
 
-    # 4. Calidad
-    Ejecutar "Ruff check (py$version)" $python @("-m", "ruff", "check", ".") "ruff-check-$version.txt"
-    Ejecutar "Ruff format --check (py$version)" $python @("-m", "ruff", "format", "--check", ".") "ruff-format-$version.txt"
-    Ejecutar "Mypy estricto (py$version)" $python @("-m", "mypy", "--strict", "src") "mypy-$version.txt"
+    Ejecutar "Suite completa (py$compacta)" $python @(
+        "-m", "pytest", "-p", "no:cacheprovider", "-rs"
+    ) "pytest-$compacta.txt"
+
+    Ejecutar "Scripts, lanzador, PATH, bloqueo msvcrt e integracion Windows (py$compacta)" $python @(
+        "-m", "pytest", "-p", "no:cacheprovider", "-rs", "-v",
+        "tests/test_instalacion_windows.py",
+        "tests/test_lanzador.py",
+        "tests/test_instalador_path.py",
+        "tests/test_windows_integracion.py",
+        "tests/test_bloqueo_instancia.py",
+        "tests/test_instalacion_primer_admin.py"
+    ) "scripts-$compacta.txt"
+
+    Ejecutar "Concurrencia y contencion SQLite (py$compacta)" $python @(
+        "-m", "pytest", "-p", "no:cacheprovider", "-rs", "-v",
+        "tests/test_outbox_concurrencia.py",
+        "tests/test_outbox_contencion.py",
+        "tests/test_outbox_fase_b.py"
+    ) "concurrencia-$compacta.txt"
+
+    Ejecutar "Ruff check (py$compacta)" $python @(
+        "-m", "ruff", "check", "."
+    ) "ruff-check-$compacta.txt"
+
+    Ejecutar "Ruff format --check (py$compacta)" $python @(
+        "-m", "ruff", "format", "--check", "."
+    ) "ruff-format-$compacta.txt"
+
+    Ejecutar "Mypy estricto (py$compacta)" $python @(
+        "-m", "mypy", "--strict", "src"
+    ) "mypy-$compacta.txt"
 }
-
 # 5. Lanzadores: CMD, Windows PowerShell 5.1 y PowerShell 7 (si existe)
 Anotar "--- Lanzadores"
 Ejecutar "natxajo.cmd --version (CMD)" "cmd.exe" @("/c", "natxajo.cmd", "--version") "lanzador-cmd.txt"
@@ -142,3 +206,6 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
 $resumen | Out-File -FilePath (Join-Path $Salida "resumen.txt") -Encoding utf8
 Write-Host ""
 Write-Host "Resumen guardado en: $((Resolve-Path (Join-Path $Salida 'resumen.txt')).Path)"
+
+
+
