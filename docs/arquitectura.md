@@ -170,6 +170,13 @@ el guardado en la base: todas las instancias que comparten una base registran lo
 La auditoría es un consumidor más. Las categorías
 `operativo` y `seguridad` se guardan por separado.
 
+**D13. Identidad de versión.** `__version__` es la versión del producto: `0.2.0-pre.1` en la pre-release
+(`0.2.0rc1` en `pyproject.toml`, forma PEP 440). `KERNEL_VERSION` es la línea de compatibilidad de los
+manifiestos: `compatible_kernel` acepta `0.1.0` o `0.1.x`, y el núcleo se compara con esa línea al cargar
+versiones y plugins. Son valores distintos porque `kernel_matches` exige SEMVER sin sufijo: usar
+`0.2.0-pre.1` como versión del núcleo haría fallar la validación de los manifiestos existentes. Cambiar la
+línea de compatibilidad exige cambiar los contratos de manifiestos, no solo la versión del paquete.
+
 ## Dónde vive cada cosa
 
 | Dato | Ubicación | Notas |

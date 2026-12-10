@@ -15,6 +15,7 @@ from __future__ import annotations
 import getpass
 import json
 
+from natxajo_auditor import ESTADO_PRERELEASE, IDENTIFICACION_PRERELEASE, __version__
 from natxajo_auditor.core.contracts import (
     APPROVE_PERMISSION,
     AUDIT_READ_PERMISSION,
@@ -285,7 +286,8 @@ def _show_status(kernel: Kernel, write: Write) -> None:
     health = kernel.health()
     active = kernel.versions.active or "ninguna"
     write(f"Estado: {health['state']} ({health['status']})")
-    write(f"Núcleo: {health['kernel_version']}")
+    write(f"Versión: {__version__} · {IDENTIFICACION_PRERELEASE} · {ESTADO_PRERELEASE}")
+    write(f"Núcleo (línea de compatibilidad): {health['kernel_version']}")
     write(f"Versión activa: {active}")
     write("Servicios: " + ", ".join(health["services"]))
 

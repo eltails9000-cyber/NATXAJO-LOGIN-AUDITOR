@@ -23,6 +23,30 @@ aparece en el documento maestro.
   "pendiente".
 - **PENDIENTE**: no existe en el código. No se declara como disponible.
 
+## Pre-release 0.2.0-pre.1: estado de las funcionalidades
+
+**NATXAJO LOGIN AUDITOR 0.2.0 PRE-RELEASE · STATUS: NOT PRODUCTION READY.** Esta tabla recoge lo
+que cambia en la pre-release. Las fases de más abajo describen el código en general. Un estado
+VERIFICADO significa pruebas automatizadas que pasan en Linux con Python 3.13 y 3.11. Nada de la
+tabla está verificado en Windows: eso se indica en cada fila donde corresponde.
+
+| Elemento | Estado | Evidencia | Notas |
+|---|---|---|---|
+| Identidad de pre-release: versión, CLI, terminal, GUI y documentos | VERIFICADO | `tests/test_identidad_prerelease.py`, `tests/test_entry_point.py` | Línea de núcleo `0.1.0` separada de la versión del producto (D13). |
+| Bus de eventos: aplazamiento ante bloqueo transitorio, errores persistentes, reanudación y verificación de consumidores | VERIFICADO | `tests/test_outbox_contencion.py`, `tests/test_outbox_fase_b.py`, `tests/test_outbox_concurrencia.py` | Concurrencia repetida 30 veces en la fase de endurecimiento (Linux). Códigos de error SQLite de Windows: no comprobados. |
+| Diagnóstico `eventos` con alertas | VERIFICADO | pruebas de diagnóstico en `tests/test_outbox_fase_b.py` | Las alertas de errores persistentes viven solo en memoria del proceso. |
+| Script de validación `scripts/validacion-windows.ps1` | IMPLEMENTADO | `tests/test_instalacion_windows.py` (forma y codificación del script) | No se ha ejecutado en Windows. El análisis con PowerShell no está disponible aquí. |
+| Instalación nativa de Windows y lanzadores | IMPLEMENTADO | `tests/test_instalacion_windows.py`, `tests/test_lanzador.py` (estáticas) | Sin ejecutar en Windows. Ver `docs/PRUEBAS_WINDOWS.md`, sección 11. |
+| CI `.github/workflows/windows.yml` | IMPLEMENTADO | El archivo existe y es YAML válido | Sin resultado válido: las ejecuciones registradas terminan en `failure` en 0 s y sin jobs. Causa no determinada. |
+| A. Motor de automatización | PENDIENTE | Ninguna | Requiere decisiones de ejecución sin autorización, RBAC y trazabilidad aún no diseñados. Fase 8 de este documento. |
+| B. Centro de analítica | PENDIENTE | Ninguna | Requiere una consulta multiempresa de estadísticas sobre evaluaciones existentes. Fase 11. |
+| C. Perfiles de auditoría personalizados | PENDIENTE | Ninguna | Hoy solo existen los perfiles fijos `completo` y `critico`. Requiere migración y validación de reglas. |
+| D. Centro de actualizaciones | PENDIENTE | Ninguna | Hoy solo hay carga manual de versiones (fase 4, parcial). Descargas e instalaciones automáticas no se implementarán sin verificación de firmas y recuperación. |
+| E. Gestión empresarial avanzada | PENDIENTE | Ninguna | Hoy hay `company_id` y ámbito por cuenta. Faltan configuración, cuotas y espacios de trabajo por empresa. |
+| F. Ecosistema de plugins: catálogo remoto, ejecución aislada | PENDIENTE | Ninguna | Los plugins no ejecutan código. Ejecutar terceros exige un aislamiento real, que no existe. |
+| G. Seguridad avanzada: TOTP, cifrado, auditoría encadenada | PENDIENTE | Ninguna | Fase 7 indica cifrado de la base e integridad de la auditoría como pendientes. El diseño de MFA está en `docs/DISENO_MFA.md`. |
+| H. Informes profesionales: PDF, plantillas, firma externa | PENDIENTE | Ninguna | Los formatos actuales son JSON, CSV, HTML y TXT. |
+
 ## Resumen por fase
 
 | Fase | Contenido | Estado |

@@ -6,6 +6,16 @@
   const N = window.NATXAJO;
   const raiz = document.getElementById("app");
   const PAGINA_POR_DEFECTO = "panel";
+
+  // Identidad de la pre-release (0.2.0-pre.1). El servidor la envía en `pre_release` y solo se muestra
+  // cuando está activa: nunca se presenta como versión estable.
+  function avisoPrerelease(identidad) {
+    if (!identidad || !identidad.activa) return null;
+    return N.alerta("aviso", `${identidad.identificacion} · ${identidad.estado}. ${identidad.aviso}`);
+  }
+  function etiquetaPrerelease(identidad) {
+    return identidad && identidad.activa ? " · PRE-RELEASE" : "";
+  }
   const ETIQUETAS_ACTUALIZACION = {
     0: "manual",
     30: "cada 30 segundos",
@@ -223,12 +233,12 @@
       "header",
       { class: "topbar" },
       botonMenu,
-      N.el("span", { class: "migas", text: `NATXAJO · ${sesion.version || ""}`.trim() }),
+      N.el("span", { class: "migas", text: `NATXAJO · ${sesion.version || ""}${etiquetaPrerelease(sesion.pre_release)}`.trim() }),
       titulo,
       N.el("span", { class: "espacio" }),
       indicador
     );
-    const app = N.el("div", { class: "app" }, sidebar, N.el("div", { class: "area" }, topbar, contenido));
+    const app = N.el("div", { class: "app" }, sidebar, N.el("div", { class: "area" }, topbar, avisoPrerelease(sesion.pre_release), contenido));
     // El fondo oscurecido del menú móvil pertenece a .app, así que un clic directo ahí lo cierra.
     app.addEventListener("click", (evento) => {
       if (evento.target === app) cerrarMenu();
@@ -328,8 +338,9 @@
       pendiente
         ? N.alerta("aviso", "La instalación inicial no está completa. Complétela en la terminal y vuelva a abrir esta interfaz.")
         : null,
+      avisoPrerelease(datos.pre_release),
       formulario,
-      N.el("p", { class: "muted mono", text: `Versión ${datos.version || "—"}` })
+      N.el("p", { class: "muted mono", text: `Versión ${datos.version || "—"}${etiquetaPrerelease(datos.pre_release)}` })
     );
     N.pintar(raiz, N.el("main", { class: "acceso" }, tarjeta));
     if (!pendiente) usuarioEl.focus();

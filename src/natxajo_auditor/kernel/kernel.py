@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from natxajo_auditor import __version__
+from natxajo_auditor import KERNEL_VERSION
 from natxajo_auditor.core.exceptions import StorageError
 from natxajo_auditor.core.utilities import Clock, utc_now
 from natxajo_auditor.kernel.composition import (
@@ -89,7 +89,7 @@ class Kernel:
     def __init__(
         self,
         context: RuntimeContext,
-        kernel_version: str = __version__,
+        kernel_version: str = KERNEL_VERSION,
         *,
         password_iterations: int = DEFAULT_PASSWORD_ITERATIONS,
         clock: Clock = utc_now,

@@ -4,7 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "natxajo-login-auditor"
-version = "0.1.0"
+# 0.2.0-pre.1 en PEP 440. PRE-RELEASE: no es estable ni apta para producción (ver __init__.py).
+version = "0.2.0rc1"
 description = "Plataforma modular de auditoría defensiva de autenticación"
 readme = "README.md"
 requires-python = ">=3.11"

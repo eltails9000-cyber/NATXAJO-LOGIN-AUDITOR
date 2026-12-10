@@ -1,13 +1,57 @@
 # NATXAJO-LOGIN-AUDITOR
 Professional Windows authentication security auditing tool built with Python and PowerShell. Includes login form analysis, controlled authentication testing, password policy evaluation, rate-limit auditing and security reports.
 
+> **NATXAJO LOGIN AUDITOR 0.2.0 PRE-RELEASE · STATUS: NOT PRODUCTION READY**
+>
+> This is a pre-release version intended for testing and evaluation. It is not recommended for production environments.
+>
+> Versión `0.2.0-pre.1` (`0.2.0rc1` en PEP 440). Novedades, pendientes y limitaciones: sección «Versión 0.2.0-pre.1» de este documento, `CHANGELOG.md` y `docs/RELEASE_0.2.0_PRE.md`.
+
 > La descripción anterior es el alcance objetivo del proyecto. Hoy están implementados el núcleo, la configuración, las versiones, los módulos, la verificación de plugins, el control de acceso, un motor de auditoría que evalúa configuraciones declaradas sin conexión, los informes, el mantenimiento básico y un motor de pruebas HTTP y de formularios que solo opera contra objetivos registrados (etapa 5). Las pruebas HTTP incluyen cabeceras, TLS, cookies y tiempos (ver `docs/IMPLEMENTATION_STATUS.md`).
 
 Solo debe usarse sobre sistemas propios o con autorización verificable por escrito. No incluye fuerza bruta, credential stuffing, adivinación de contraseñas, evasión de controles ni recolección de credenciales reales. Ver `docs/seguridad.md`.
 
+## Versión 0.2.0-pre.1
+
+**NATXAJO LOGIN AUDITOR 0.2.0 PRE-RELEASE.** Pre-release para pruebas y evaluación, no estable. No la
+use en entornos de producción.
+
+**Novedades frente a 0.1.0** (todo lo listado está en el código; el detalle por etapa está en `CHANGELOG.md`):
+
+- Bus de eventos con outbox transaccional más robusto ante la contención de SQLite, con alertas en el
+  diagnóstico `eventos` (esta pre-release).
+- Identidad de pre-release visible en CLI, terminal y GUI (esta pre-release).
+- Script de validación para Windows, `scripts/validacion-windows.ps1` (esta pre-release; no ejecutado en Windows).
+- Multiempresa con `company_id` fijado por el servidor, instalador del primer administrador con código de un
+  solo uso, RBAC con sesiones, permisos temporales y guardián de operaciones críticas.
+- Motor de auditoría sin conexión (17 reglas y perfiles `completo` y `critico`), informes JSON, CSV, HTML y TXT
+  con verificación, y mantenimiento con diagnóstico y limpieza de temporales.
+- Plugins firmados, con cuarentena, actualización y reversión. Los plugins no ejecutan código.
+- Motor de pruebas HTTP y de formularios contra objetivos registrados, con cuentas sintéticas, y la interfaz
+  gráfica local en `127.0.0.1`.
+- Instalación nativa para Windows (`install.ps1`, `start.ps1`, `cli.ps1`, `diagnostico.ps1`, `uninstall.ps1`).
+
+**Funcionalidades pendientes** (no implementadas en esta pre-release, con sus motivos en
+`docs/IMPLEMENTATION_STATUS.md`): motor de automatización, centro de analítica, perfiles de auditoría
+personalizados, centro de actualizaciones, gestión empresarial avanzada, ecosistema de plugins con catálogo
+remoto y ejecución aislada, seguridad avanzada (TOTP, cifrado, auditoría encadenada) e informes profesionales
+(PDF, plantillas). Además: instalación y habilitación de plugins desde la terminal, restauración de copias
+desde la terminal, y la validación en Windows.
+
+**Limitaciones conocidas:**
+
+- Windows no está verificado. El script de validación no se ha ejecutado en Windows, y la CI `windows.yml`
+  no ha producido un resultado válido.
+- Python 3.14 no se ha probado.
+- PowerShell 5.1 y PowerShell 7 no se han ejecutado.
+- Las afirmaciones de las etapas anteriores no se han vuelto a auditar línea a línea en esta preparación.
+
+**Compatibilidad comprobada** (Linux, en el entorno de desarrollo): Python 3.13 y 3.11. Detalle, comandos y
+resultados en `docs/RELEASE_0.2.0_PRE.md`.
+
 ## Requisitos
 
-- Python 3.11 o posterior.
+- Python 3.11 o posterior. Probado con 3.11 y 3.13 en Linux; 3.14 no probado.
 - Windows 10 u 11 para el lanzador `launcher.ps1`. El resto funciona en cualquier sistema con Python 3.11+.
 
 ## Ejecución

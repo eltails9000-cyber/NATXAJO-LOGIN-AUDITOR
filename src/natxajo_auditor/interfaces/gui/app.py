@@ -16,6 +16,13 @@ from pathlib import Path
 from typing import Final
 from urllib.parse import parse_qs
 
+from natxajo_auditor import (
+    ADVERTENCIA_PRERELEASE,
+    ESTADO_PRERELEASE,
+    IDENTIFICACION_PRERELEASE,
+    PRE_RELEASE,
+    __version__,
+)
 from natxajo_auditor.core.actividad import (
     CABECERA_ACTIVIDAD,
     VALOR_AUTOMATICA,
@@ -119,6 +126,18 @@ PLATFORM_ONLY = "solo_plataforma"
 # Sondeos automáticos de solo lectura: quedan fuera de la cuota individual (AUT-016), pero cuentan
 # en el total del proceso. Deben seguir siendo consultas de solo lectura.
 SONDEOS: Final = frozenset({("GET", "/api/pruebas/trabajo"), ("GET", "/api/pruebas/ejecucion")})
+
+
+def _identidad_prerelease() -> dict[str, object]:
+    """Identificación de la pre-release para la cabecera, el acceso y las pantallas de versión."""
+    return {
+        "activa": PRE_RELEASE,
+        "identificacion": IDENTIFICACION_PRERELEASE,
+        "estado": ESTADO_PRERELEASE,
+        "aviso": ADVERTENCIA_PRERELEASE,
+    }
+
+
 # Campos admitidos en las acciones de pruebas. Cualquier otro se rechaza (ver reject_unknown).
 _CAMPOS_OBJETIVO: Final = frozenset({"origen", "confirmado"})
 _CAMPOS_EJECUCION: Final = frozenset(
@@ -495,7 +514,8 @@ class GuiApp:
             "plataforma": platform,
             "reautenticada": security.sessions.recently_reauthenticated(session),
             "instalacion_pendiente": pending,
-            "version": self._kernel.kernel_version,
+            "version": __version__,
+            "pre_release": _identidad_prerelease(),
             "paginas": self._page_access(session.username, platform),
             **self._preferences_payload(),
         }
@@ -505,7 +525,8 @@ class GuiApp:
             "autenticado": False,
             "csrf": web.csrf,
             "instalacion_pendiente": pending,
-            "version": self._kernel.kernel_version,
+            "version": __version__,
+            "pre_release": _identidad_prerelease(),
             **self._preferences_payload(),
         }
 
