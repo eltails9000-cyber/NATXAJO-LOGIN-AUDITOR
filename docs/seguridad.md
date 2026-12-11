@@ -133,9 +133,21 @@ Estos límites vienen del documento maestro y no se relajan:
   minutos anteriores a la operación.
 - **Permisos temporales.** Una cuenta solicita un permiso para 1 a 240 minutos. Lo aprueba otra
   cuenta que tenga `seguridad:nucleo:permiso:aprobar` y que también posea el permiso concedido.
-  Nadie aprueba su propia solicitud. Al caducar, el permiso deja de aplicarse. Aprobar, rechazar o
-  revocar es una transición condicionada: una solicitud no se resuelve dos veces, ni una rechazada
-  pasa a activa.
+  Nadie aprueba su propia solicitud. Aprobar, rechazar y revocar pasan todos por el guardián, a
+  través de `SecurityService.approve_grant`, `reject_grant` y `revoke_grant`. La terminal no llama
+  al almacén de permisos directamente, y una prueba lo comprueba escaneando el código.
+  - Aprobar y rechazar la solicitud de otra cuenta exigen `seguridad:nucleo:permiso:aprobar`,
+    confirmación y reautenticación reciente, con el ámbito de la empresa de la cuenta afectada.
+    Revocar exige `seguridad:nucleo:permiso:revocar`, con las mismas condiciones.
+  - Retirar la propia solicitud no concede nada, así que no exige permiso de aprobación ni
+    reautenticación. Sí exige sesión válida y ámbito. Un aprobador que retira su propia solicitud
+    tampoco se aprueba a sí mismo: solo la retira.
+  - Al caducar, el permiso deja de aplicarse. Las consultas lo muestran como `expired` sin escribir
+    en la base. Un permiso caducado no puede revocarse. La caducidad se vuelve a comprobar dentro de
+    la escritura, para que una lectura antigua no revoque un permiso ya vencido.
+  - Aprobar, rechazar o revocar es una transición condicionada: una solicitud no se resuelve dos
+    veces, ni una rechazada pasa a activa. Cada decisión queda en la auditoría con la cuenta que la
+    tomó en el campo `actor`.
 - **Guardián de operaciones.** Toda acción de la plataforma pasa por el guardián: sesión válida,
   permiso requerido y, en las operaciones críticas (`CRITICAL_PERMISSIONS` en
   `security/guard.py`), confirmación explícita y reautenticación reciente. Las denegaciones y las

@@ -247,13 +247,16 @@ def test_a_delivery_committed_by_another_dispatcher_is_not_repeated(
     bus_database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     outbox = EventOutbox(bus_database, _clock)
+    consumer = Contador()
+    # El consumidor se registra antes del evento: el primer despacho sella el registro.
+    outbox.register(consumer)
     event = outbox.emit("module.enabled", {"module": "alfa"})
-    # Sin consumidores el evento se marca entregado al confirmarse; se devuelve a pendiente.
+    # Se deshace la entrega ya hecha: el evento vuelve a estar pendiente y sin entregas.
+    bus_database.execute("DELETE FROM event_deliveries WHERE event_id = ?", (event.event_id,))
     bus_database.execute(
         "UPDATE event_outbox SET status = ? WHERE event_id = ?", ("pending", event.event_id)
     )
-    consumer = Contador()
-    outbox.register(consumer)
+    consumer.calls = 0
     real_transaction = bus_database.transaction
     racing = False
 
@@ -320,18 +323,20 @@ def test_a_consumer_cannot_alter_the_platform_or_its_history(
 ) -> None:
     bus = EventOutbox(bus_database, _clock, max_attempts=1)
     bus.register(AuditConsumer())
+    # Se registra antes de cualquier evento, como en el arranque real: después se sella.
+    bus.register(Intruso(sql))
     audit = AuditLog(bus_database, bus)
     audit.record("module.enabled", {"module": "alfa"})
-    before = _historial(bus_database)
-    bus.register(Intruso(sql))
+    tras_alfa = _historial(bus_database)
     audit.record("module.enabled", {"module": "beta"})
     dead = bus.dead_events()
-    assert len(dead) == 1
-    assert "not authorized" in str(dead[0]["last_error"])
+    # El intruso fracasa con cada evento. AuditConsumer los entrega a los dos.
+    assert len(dead) == 2
+    assert all("not authorized" in str(evento["last_error"]) for evento in dead)
     despues = _historial(bus_database)
-    # El intruso no toca lo ya registrado. Beta la añade AuditConsumer, y solo esa fila.
-    assert despues[: len(before)] == before
-    assert len(despues) == len(before) + 1
+    # El intruso no altera lo ya registrado. Beta solo añade su fila.
+    assert despues[: len(tras_alfa)] == tras_alfa
+    assert len(despues) == len(tras_alfa) + 1 == 2
     assert (
         _count(
             bus_database, "SELECT COUNT(*) FROM event_deliveries WHERE consumer = ?", ("intruso",)

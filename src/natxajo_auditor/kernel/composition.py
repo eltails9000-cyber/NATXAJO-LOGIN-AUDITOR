@@ -20,6 +20,8 @@ de operaciones. El núcleo registra `kernel.started` solo después de llamar a `
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from natxajo_auditor.auditing.service import AuditingService
 from natxajo_auditor.configuration.manager import ConfigurationManager
 from natxajo_auditor.configuration.service import ConfigurationService
@@ -43,7 +45,7 @@ from natxajo_auditor.storage.instancia import (
     bloqueado_en_este_proceso,
 )
 from natxajo_auditor.storage.migrations import apply_migrations, pending_versions
-from natxajo_auditor.storage.outbox import EventOutbox, verificar_consumidores
+from natxajo_auditor.storage.outbox import Consumer, EventOutbox, verificar_consumidores
 from natxajo_auditor.storage.restauracion import RestauracionService
 from natxajo_auditor.versioning.manager import VersionManager
 from natxajo_auditor.versioning.registry import VersionRegistry
@@ -111,8 +113,15 @@ def compose(
     kernel_version: str,
     clock: Clock,
     password_iterations: int,
+    consumidores: Sequence[Consumer] = (),
 ) -> None:
-    """Construye y registra los servicios del núcleo en el orden descrito en este módulo."""
+    """Construye y registra los servicios del núcleo en el orden descrito en este módulo.
+
+    `consumidores` se registran después del de auditoría y antes de verificar el arranque. Un
+    nombre repetido se rechaza en `register`. La verificación sella el registro al terminar con
+    éxito, de modo que un consumidor añadido después de `compose` lanza `ConfigurationError`. El
+    arranque normal no pasa ninguno: existen para que las pruebas de entrega usen el bus real.
+    """
     context.config_dir.mkdir(parents=True, exist_ok=True)
     context.storage_dir.mkdir(parents=True, exist_ok=True)
 
@@ -130,6 +139,8 @@ def compose(
 
     outbox = EventOutbox(database, clock)
     outbox.register(AuditConsumer())
+    for consumidor in consumidores:
+        outbox.register(consumidor)
     # Antes de entregar nada: un bus con otros consumidores no debe marcar eventos como entregados.
     verificar_consumidores(database, outbox)
     services.put(OUTBOX, outbox)

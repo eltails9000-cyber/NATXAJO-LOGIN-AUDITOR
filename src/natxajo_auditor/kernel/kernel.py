@@ -14,6 +14,7 @@ atender cualquier otra operación. El arranque y la parada quedan en la auditor�
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from natxajo_auditor import KERNEL_VERSION
@@ -67,7 +68,7 @@ if TYPE_CHECKING:
     from natxajo_auditor.storage.audit import AuditLog
     from natxajo_auditor.storage.backups import BackupManager
     from natxajo_auditor.storage.instancia import BloqueoInstancia
-    from natxajo_auditor.storage.outbox import EventOutbox
+    from natxajo_auditor.storage.outbox import Consumer, EventOutbox
     from natxajo_auditor.storage.restauracion import RestauracionService
     from natxajo_auditor.versioning.manager import VersionManager
 
@@ -94,11 +95,20 @@ class Kernel:
         password_iterations: int = DEFAULT_PASSWORD_ITERATIONS,
         clock: Clock = utc_now,
         bloqueo_compartido: bool = False,
+        consumidores: Sequence[Consumer] = (),
     ) -> None:
         """`bloqueo_compartido` es True solo para un núcleo interno que comparte el proceso con otro
         núcleo que ya tiene la instancia bloqueada (los trabajos de la interfaz). Ese núcleo no toma
         ni libera el bloqueo, y su arranque se rechaza si el proceso no tiene el bloqueo de esa
         carpeta. Así un núcleo ajeno al proceso no entra nunca por esta vía.
+
+        `consumidores` son consumidores de eventos adicionales al de auditoría. Se registran antes
+        de verificar el arranque, que guarda el conjunto de nombres en la base y rechaza cualquier
+        diferencia con la base existente. El registro se sella en esa verificación y en el primer
+        despacho: no es una vía para añadir consumidores después del arranque, porque un consumidor
+        tardío se rechaza con `ConfigurationError` en lugar de perder eventos en silencio. Sin este
+        parámetro, el núcleo solo tiene el consumidor de auditoría. El arranque normal de la
+        aplicación no lo usa.
         """
         if password_iterations < MIN_PASSWORD_ITERATIONS:
             raise ValueError(f"password_iterations debe ser al menos {MIN_PASSWORD_ITERATIONS}")
@@ -106,6 +116,7 @@ class Kernel:
         self.kernel_version = kernel_version
         self._password_iterations = password_iterations
         self._clock = clock
+        self._consumidores = tuple(consumidores)
         self.services = ServiceContainer()
         self._lifecycle = Lifecycle()
         self._bloqueo: BloqueoInstancia | None = (
@@ -137,6 +148,7 @@ class Kernel:
                 kernel_version=self.kernel_version,
                 clock=self._clock,
                 password_iterations=self._password_iterations,
+                consumidores=self._consumidores,
             )
             self.audit.record("kernel.started", {"version": self.kernel_version})
         except Exception:

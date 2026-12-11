@@ -104,8 +104,10 @@ pantalla de acceso lo indica y pide completarla en la terminal.
   sesiones), el alcance por empresa, las acciones con confirmación y reautenticación, el servidor
   y las opciones de arranque.
 - `tests/test_gui_navegador.py` recorre las once páginas en Chromium y falla ante cualquier
-  excepción, error de consola o carga que no termina. Se omite si Playwright o Chromium no están
-  disponibles. Con `NATXAJO_CAPTURAS` apuntando a una carpeta, guarda capturas.
+  excepción, error de consola o carga que no termina. Necesita el extra `pruebas-gui` y Chromium:
+  sin Playwright, el módulo se omite durante la recogida; sin Chromium, cada prueba se omite con su
+  motivo. Instrucciones en `docs/DEPENDENCIAS.md`, sección «Pruebas GUI». Con `NATXAJO_CAPTURAS`
+  apuntando a una carpeta, guarda capturas.
 - Verificación visual: recorrido en Chromium headless con datos sintéticos, en escritorio (1440 px)
   y en móvil (390 px), sin desplazamiento horizontal.
 

@@ -25,6 +25,7 @@ from typing import TypeVar
 
 from natxajo_auditor.core import credenciales
 from natxajo_auditor.core.contracts import (
+    APPROVE_PERMISSION,
     CLEANUP_PERMISSION,
     CONFIGURATION_RESTORE_PERMISSION,
     EVENT_REQUEUE_PERMISSION,
@@ -33,6 +34,7 @@ from natxajo_auditor.core.contracts import (
     HTTP_TARGET_PERMISSION,
     PLUGIN_QUARANTINE_RELEASE_PERMISSION,
     PLUGIN_VERSION_PERMISSION,
+    REVOKE_PERMISSION,
     SCOPE_DENIED,
 )
 from natxajo_auditor.core.credenciales import Autoridad, CredencialTrabajo
@@ -53,7 +55,9 @@ CRITICAL_PERMISSIONS: frozenset[str] = frozenset(
         "modulos:nucleo:modulo:ejecutar",
         "seguridad:nucleo:cuenta:administrar",
         "seguridad:nucleo:empresa:administrar",
-        "seguridad:nucleo:permiso:aprobar",
+        # Aprobar y revocar permisos temporales: exigen confirmación y reautenticación reciente.
+        APPROVE_PERMISSION,
+        REVOKE_PERMISSION,
         "almacenamiento:nucleo:copia:restaurar",
         # Confianza global: editores de confianza y decisiones de revisión de terceros.
         "plugins:nucleo:editor:administrar",

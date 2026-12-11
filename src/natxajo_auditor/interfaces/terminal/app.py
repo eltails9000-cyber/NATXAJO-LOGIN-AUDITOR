@@ -481,8 +481,19 @@ def _request_grant(console: Console) -> None:
 
 
 def _resolve_grant(console: Console) -> None:
+    """Aprueba o rechaza una solicitud. La decisión la aplica el servicio, por el guardián.
+
+    Primero pide confirmación y comprueba el guardián sin ejecutar nada. Así una cuenta sin
+    reautenticación reciente no llega a introducir datos. Después muestra la lista y aplica la
+    decisión con `approve_grant` o `reject_grant`, que vuelven a pasar por el guardián. Las reglas
+    de ámbito, autoaprobación y transición están en el servicio y en GrantStore.
+    """
     security = console.kernel.security
+    if not confirm(console):
+        console.write("Operación cancelada")
+        return
     scope = None if console.company == PLATFORM_COMPANY else console.company
+    security.guard.check(console.token, APPROVE_PERMISSION, confirmed=True, company_id=scope)
     pending = [
         grant
         for grant in security.grants.list_grants(company_id=scope)
@@ -503,16 +514,11 @@ def _resolve_grant(console: Console) -> None:
     decision = console.read("Aprobar (a) o rechazar (r): ").strip().lower()
     if decision not in ("a", "r"):
         raise ValidationError("decisión no válida: use a o r")
-    record = security.grants.get(grant_id)
-    target = security.accounts.company_of(record.username)
-    security.guard.check_scope(console.token, target, APPROVE_PERMISSION)
     if decision == "a":
-        approved = security.grants.approve(
-            console.username, grant_id, security.authorizer.is_allowed
-        )
+        approved = security.approve_grant(console.token, grant_id, confirmed=True)
         console.write(f"Permiso aprobado hasta: {approved.expires_at}")
     else:
-        security.grants.reject(console.username, grant_id, security.authorizer.is_allowed)
+        security.reject_grant(console.token, grant_id, confirmed=True)
         console.write("Solicitud rechazada")
 
 
@@ -638,6 +644,7 @@ _OPTIONS: dict[str, Option] = {
             True,
             _resolve_grant,
             scope=SCOPE_OWN,
+            guarded=True,
         ),
         Option("17", "Reautenticar la sesión", None, False, _reauthenticate),
         Option(

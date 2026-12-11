@@ -13,12 +13,17 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from natxajo_auditor.core.contracts import ACCOUNT_ADMIN_PERMISSION, PLATFORM_COMPANY
+from natxajo_auditor.core.contracts import (
+    ACCOUNT_ADMIN_PERMISSION,
+    APPROVE_PERMISSION,
+    PLATFORM_COMPANY,
+    REVOKE_PERMISSION,
+)
 from natxajo_auditor.core.utilities import Clock
 from natxajo_auditor.security.accounts import DISABLED, Account, AccountStore
 from natxajo_auditor.security.authorization import Authorizer
 from natxajo_auditor.security.companies import CompanyStore
-from natxajo_auditor.security.grants import GrantStore
+from natxajo_auditor.security.grants import GrantRecord, GrantStore
 from natxajo_auditor.security.guard import OperationGuard
 from natxajo_auditor.security.installer import Installer
 from natxajo_auditor.security.roles import RoleStore
@@ -84,6 +89,61 @@ class SecurityService:
             operation,
             confirmed=confirmed,
             company_id=None,
+        )
+
+    def approve_grant(self, token: str, grant_id: int, *, confirmed: bool) -> GrantRecord:
+        """Aprueba un permiso temporal a través del guardián.
+
+        Es crítica: exige confirmación y reautenticación reciente, igual que cambiar roles. El
+        ámbito se comprueba sobre la empresa de la cuenta afectada, no sobre la del aprobador. Las
+        reglas de GrantStore (no autoaprobarse, anti-escalado, transición atómica) siguen
+        vigentes.
+        """
+        actor = self.guard.actor_for(token)
+        company = self.accounts.company_of(self.grants.get(grant_id).username)
+
+        def operation() -> GrantRecord:
+            return self.grants.approve(actor.username, grant_id, self.authorizer.is_allowed)
+
+        return self.guard.run(
+            token, APPROVE_PERMISSION, operation, confirmed=confirmed, company_id=company
+        )
+
+    def revoke_grant(self, token: str, grant_id: int, *, confirmed: bool) -> GrantRecord:
+        """Revoca un permiso temporal activo por el guardián. Mismas exigencias que aprobar."""
+        actor = self.guard.actor_for(token)
+        company = self.accounts.company_of(self.grants.get(grant_id).username)
+
+        def operation() -> GrantRecord:
+            return self.grants.revoke(actor.username, grant_id, self.authorizer.is_allowed)
+
+        return self.guard.run(
+            token, REVOKE_PERMISSION, operation, confirmed=confirmed, company_id=company
+        )
+
+    def reject_grant(self, token: str, grant_id: int, *, confirmed: bool) -> GrantRecord:
+        """Rechaza una solicitud pendiente o retira la propia. Todo pasa por el guardián.
+
+        - Rechazar la solicitud de otra cuenta es una decisión de aprobación: exige
+          APPROVE_PERMISSION, confirmación y reautenticación reciente, igual que aprobar.
+        - Retirar la propia solicitud no exige permiso de aprobación, como dice GrantStore. Sí exige
+          sesión válida y ámbito sobre la empresa de la cuenta afectada, y no pide confirmación ni
+          reautenticación porque no concede nada.
+
+        La bifurcación depende de `requested_by`, que no cambia después de crear la solicitud.
+        """
+        actor = self.guard.actor_for(token)
+        record = self.grants.get(grant_id)
+        company = self.accounts.company_of(record.username)
+        if actor.username == record.requested_by:
+            self.guard.check_scope(token, company, record.permission)
+            return self.grants.reject(actor.username, grant_id, self.authorizer.is_allowed)
+
+        def operation() -> GrantRecord:
+            return self.grants.reject(actor.username, grant_id, self.authorizer.is_allowed)
+
+        return self.guard.run(
+            token, APPROVE_PERMISSION, operation, confirmed=confirmed, company_id=company
         )
 
     def login(self, username: str, password: str) -> str:

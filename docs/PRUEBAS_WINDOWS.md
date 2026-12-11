@@ -366,3 +366,63 @@ Comprobaciones manuales pendientes en un equipo real:
 - [ ] `start.ps1 -SinNavegador` muestra la dirección y `Ctrl+C` la detiene.
 - [ ] `uninstall.ps1` pide `SI` y no borra datos.
 - [ ] `scripts\instalar-natxajo.ps1` (legado) sigue modificando el PATH del usuario: no se usa en la instalación nueva.
+
+## 12. Pendientes sin probar en Windows
+
+Nada de esta sección está probado en Windows. El entorno de desarrollo no tiene PowerShell.
+
+- **`diagnostico.ps1`: diferencia entre la rama y `main`.** En `instalacion-windows-powershell`, las
+  líneas 146 y 149 usan `"config\pruebas\$nombre ..."`. En `main` (commit `6b950fe`, «Corregir
+  interpolacion de variables en PowerShell 5.1») usan `"config\pruebas\${nombre} ..."`. En la línea 149,
+  `$nombre:` va seguido de texto, y PowerShell 5.1 puede interpretarlo como una referencia con ámbito.
+  La diferencia queda sin resolver. La rama no se sincroniza con `main` hasta que el script se pruebe
+  en PowerShell 5.1 real.
+- **CI `windows` sin trabajos.** La ejecución `48830692550`, de `e4321c3`, terminó en fallo con cero
+  trabajos y cero segundos. `gh run view --json jobs` devuelve `"jobs":[]`. Ejecuciones anteriores
+  muestran el mismo patrón. El workflow no se ha modificado. La causa parece estar en la configuración
+  de GitHub Actions, que no es visible desde el repositorio. Mientras los trabajos no se ejecuten, no
+  hay resultado de CI para Windows. La ejecución `48883047956`, de `0c6f97d`, tiene el mismo
+  resultado. El endpoint de permisos de Actions devuelve 403 a través del proxy, así que la
+  configuración no puede consultarse desde aquí. El YAML del workflow se ha leído localmente y es
+  válido, con los trabajos `pruebas-windows` e `instalacion`.
+
+Los tres puntos siguientes vienen de la auditoría de Windows. Cada uno indica si el problema está
+**confirmado en el código**, si es una **hipótesis** o si ya está **corregido**.
+
+- **M2. Desinstalación y puntos de unión (hipótesis).**
+  - Confirmado en el código: `uninstall.ps1` borra la carpeta del proyecto con
+    `Remove-Item -LiteralPath $Raiz -Recurse -Force` (opción `-EliminarTodo`, línea 67). El entorno
+    se borra con `Remove-Item -LiteralPath $ruta -Recurse -Force` (línea 95), donde `$ruta` es
+    `<raíz>\.venv`. Ningún script PowerShell del repositorio comprueba puntos de reparación
+    (`ReparsePoint`, uniones o enlaces simbólicos) antes de borrar. La limpieza en Python
+    (`maintenance/cleanup.py`) sí descarta enlaces simbólicos, pero `uninstall.ps1` no usa ese código.
+    No se ha comprobado si esa comprobación cubre las uniones de Windows.
+  - Hipótesis, no confirmada: Windows PowerShell 5.1 podría seguir un punto de unión dentro del
+    árbol y borrar el contenido de su destino.
+  - Prueba necesaria, solo en Windows y con carpetas desechables. Nunca en el proyecto real:
+    1. Crear `C:\pruebas-junction\externo\centinela.txt`.
+    2. Crear una copia del proyecto en `C:\pruebas-junction\proyecto` y, dentro, una unión con
+       `mklink /J C:\pruebas-junction\proyecto\enlace C:\pruebas-junction\externo`.
+    3. Ejecutar `.\uninstall.ps1 -EliminarTodo` desde esa copia y confirmar con `SI`.
+    4. Comprobar si `C:\pruebas-junction\externo\centinela.txt` sigue existiendo.
+    Repetir con PowerShell 7. Si el centinela desaparece, el borrado debe eliminar solo la unión y no
+    su destino. No se ha modificado el código.
+
+- **L6. Argumentos vacíos en `cli.ps1` (hipótesis).**
+  - Confirmado en el código: `cli.ps1` convierte `$args` a cadenas (línea 23). `Invoke-Python`, en
+    `scripts/nt-comun.ps1` (línea 51), los pasa con `@Argumentos`. Ninguno de los dos filtra las
+    cadenas vacías, y ninguna prueba pasa un argumento vacío a través del lanzador.
+  - Hipótesis, no confirmada: Windows PowerShell 5.1 podría descartar argumentos vacíos al invocar un
+    ejecutable nativo, de modo que la aplicación no los reciba.
+  - Prueba necesaria, en Windows PowerShell 5.1 y en PowerShell 7: ejecutar
+    `.\cli.ps1 forms list --usuario ""`, otra llamada con `"a b"` y otra con `"ñ&x"`. Comparar con la
+    llamada directa `python main.py ...` con los mismos argumentos. La aplicación debe recibir el mismo
+    número de argumentos y los mismos valores.
+
+- **O3. Ruta de validación en la cabecera (corregido).**
+  - Confirmado: la línea 5 de la cabecera de `scripts/validacion-windows.ps1` decía
+    `-File .\validacion-windows.ps1`, pero el archivo está en `scripts\`. Desde la raíz del clon esa
+    ruta no existe. El resto de la documentación ya usaba `.\scripts\validacion-windows.ps1`.
+  - Corregido: solo esa línea. Antes de cambiarla se comprobó que el archivo estaba limpio y que su
+    última modificación era de los commits del proyecto. No hay ningún cambio ajeno.
+  - Pendiente: ejecutar el comando corregido en un Windows real.

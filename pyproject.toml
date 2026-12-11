@@ -17,6 +17,9 @@ dependencies = []
 # Rangos de las versiones probadas (docs/DEPENDENCIAS.md). Ampliar un rango exige ejecutar la
 # suite con la nueva versión y actualizar requirements-dev.lock.
 dev = ["pytest>=9.1,<10", "ruff>=0.16,<0.17", "mypy>=2.3,<3"]
+# Opcional, solo para las pruebas GUI del navegador (tests/test_gui_*.py). No forma parte de `dev`
+# ni de las dependencias de ejecución. Versión fijada a la que se ejecutó la suite en Python 3.13.
+pruebas-gui = ["playwright==1.63.0"]
 
 [project.scripts]
 natxajo-auditor = "natxajo_auditor.main:main"

@@ -2,7 +2,7 @@
 # Ejecutar desde la raiz de un clon limpio del repositorio (la carpeta donde esta pyproject.toml).
 # No ejecuta install.ps1 ni modifica el PATH del usuario. Los resultados quedan en .\resultados-validacion.
 # Uso:
-#   powershell -NoProfile -ExecutionPolicy Bypass -File .\validacion-windows.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\validacion-windows.ps1
 param(
     [string]$Salida = ".\resultados-validacion"
 )

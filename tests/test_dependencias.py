@@ -72,3 +72,36 @@ def test_the_lock_pins_every_declared_development_tool_within_its_range() -> Non
 def test_the_lock_only_pins_exact_versions() -> None:
     # _lock_pins falla si una línea no es exactamente una restricción ==, o si repite un paquete.
     assert _lock_pins()
+
+
+def _gui_requirements() -> list[Requirement]:
+    extras = _project_table()["optional-dependencies"]
+    assert isinstance(extras, dict)
+    values = extras["pruebas-gui"]
+    assert isinstance(values, list)
+    return [Requirement(str(value)) for value in values]
+
+
+def test_the_gui_extra_is_optional_and_never_a_runtime_dependency() -> None:
+    names = {canonicalize_name(requirement.name) for requirement in _development_requirements()}
+    assert "playwright" not in names
+    assert [canonicalize_name(requirement.name) for requirement in _gui_requirements()] == [
+        "playwright"
+    ]
+    assert _project_table()["dependencies"] == []
+
+
+def test_the_gui_extra_is_pinned_to_one_exact_version_in_the_lock() -> None:
+    pins = _lock_pins()
+    for requirement in _gui_requirements():
+        operators = [(specifier.operator, specifier.version) for specifier in requirement.specifier]
+        assert len(operators) == 1 and operators[0][0] == "==", requirement
+        name = canonicalize_name(requirement.name)
+        assert pins[name] == Version(operators[0][1]), f"el bloqueo no coincide para {name}"
+
+
+def test_the_lock_pins_the_transitive_dependencies_of_the_gui_extra() -> None:
+    # Playwright exige pyee y greenlet. Sin fijarlos, el bloqueo no reproduce el entorno probado.
+    pins = _lock_pins()
+    for name in ("playwright", "pyee", "greenlet"):
+        assert name in pins, f"el bloqueo no fija {name}"
