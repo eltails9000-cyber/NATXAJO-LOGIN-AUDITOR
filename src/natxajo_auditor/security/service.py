@@ -13,12 +13,17 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from natxajo_auditor.core.contracts import ACCOUNT_ADMIN_PERMISSION, PLATFORM_COMPANY
+from natxajo_auditor.core.contracts import (
+    ACCOUNT_ADMIN_PERMISSION,
+    APPROVE_PERMISSION,
+    PLATFORM_COMPANY,
+    REVOKE_PERMISSION,
+)
 from natxajo_auditor.core.utilities import Clock
 from natxajo_auditor.security.accounts import DISABLED, Account, AccountStore
 from natxajo_auditor.security.authorization import Authorizer
 from natxajo_auditor.security.companies import CompanyStore
-from natxajo_auditor.security.grants import GrantStore
+from natxajo_auditor.security.grants import GrantRecord, GrantStore
 from natxajo_auditor.security.guard import OperationGuard
 from natxajo_auditor.security.installer import Installer
 from natxajo_auditor.security.roles import RoleStore
@@ -84,6 +89,36 @@ class SecurityService:
             operation,
             confirmed=confirmed,
             company_id=None,
+        )
+
+    def approve_grant(self, token: str, grant_id: int, *, confirmed: bool) -> GrantRecord:
+        """Aprueba un permiso temporal a través del guardián.
+
+        Es crítica: exige confirmación y reautenticación reciente, igual que cambiar roles. El
+        ámbito se comprueba sobre la empresa de la cuenta afectada, no sobre la del aprobador. Las
+        reglas de GrantStore (no autoaprobarse, anti-escalado, transición atómica) siguen
+        vigentes.
+        """
+        actor = self.guard.actor_for(token)
+        company = self.accounts.company_of(self.grants.get(grant_id).username)
+
+        def operation() -> GrantRecord:
+            return self.grants.approve(actor.username, grant_id, self.authorizer.is_allowed)
+
+        return self.guard.run(
+            token, APPROVE_PERMISSION, operation, confirmed=confirmed, company_id=company
+        )
+
+    def revoke_grant(self, token: str, grant_id: int, *, confirmed: bool) -> GrantRecord:
+        """Revoca un permiso temporal activo por el guardián. Mismas exigencias que aprobar."""
+        actor = self.guard.actor_for(token)
+        company = self.accounts.company_of(self.grants.get(grant_id).username)
+
+        def operation() -> GrantRecord:
+            return self.grants.revoke(actor.username, grant_id, self.authorizer.is_allowed)
+
+        return self.guard.run(
+            token, REVOKE_PERMISSION, operation, confirmed=confirmed, company_id=company
         )
 
     def login(self, username: str, password: str) -> str:

@@ -7,6 +7,9 @@ Reglas:
 - Ninguna gestión cruza empresas: quien solicita, aprueba, rechaza o revoca debe poder actuar sobre
   la empresa de la cuenta afectada. La empresa `plataforma` puede actuar sobre todas.
 - Un permiso temporal caduca a los minutos indicados. Los minutos están acotados a MAX_GRANT_MINUTES.
+- Un permiso activo cuyo plazo ha pasado se muestra como `expired`. Ese estado se calcula al leer:
+  ninguna consulta escribe en la base. Revocar exige que el plazo siga vigente en la propia
+  escritura.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from natxajo_auditor.core.contracts import APPROVE_PERMISSION, SCOPE_DENIED
+from natxajo_auditor.core.contracts import APPROVE_PERMISSION, REVOKE_PERMISSION, SCOPE_DENIED
 from natxajo_auditor.core.exceptions import AuthorizationError, ValidationError
 from natxajo_auditor.core.permissions import Permission, parse_permission
 from natxajo_auditor.core.utilities import Clock, from_iso, to_iso
@@ -25,11 +28,12 @@ from natxajo_auditor.storage.audit import AuditLog
 from natxajo_auditor.storage.database import Database
 
 MAX_GRANT_MINUTES = 240
-REVOKE_PERMISSION = "seguridad:nucleo:permiso:revocar"
 PENDING = "pending"
 ACTIVE = "active"
 REJECTED = "rejected"
 REVOKED = "revoked"
+# Estado calculado al leer. No se almacena: la base conserva `active` hasta que algo lo cambie.
+EXPIRED = "expired"
 
 Can = Callable[[str, str], bool]
 
@@ -43,8 +47,11 @@ class GrantRecord:
     reason: str
     requested_by: str
     approved_by: str | None
+    # Estado efectivo al leer: `expired` si está activo y su plazo ya pasó. Ver _estado_efectivo.
     status: str
     expires_at: datetime | None
+    # Estado tal como está en la base. Sirve para distinguirlo del efectivo.
+    estado_almacenado: str
 
 
 class GrantStore:
@@ -121,21 +128,31 @@ class GrantStore:
         return self.get(grant_id)
 
     def revoke(self, actor: str, grant_id: int, can: Can) -> GrantRecord:
+        """Revoca un permiso activo y vigente. Uno vencido ya no tiene efecto que revocar."""
         record = self.get(grant_id)
         if record.status != ACTIVE:
-            raise ValidationError("solo se puede revocar un permiso activo")
+            raise ValidationError("solo se puede revocar un permiso activo y vigente")
         target_company = self._target_company(record.username)
         self._require_scope(actor, target_company)
         if not can(actor, REVOKE_PERMISSION):
             raise AuthorizationError("no tiene permiso para revocar permisos temporales")
-        self._set_status(grant_id, ACTIVE, REVOKED, actor, "grant.revoked", target_company)
+        # El plazo se comprueba también en la escritura: si venció tras la lectura, no se revoca.
+        self._set_status(
+            grant_id,
+            ACTIVE,
+            REVOKED,
+            actor,
+            "grant.revoked",
+            target_company,
+            vigente_en=to_iso(self._clock()),
+        )
         return self.get(grant_id)
 
     def get(self, grant_id: int) -> GrantRecord:
         rows = self._database.fetchall(_SELECT + " WHERE id = ?", (grant_id,))
         if not rows:
             raise ValidationError(f"solicitud de permiso no existe: {grant_id}")
-        return _to_record(rows[0])
+        return _to_record(rows[0], self._clock())
 
     def list_grants(self, company_id: str | None = None) -> list[GrantRecord]:
         """Solicitudes ordenadas por identificador. Con company_id, solo las de esa empresa."""
@@ -147,7 +164,8 @@ class GrantStore:
                 "(SELECT username FROM accounts WHERE company_id = ?) ORDER BY id",
                 (company_id,),
             )
-        return [_to_record(row) for row in rows]
+        now = self._clock()
+        return [_to_record(row, now) for row in rows]
 
     def active_permissions(self, username: str) -> list[Permission]:
         """Permisos temporales activos y no caducados de una cuenta."""
@@ -194,13 +212,23 @@ class GrantStore:
         actor: str,
         event: str,
         company_id: str,
+        *,
+        vigente_en: str | None = None,
     ) -> None:
-        """Cambia el estado solo si la solicitud sigue en `expected`. Si no, se revierte todo."""
+        """Cambia el estado solo si la solicitud sigue en `expected`. Si no, se revierte todo.
+
+        Con `vigente_en` (instante ISO), exige además que el plazo no haya pasado
+        a esa hora. Así el cambio no depende de una lectura anterior al vencimiento.
+        """
+        condicion = "" if vigente_en is None else " AND expires_at > ?"
+        parametros: tuple[str | int, ...] = (status, grant_id, expected)
+        if vigente_en is not None:
+            parametros = (*parametros, vigente_en)
         with self._database.transaction() as connection:
             cursor = connection.execute(
                 "UPDATE permission_grants SET status = ?, updated_at = CURRENT_TIMESTAMP "
-                "WHERE id = ? AND status = ?",
-                (status, grant_id, expected),
+                "WHERE id = ? AND status = ?" + condicion,
+                parametros,
             )
             if cursor.rowcount != 1:
                 raise ValidationError(
@@ -220,9 +248,11 @@ _SELECT = (
 )
 
 
-def _to_record(row: tuple[object, ...]) -> GrantRecord:
+def _to_record(row: tuple[object, ...], now: datetime) -> GrantRecord:
     approved = row[6]
-    expires = row[8]
+    expires_text = row[8]
+    expires = from_iso(None if expires_text is None else str(expires_text))
+    almacenado = str(row[7])
     return GrantRecord(
         grant_id=int(str(row[0])),
         username=str(row[1]),
@@ -231,6 +261,18 @@ def _to_record(row: tuple[object, ...]) -> GrantRecord:
         reason=str(row[4]),
         requested_by=str(row[5]),
         approved_by=None if approved is None else str(approved),
-        status=str(row[7]),
-        expires_at=from_iso(None if expires is None else str(expires)),
+        status=_estado_efectivo(almacenado, expires, now),
+        expires_at=expires,
+        estado_almacenado=almacenado,
     )
+
+
+def _estado_efectivo(almacenado: str, expires: datetime | None, now: datetime) -> str:
+    """Estado que ve quien consulta. Un permiso activo cuyo plazo ha pasado figura como vencido.
+
+    Se calcula al leer y no se escribe. Un permiso activo sin plazo no es vigente, igual que en
+    `active_permissions`.
+    """
+    if almacenado == ACTIVE and (expires is None or expires <= now):
+        return EXPIRED
+    return almacenado

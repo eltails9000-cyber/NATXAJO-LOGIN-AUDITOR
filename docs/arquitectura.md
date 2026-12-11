@@ -167,6 +167,8 @@ el evento, y el diagnóstico los muestra junto con la antigüedad del pendiente 
 reanuda al arrancar, después de cada emisión y en las lecturas de auditoría, con un máximo de cinco
 lotes de 200 eventos por llamada. El arranque se detiene si el conjunto de consumidores no coincide con
 el guardado en la base: todas las instancias que comparten una base registran los mismos consumidores.
+El registro se sella al verificar el arranque y en el primer despacho. Un consumidor registrado después
+lanza `ConfigurationError`: no se registra en silencio sin recibir los eventos ya entregados.
 La auditoría es un consumidor más. Las categorías
 `operativo` y `seguridad` se guardan por separado.
 

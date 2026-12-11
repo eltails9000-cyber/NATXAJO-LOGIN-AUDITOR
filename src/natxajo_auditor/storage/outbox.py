@@ -264,8 +264,26 @@ class EventOutbox:
         # Último error persistente de almacenamiento visto por este proceso. Sirve al diagnóstico
         # cuando la base no admite la anotación en el propio evento. Se borra al entregar.
         self._ultimo_error_persistente: str | None = None
+        # Registro sellado: se cierra al verificar el arranque (verificar_consumidores) o en el
+        # primer despacho, lo que ocurra antes. Un consumidor tardío no recibiría los eventos ya
+        # entregados, así que se rechaza en lugar de registrarse en silencio.
+        self._sellado = False
+
+    @property
+    def sellado(self) -> bool:
+        return self._sellado
+
+    def sellar(self) -> None:
+        """Cierra el registro de consumidores. Es irreversible para esta instancia."""
+        self._sellado = True
 
     def register(self, consumer: Consumer) -> None:
+        if self._sellado:
+            raise ConfigurationError(
+                f"el registro de consumidores está sellado; {consumer.name} llegaría después de "
+                "eventos ya entregados y no los recibiría. Registre todos los consumidores antes "
+                "de verificar el arranque."
+            )
         if consumer.name in self._consumers:
             raise ValidationError(f"el consumidor ya está registrado: {consumer.name}")
         self._consumers[consumer.name] = consumer
@@ -320,6 +338,8 @@ class EventOutbox:
         mientras otro hilo despacha no queda sin entregar.
         """
         total = DispatchReport()
+        # A partir del primer despacho el conjunto de consumidores queda fijado.
+        self._sellado = True
         self._trabajo_pendiente.set()
         while True:
             if not self._cerrojo_despacho.acquire(blocking=False):
@@ -603,6 +623,8 @@ def verificar_consumidores(database: Database, outbox: EventOutbox) -> None:
             "entregados sin que su consumidor los recibiera. Cambiar el conjunto requiere una "
             "migración versionada."
         )
+    # Verificado: el conjunto del arranque es el de la base. Desde aquí no se registra nadie más.
+    outbox.sellar()
 
 
 def _sumar(a: DispatchReport, b: DispatchReport) -> DispatchReport:

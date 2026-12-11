@@ -17,6 +17,7 @@ from natxajo_auditor.core.credenciales import Autoridad, CredencialTrabajo
 PLATFORM_COMPANY = "plataforma"
 SCOPE_DENIED = "la operación pertenece a otra empresa"
 APPROVE_PERMISSION = "seguridad:nucleo:permiso:aprobar"
+REVOKE_PERMISSION = "seguridad:nucleo:permiso:revocar"
 
 # Permisos de la etapa 4. La terminal y los servicios los comparten: se definen una sola vez.
 AUDIT_READ_PERMISSION = "auditoria:nucleo:evaluacion:leer"
