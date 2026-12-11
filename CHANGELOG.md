@@ -28,6 +28,10 @@ y criterios en `docs/RELEASE_0.2.0_PRE.md`.
 
 ### Changed
 
+- **Cambio de API:** `AuditLog` exige el bus compartido de la plataforma: `AuditLog(database, outbox)`.
+  `AuditLog(database)` sin bus deja de existir (`TypeError`). Un bus sin el consumidor `auditoria`
+  (`AuditConsumer`) se rechaza con `ConfigurationError`. La composición de producción ya pasaba el bus
+  compartido; quien construya `AuditLog` fuera de ella debe hacer lo mismo.
 - La versión del núcleo que usan los manifiestos y los plugins es `KERNEL_VERSION = "0.1.0"`, no la
   versión del paquete. Sin este cambio, `0.2.0-pre.1` no pasaría la validación SEMVER y el manifiesto
   `versions/0.1.0` dejaría de ser compatible. Decisión D13 en `docs/arquitectura.md`.
@@ -42,6 +46,9 @@ y criterios en `docs/RELEASE_0.2.0_PRE.md`.
 
 ### Fixed
 
+- `AuditLog` sin bus compartido creaba un bus privado: un evento quedaba marcado como entregado en la
+  tabla común sin que el consumidor compartido lo recibiera. El bus es ahora obligatorio y debe tener
+  `AuditConsumer`. Regresión: `tests/test_auditlog_bus_compartido.py`.
 - Un evento `dead` no vuelve a `delivered` por una entrega local; reencolarlo sigue siendo la única vía.
 - El informe de despacho cuenta solo las transiciones hechas por la llamada. No cuenta los eventos que
   entregó otra instancia ni los fallos tardíos.
@@ -52,6 +59,10 @@ y criterios en `docs/RELEASE_0.2.0_PRE.md`.
 
 - Un consumidor del bus no puede escribir tablas de la plataforma ni modificar la auditoría: se ejecuta
   bajo un autorizador de SQLite, comprobado por pruebas (`denegacion_del_autorizador`).
+- Revisión de seguridad por lectura de código: autorización en el servidor, separación entre empresas,
+  sesiones y CSRF, SQL parametrizado, rutas de archivo, informes, firmas y motor HTTP. No hay hallazgos
+  confirmados, así que esta pre-release no corrige ninguna vulnerabilidad. No se revisaron en detalle
+  `security/grants.py`, `core/limites.py`, `pruebas/interactivo.py` ni `storage/restauracion.py`.
 - Los errores persistentes de almacenamiento no se descartan en silencio: quedan anotados en el evento y
   en el diagnóstico. Los que no son de almacenamiento consumen intentos y, tras cinco, el evento pasa a
   cola de fallidos.
@@ -68,9 +79,6 @@ y criterios en `docs/RELEASE_0.2.0_PRE.md`.
   disponible en el entorno de desarrollo (quedan como omitidos en las pruebas).
 - Las alertas de errores persistentes de SQLite se guardan solo en memoria del proceso.
 - Los consumidores se registran antes de arrancar. En `src` no hay registro posterior al arranque.
-- `AuditLog` sin bus compartido crea un bus privado: un evento puede quedar marcado como entregado sin que
-  el consumidor compartido lo reciba. La composición de producción pasa el bus compartido; el defecto
-  está reproducido y no corregido (ver `docs/RELEASE_0.2.0_PRE.md`, riesgos).
 - Las pruebas de la GUI con navegador no se ejecutan con Python 3.11 en el entorno de desarrollo.
 - Las afirmaciones de las etapas anteriores no se han vuelto a auditar línea a línea en esta preparación.
 

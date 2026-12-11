@@ -9,11 +9,11 @@ from natxajo_auditor.modules.dependency_graph import resolve_load_order
 from natxajo_auditor.modules.discovery import discover_modules
 from natxajo_auditor.modules.manager import DISABLED_EVENT, ENABLED_EVENT, ModuleManager
 from natxajo_auditor.modules.manifest import ModuleManifest
-from natxajo_auditor.storage.audit import AuditLog
 from natxajo_auditor.storage.database import Database
 from natxajo_auditor.storage.migrations import apply_migrations
 from natxajo_auditor.versioning.manager import VersionManager
 from natxajo_auditor.versioning.registry import VersionRegistry
+from tests.apoyo_auditoria import registro_de_auditoria
 
 
 def _valid() -> dict[str, Any]:
@@ -41,7 +41,7 @@ def database(tmp_path: Path) -> Iterator[Database]:
 
 @pytest.fixture
 def modules(tmp_path: Path, database: Database) -> ModuleManager:
-    return ModuleManager(tmp_path / "modules", database, AuditLog(database))
+    return ModuleManager(tmp_path / "modules", database, registro_de_auditoria(database))
 
 
 # Manifiesto
@@ -178,7 +178,7 @@ def test_state_changes_are_audited(
     make_module(tmp_path / "modules", "base_mod")
     modules.enable("base_mod")
     modules.disable("base_mod")
-    types = {event["event_type"] for event in AuditLog(database).list_events(limit=10)}
+    types = {event["event_type"] for event in registro_de_auditoria(database).list_events(limit=10)}
     assert {ENABLED_EVENT, DISABLED_EVENT} <= types
 
 
@@ -194,9 +194,9 @@ def test_state_survives_reopening_the_database(
     reopened = Database(tmp_path / "storage" / "modulos.db")
     reopened.open()
     try:
-        assert ModuleManager(tmp_path / "modules", reopened, AuditLog(reopened)).is_enabled(
-            "base_mod"
-        )
+        assert ModuleManager(
+            tmp_path / "modules", reopened, registro_de_auditoria(reopened)
+        ).is_enabled("base_mod")
     finally:
         reopened.close()
 
@@ -243,7 +243,7 @@ def test_version_requires_its_modules_to_be_enabled(
     manager = VersionManager(
         registry=VersionRegistry(versions),
         database=database,
-        audit=AuditLog(database),
+        audit=registro_de_auditoria(database),
         kernel_version="0.1.0",
         module_enabled=modules.is_enabled,
     )

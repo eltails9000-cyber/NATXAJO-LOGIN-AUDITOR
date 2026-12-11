@@ -40,6 +40,9 @@ la contención de SQLite; y dejar documentado lo que hay, lo que está probado y
   PowerShell 7 si existe) y la sintaxis de los JavaScript. Escribe en `resultados-validacion/`.
 - `tests/test_identidad_prerelease.py`: pruebas de identidad, de la API de sesión, del estado de la terminal
   y de la coherencia de los documentos obligatorios.
+- Corrección del bus de `AuditLog`: el bus compartido de la plataforma es obligatorio y debe tener
+  `AuditConsumer`. Un bus privado marcaba eventos como entregados sin escribirlos. Cambio de API en
+  «Compatibilidad».
 
 ### Heredadas de la rama (ya en el código; ver `CHANGELOG.md`, «Historial detallado por etapa»)
 
@@ -68,12 +71,18 @@ la contención de SQLite; y dejar documentado lo que hay, lo que está probado y
   declara activas.
 - `pyproject.toml`: `version = "0.2.0rc1"`. No se añaden dependencias.
 - `.gitignore`: `/resultados-validacion/` y `/.venv*/`.
+- `storage/audit.py`: `AuditLog(database, outbox)` exige el bus compartido y verifica que tenga `AuditConsumer`.
+  `AuditLog(database)` sin bus deja de existir. La composición de producción ya pasaba el bus.
 - Documentación: `README.md`, `CHANGELOG.md`, `docs/IMPLEMENTATION_STATUS.md`, `docs/arquitectura.md`,
   `docs/INSTALACION_WINDOWS.md`, `docs/INTERFAZ_GRAFICA.md`, `docs/PRUEBAS_WINDOWS.md` y este documento.
 - `docs/PRUEBAS_WINDOWS.md`: corregidos el nombre de la rama de clonado, la cifra de pruebas de una rama
   anterior y la afirmación de que la CI no existía.
 - Pruebas: `tests/test_entry_point.py` espera la versión nueva (antes `0.1.0`); el cambio no reduce ninguna
   comprobación. `tests/test_identidad_prerelease.py` es nuevo.
+- Pruebas del bus de `AuditLog`: `tests/test_auditlog_bus_compartido.py` (nuevo) y el helper
+  `tests/apoyo_auditoria.py` (nuevo, `registro_de_auditoria`). Se migran las 17 construcciones de `AuditLog`
+  sin bus. Dos tests de `test_auditoria_postimplementacion.py` dependían del bus privado y se reescriben con un
+  único bus. En `test_outbox_fase_b.py`, dos tests registran ahora `AuditConsumer` en su bus.
 - Sin migraciones. La clave `outbox_consumidores` de `platform_metadata` se crea en el primer arranque, como
   en la rama; esta preparación no cambia su formato.
 
@@ -90,6 +99,7 @@ la contención de SQLite; y dejar documentado lo que hay, lo que está probado y
 | CMD (`natxajo.cmd`) | NOT TESTED | Igual que PowerShell 5.1 |
 | Manifiesto de versión `versions/0.1.0` | PASS | `tests/test_identidad_prerelease.py` comprueba `compatible_kernel` frente a `KERNEL_VERSION` |
 | Base de datos existente | Sin cambios | Sin migraciones nuevas. SHA-256 de `storage/natxajo.db` antes y después: `dcc87c19504bd0676e7f6bb75598844e301e5c9d1f8e645e5e91529bf32fe6da` |
+| API de `AuditLog` | CAMBIO INCOMPATIBLE | `AuditLog(database)` sin bus lanza `TypeError`. Un bus sin `AuditConsumer` lanza `ConfigurationError`. Migración: pasar el bus compartido. En `src` solo construye `AuditLog` `kernel/composition.py`, que ya lo hace |
 
 ## Pruebas realizadas
 
@@ -112,12 +122,15 @@ Clasificación: PASS, FAIL, SKIPPED, BLOCKED o NOT TESTED.
 
 | Comprobación | Entorno | Resultado | Detalle |
 |---|---|---|---|
-| Suite completa | Python 3.13.18, Linux | PASS | 1688 recogidas: 1682 aprobadas, 6 omitidas, 0 fallidas. Omitidas: `msvcrt` (solo Windows), PowerShell y `pwsh` no disponibles (2), lanzador sin PowerShell (1), integración de Windows sin PowerShell (2) |
-| Suite completa | Python 3.11.18, Linux | PASS con omisiones del entorno | 1678 recogidas: 1672 aprobadas, 6 omitidas, 0 fallidas. Además, `tests/test_gui_navegador.py` (5 pruebas) no se recoge: `greenlet` del entorno está compilado para 3.13. Las omisiones de Windows son las mismas que en 3.13 |
+| Suite completa | Python 3.13.18, Linux | PASS | 1691 recogidas: 1685 aprobadas, 6 omitidas, 0 fallidas. Omitidas: `msvcrt` (solo Windows), PowerShell y `pwsh` no disponibles (2), lanzador sin PowerShell (1), integración de Windows sin PowerShell (2) |
+| Suite completa | Python 3.11.18, Linux | PASS con omisiones del entorno | 1681 recogidas: 1675 aprobadas, 6 omitidas, 0 fallidas. Además, 10 pruebas de la GUI que dependen de `tests/test_gui_navegador.py` no se recogen: `greenlet` del entorno está compilado para 3.13. Las omisiones de Windows son las mismas que en 3.13 |
 | Identidad y coherencia documental | Python 3.13.18 | PASS | `tests/test_identidad_prerelease.py`: 11 pruebas |
+| Regresión del bus compartido de `AuditLog` | Python 3.13.18 y 3.11.18 | PASS | `tests/test_auditlog_bus_compartido.py`: 3 pruebas. Antes de la corrección, 2 de ellas fallaban: el defecto quedó reproducido |
 | `--version` de la CLI | Python 3.13.18 | PASS | `tests/test_entry_point.py`: versión, PRE-RELEASE, STATUS y advertencia |
+| Revisión de seguridad por lectura | No ejecutada | SIN HALLAZGOS CONFIRMADOS | Revisión de solo lectura de las rutas de escritura, sesiones, SQL, rutas de archivo, informes, GUI, firmas y motor HTTP. Tres puntos abiertos se comprobaron a mano. No hubo nada que reproducir. No cubre `security/grants.py`, `core/limites.py`, `pruebas/interactivo.py` ni `storage/restauracion.py` |
+| Diagnóstico de eventos (coherencia GUI/terminal) | Python 3.13.18 | PASS por lectura | GUI y terminal usan el mismo `maintenance.diagnose`. Los errores de base de datos se etiquetan como persistentes y los del proceso como «en este proceso» |
 | Ruff check | ruff 0.16.9 | PASS | «All checks passed!» |
-| Ruff format --check | ruff 0.16.9 | PASS | 261 archivos formateados |
+| Ruff format --check | ruff 0.16.9 | PASS | 263 archivos formateados |
 | Mypy estricto | mypy 2.3.1, `--strict src` | PASS | 119 archivos, sin errores |
 | Sintaxis JavaScript | `node --check` | PASS | `core.js`, `components.js`, `pages.js`, `formularios.js`, `app.js` |
 | Forma de los scripts de Windows | pytest | PASS con omisiones | `test_instalacion_windows.py`, `test_lanzador.py`, `test_instalador_path.py`; el análisis con PowerShell se omite |
@@ -128,9 +141,12 @@ Clasificación: PASS, FAIL, SKIPPED, BLOCKED o NOT TESTED.
 | CI `windows.yml` | GitHub Actions | FAIL (sin jobs) | Las ejecuciones registradas terminan en `failure` en 0 s y sin jobs; no hay resultado que evaluar |
 | Huella SHA-256 de `storage/natxajo.db` | Linux | PASS | Sin cambios: `dcc87c19504bd0676e7f6bb75598844e301e5c9d1f8e645e5e91529bf32fe6da` antes y después |
 
-Nota sobre las cifras: antes de añadir las 11 pruebas de identidad, la rama tenía 1671 aprobadas en 3.13 y 1661
-en 3.11, medidas en la preparación anterior. Por eso el total actual es 11 mayor en ambos. La diferencia entre
-3.13 y 3.11 (10 pruebas recogidas) son las de navegador de la GUI descritas arriba.
+Nota sobre las cifras: la tabla es la ejecución final de esta preparación, después de corregir el bus de
+`AuditLog`. La ejecución anterior, con las mismas pruebas salvo las 3 de regresión, dio 1682 aprobadas en 3.13 y
+1672 en 3.11. La diferencia entre 3.13 y 3.11 son 10 pruebas de la GUI que no se recogen en 3.11: 5 de
+`tests/test_gui_navegador.py` y 5 de los módulos que importan de él (`test_gui_campos_personalizados.py`,
+`test_gui_extremo_a_extremo.py`, `test_gui_navegador_formularios.py` y `test_gui_peticion_interactiva.py`). Es la
+misma causa: `greenlet`. La comparación de identificadores se hizo con `--co` en ambos intérpretes.
 
 ## Limitaciones
 
@@ -151,22 +167,24 @@ en 3.11, medidas en la preparación anterior. Por eso el total actual es 11 mayo
 
 ## Riesgos conocidos
 
-1. **`AuditLog` sin bus compartido.** Sin bus compartido, `AuditLog` crea un bus privado. Un evento puede
-   quedar marcado como entregado sin que el consumidor compartido lo reciba. Reproducido en
-   `scratchpad` con un script fuera del repositorio. La composición de producción pasa el bus compartido, así
-   que el defecto es latente. Lo usan 20 sitios de llamada en las pruebas. No se corrige aquí porque exige
-   cambiar la firma pública: hacer el bus obligatorio.
-2. **Consumidores registrados después del arranque.** La verificación de consumidores se hace al arrancar,
+1. **Consumidores registrados después del arranque.** La verificación de consumidores se hace al arrancar,
    antes del primer despacho. Un consumidor registrado después no entra en esa verificación. En `src` no
    hay registros posteriores al arranque; solo los hacen las pruebas.
-3. **Códigos de error SQLite en Windows.** En Linux con Python 3.11 y 3.13 se han medido tres códigos:
+2. **Códigos de error SQLite en Windows.** En Linux con Python 3.11 y 3.13 se han medido tres códigos:
    `database is locked` (5), base de solo lectura (8) y no se puede abrir (14). Los demás códigos que
    clasifica el outbox (6, 10, 11, 13) son las constantes de la documentación de SQLite y no se han
    medido. En Windows no se ha comprobado ninguno. El script de validación imprime los códigos
    con un sondeo, pero no los compara con valores esperados.
-4. **Ejecución de la CI.** Sin una ejecución válida de `windows.yml`, no hay verificación automática en
+3. **Ejecución de la CI.** Sin una ejecución válida de `windows.yml`, no hay verificación automática en
    Windows.
-5. **Historial de etapas.** Las afirmaciones históricas no se han vuelto a comprobar (ver «Limitaciones»).
+4. **Historial de etapas.** Las afirmaciones históricas no se han vuelto a comprobar (ver «Limitaciones»).
+5. **Revisión de seguridad por lectura.** No hay hallazgos confirmados, pero no es una auditoría externa. Quedan
+   sin revisar en detalle `security/grants.py`, `core/limites.py`, `pruebas/interactivo.py` y
+   `storage/restauracion.py`.
+6. **Actualización de plugins desde una carpeta del servidor.** `POST /api/acciones/plugins/actualizar` acepta
+   una carpeta del servidor. Exige permiso de versión, confirmación, reautenticación y verificación de firma y de
+   clave del editor antes de instalar (`plugins/manager.py`). Es una capacidad administrativa, no un recorrido de
+   rutas; quien tenga ese permiso puede instalar cualquier paquete que pase esas comprobaciones.
 
 ## Advertencia de no producción
 
@@ -212,10 +230,9 @@ desde la terminal, y validación en Windows.
 2. Una ejecución válida de `windows.yml` en GitHub Actions.
 3. Python 3.14 probado con la suite completa.
 4. Auditoría línea a línea de las afirmaciones de las etapas 2 a 5.3.
-5. Corrección del riesgo 1: el bus compartido obligatorio en `AuditLog`.
-6. Decisión explícita sobre las áreas A a H: implementarlas con pruebas o excluirlas de la línea estable.
-7. Revisión independiente de los controles de autenticación y de la auditoría.
-8. Autorización explícita para publicar la release y la etiqueta.
+5. Decisión explícita sobre las áreas A a H: implementarlas con pruebas o excluirlas de la línea estable.
+6. Revisión independiente de los controles de autenticación y de la auditoría.
+7. Autorización explícita para publicar la release y la etiqueta.
 
 ## Publicación
 

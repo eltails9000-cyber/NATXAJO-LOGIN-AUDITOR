@@ -3,10 +3,10 @@ from pathlib import Path
 import pytest
 
 from natxajo_auditor.core.exceptions import AuthorizationError, StorageError
-from natxajo_auditor.storage.audit import AuditLog
 from natxajo_auditor.storage.backups import BackupManager
 from natxajo_auditor.storage.database import Database
 from natxajo_auditor.storage.migrations import Migration, apply_migrations
+from tests.apoyo_auditoria import registro_de_auditoria
 
 
 @pytest.fixture
@@ -59,7 +59,7 @@ def test_migration_versions_must_be_ascending(database: Database) -> None:
 
 def test_audit_log_records_and_lists(database: Database) -> None:
     apply_migrations(database)
-    audit = AuditLog(database)
+    audit = registro_de_auditoria(database)
     audit.record("version.activated", {"to": "0.2.0", "from": "0.1.0", "reason": "prueba"})
     events = audit.list_events()
     assert events[0]["event_type"] == "version.activated"

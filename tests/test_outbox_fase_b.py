@@ -19,7 +19,7 @@ from natxajo_auditor.kernel import composition
 from natxajo_auditor.kernel.context import RuntimeContext
 from natxajo_auditor.kernel.kernel import Kernel
 from natxajo_auditor.maintenance.diagnostics import Status, _outbox
-from natxajo_auditor.storage.audit import AuditLog
+from natxajo_auditor.storage.audit import AuditConsumer, AuditLog
 from natxajo_auditor.storage.database import Database
 from natxajo_auditor.storage.outbox import DispatchReport, EventOutbox
 from tests.apoyo_outbox import (
@@ -139,6 +139,7 @@ def test_reanudacion_desde_una_lectura_de_auditoria(base: Database) -> None:
     efecto = Efecto()
     bus = EventOutbox(base, reloj)
     bus.register(efecto)
+    bus.register(AuditConsumer())
     auditoria = AuditLog(base, bus)
     auditoria.list_events(limit=10)
     assert efecto.llamadas == 1000
@@ -211,6 +212,7 @@ def test_reencolar_evento_con_efecto_ya_aplicado_no_repite_el_efecto(base: Datab
     sembrar(base)
     efecto = Efecto()
     bus.register(efecto)
+    bus.register(AuditConsumer())
     assert bus.dispatch_pending().delivered == 1
 
     base.execute("UPDATE event_outbox SET status = 'dead', attempts = 5 WHERE name = ?", (EVENTO,))

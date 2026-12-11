@@ -6,13 +6,13 @@ import pytest
 
 from natxajo_auditor.core.exceptions import ValidationError, VersionError
 from natxajo_auditor.core.validation import kernel_matches
-from natxajo_auditor.storage.audit import AuditLog
 from natxajo_auditor.storage.database import Database
 from natxajo_auditor.storage.migrations import apply_migrations
 from natxajo_auditor.versioning.channels import Channel
 from natxajo_auditor.versioning.manager import ACTIVE_KEY, VersionManager
 from natxajo_auditor.versioning.manifest import VersionManifest
 from natxajo_auditor.versioning.registry import VersionRegistry
+from tests.apoyo_auditoria import registro_de_auditoria
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -86,7 +86,7 @@ def manager(tmp_path: Path, make_manifest: Callable[..., Path]) -> VersionManage
     return VersionManager(
         registry=VersionRegistry(versions),
         database=database,
-        audit=AuditLog(database),
+        audit=registro_de_auditoria(database),
         kernel_version="0.1.0",
     )
 
@@ -117,7 +117,7 @@ def test_unresolved_dependencies_block_loading(
     database.open()
     apply_migrations(database)
     manager = VersionManager(
-        VersionRegistry(versions), database, AuditLog(database), kernel_version="0.1.0"
+        VersionRegistry(versions), database, registro_de_auditoria(database), kernel_version="0.1.0"
     )
     with pytest.raises(VersionError):
         manager.load("0.1.0")
@@ -156,7 +156,7 @@ def test_active_version_survives_new_manager_instance(
     database = Database(tmp_path / "storage" / "versions.db")
     database.open()
     reopened = VersionManager(
-        VersionRegistry(tmp_path / "versions"), database, AuditLog(database), "0.1.0"
+        VersionRegistry(tmp_path / "versions"), database, registro_de_auditoria(database), "0.1.0"
     )
     assert reopened.active == "0.1.0"
     assert database.fetchall(

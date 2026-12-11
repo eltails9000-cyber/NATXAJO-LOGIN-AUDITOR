@@ -21,10 +21,11 @@ from natxajo_auditor.kernel.kernel import SERVICE_DATABASE, Kernel
 from natxajo_auditor.security.accounts import MAX_FAILED_ATTEMPTS, AccountStore
 from natxajo_auditor.security.installer import Installer
 from natxajo_auditor.security.sessions import MAX_CONCURRENT_SESSIONS
-from natxajo_auditor.storage.audit import AuditLog
+from natxajo_auditor.storage.audit import AuditConsumer, AuditLog
 from natxajo_auditor.storage.database import Database
 from natxajo_auditor.storage.migrations import apply_migrations
 from natxajo_auditor.storage.outbox import EventOutbox
+from tests.apoyo_auditoria import registro_de_auditoria
 from tests.conftest import ADMIN_PASSWORD, ADMIN_USER, install_administrator
 
 PASSWORD = "contraseña-de-prueba-3"
@@ -43,6 +44,11 @@ def _database(kernel: Kernel) -> Database:
 
 def _count(database: Database, sql: str, params: tuple[Any, ...] = ()) -> int:
     return int(database.fetchall(sql, params)[0][0])
+
+
+def _historial(database: Database) -> list[tuple[Any, ...]]:
+    filas = database.fetchall("SELECT event_id, event_type, payload FROM audit_events ORDER BY id")
+    return [tuple(fila) for fila in filas]
 
 
 @pytest.fixture
@@ -312,15 +318,20 @@ class Intruso:
 def test_a_consumer_cannot_alter_the_platform_or_its_history(
     bus_database: Database, sql: str
 ) -> None:
-    AuditLog(bus_database).record("module.enabled", {"module": "alfa"})
-    before = _count(bus_database, "SELECT COUNT(*) FROM audit_events")
-    outbox = EventOutbox(bus_database, _clock, max_attempts=1)
-    outbox.register(Intruso(sql))
-    outbox.emit("module.enabled", {"module": "beta"})
-    dead = outbox.dead_events()
+    bus = EventOutbox(bus_database, _clock, max_attempts=1)
+    bus.register(AuditConsumer())
+    audit = AuditLog(bus_database, bus)
+    audit.record("module.enabled", {"module": "alfa"})
+    before = _historial(bus_database)
+    bus.register(Intruso(sql))
+    audit.record("module.enabled", {"module": "beta"})
+    dead = bus.dead_events()
     assert len(dead) == 1
     assert "not authorized" in str(dead[0]["last_error"])
-    assert _count(bus_database, "SELECT COUNT(*) FROM audit_events") == before
+    despues = _historial(bus_database)
+    # El intruso no toca lo ya registrado. Beta la añade AuditConsumer, y solo esa fila.
+    assert despues[: len(before)] == before
+    assert len(despues) == len(before) + 1
     assert (
         _count(
             bus_database, "SELECT COUNT(*) FROM event_deliveries WHERE consumer = ?", ("intruso",)
@@ -331,11 +342,15 @@ def test_a_consumer_cannot_alter_the_platform_or_its_history(
 
 def test_the_restriction_ends_with_the_consumer_run(bus_database: Database) -> None:
     """Tras ejecutar un consumidor, la conexión vuelve a aceptar escrituras normales."""
-    outbox = EventOutbox(bus_database, _clock)
-    outbox.register(Contador())
-    outbox.emit("module.enabled", {"module": "alfa"})
-    AuditLog(bus_database).record("module.enabled", {"module": "beta"})
-    assert _count(bus_database, "SELECT COUNT(*) FROM audit_events") == 1
+    bus = EventOutbox(bus_database, _clock)
+    contador = Contador()
+    bus.register(contador)
+    bus.register(AuditConsumer())
+    audit = AuditLog(bus_database, bus)
+    audit.record("module.enabled", {"module": "alfa"})
+    audit.record("module.enabled", {"module": "beta"})
+    assert contador.calls == 2
+    assert _count(bus_database, "SELECT COUNT(*) FROM audit_events") == 2
 
 
 # --- Instalador: el código y el estado viven en la base de datos, no en el proceso ------------
@@ -349,7 +364,7 @@ def test_the_installation_code_is_single_use_across_connections(kernel: Kernel) 
     second = Database(_database(kernel).path)
     second.open()
     try:
-        audit = AuditLog(second)
+        audit = registro_de_auditoria(second)
         accounts = AccountStore(second, audit, utc_now, 1_000)
         other = Installer(second, audit, utc_now, 1_000, accounts)
         with pytest.raises(ValidationError):

@@ -16,6 +16,7 @@ from natxajo_auditor.storage.audit import AuditConsumer, AuditLog
 from natxajo_auditor.storage.database import Database
 from natxajo_auditor.storage.migrations import apply_migrations
 from natxajo_auditor.storage.outbox import EventOutbox
+from tests.apoyo_auditoria import registro_de_auditoria
 
 NOW = datetime(2026, 1, 1, 9, 0, tzinfo=UTC)
 
@@ -84,7 +85,7 @@ def _deliveries(database: Database, consumer: str) -> int:
 
 
 def test_undeclared_events_are_refused(database: Database) -> None:
-    audit = AuditLog(database)
+    audit = registro_de_auditoria(database)
     with pytest.raises(ValidationError, match="no declarado"):
         audit.record("prueba", {})
     with pytest.raises(ValidationError, match="faltan claves"):
@@ -97,7 +98,7 @@ def test_undeclared_events_are_refused(database: Database) -> None:
 
 
 def test_payload_values_must_be_scalars_or_text_lists(database: Database) -> None:
-    audit = AuditLog(database)
+    audit = registro_de_auditoria(database)
     with pytest.raises(ValidationError, match="valor no admitido"):
         audit.record("module.enabled", {"module": {"id": "alfa"}})
     with pytest.raises(ValidationError, match="valor no admitido"):
@@ -111,7 +112,7 @@ def test_company_identifiers_are_checked_when_emitted(database: Database) -> Non
 
 
 def test_events_disappear_with_a_rolled_back_transaction(database: Database) -> None:
-    audit = AuditLog(database)
+    audit = registro_de_auditoria(database)
     with pytest.raises(RuntimeError), database.transaction() as connection:
         audit.record("module.enabled", {"module": "alfa"}, connection=connection)
         raise RuntimeError("cambio revertido")
@@ -120,7 +121,7 @@ def test_events_disappear_with_a_rolled_back_transaction(database: Database) -> 
 
 
 def test_committed_events_keep_their_category_and_company(database: Database) -> None:
-    audit = AuditLog(database)
+    audit = registro_de_auditoria(database)
     audit.record("module.enabled", {"module": "alfa"})
     audit.record("account.login_failed", {"username": "nadie", "locked": False})
     audit.record("module.enabled", {"module": "beta"}, company_id="acme")
