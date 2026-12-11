@@ -31,7 +31,7 @@ from natxajo_auditor.pruebas.cliente import TIPO_JSON
 from natxajo_auditor.pruebas.interactivo import SesionInteractiva, validar_peticion
 from natxajo_auditor.pruebas.objetivos import normalizar_origen
 from natxajo_auditor.security.accounts import DISABLED
-from natxajo_auditor.storage.audit import AuditLog
+from tests.apoyo_auditoria import registro_de_auditoria
 from tests.conftest import install_administrator
 
 CLAVE = "contraseña-de-prueba-9"
@@ -94,7 +94,7 @@ def _ejecutar(
 
 
 def _eventos(kernel: Kernel, tipo: str) -> list[dict[str, Any]]:
-    auditoria = AuditLog(kernel.services.fetch(DATABASE))
+    auditoria = registro_de_auditoria(kernel.services.fetch(DATABASE))
     return [e for e in auditoria.list_events(limit=500) if e["event_type"] == tipo]
 
 

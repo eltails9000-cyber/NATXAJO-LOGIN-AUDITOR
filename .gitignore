@@ -231,3 +231,7 @@ __marimo__/
 
 # Estado local de herramientas (worktrees de agentes): nunca se versiona.
 .claude/
+
+# Validación en Windows (scripts/validacion-windows.ps1): resultados y entornos locales.
+/resultados-validacion/
+/.venv*/

@@ -1,5 +1,13 @@
 # Instalación de NATXAJO-LOGIN-AUDITOR en Windows
 
+> **NATXAJO LOGIN AUDITOR 0.2.0 PRE-RELEASE · STATUS: NOT PRODUCTION READY**
+>
+> This is a pre-release version intended for testing and evaluation. It is not recommended for production environments.
+>
+> Esta instalación no está verificada en Windows: los scripts tienen pruebas estáticas en Linux, pero no
+> se han ejecutado en un equipo Windows. El procedimiento de validación está en `docs/PRUEBAS_WINDOWS.md`
+> y en `scripts/validacion-windows.ps1`.
+
 Esta guía parte de cero. No hace falta saber Python, pip, Git ni los entornos virtuales: cada paso
 trae el comando listo para copiar y pegar en PowerShell.
 

@@ -9,7 +9,12 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
-from natxajo_auditor import __version__
+from natxajo_auditor import (
+    ADVERTENCIA_PRERELEASE,
+    ESTADO_PRERELEASE,
+    IDENTIFICACION_PRERELEASE,
+    __version__,
+)
 from natxajo_auditor.core.exceptions import NatxajoError
 from natxajo_auditor.interfaces.cli.app import GRUPOS, ejecutar_cli, es_comando_cli
 from natxajo_auditor.interfaces.gui import run_gui
@@ -21,13 +26,23 @@ from natxajo_auditor.kernel.kernel import Kernel
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="natxajo-auditor",
-        description="Plataforma modular de auditoría defensiva de autenticación.",
+        description=(
+            "Plataforma modular de auditoría defensiva de autenticación. "
+            f"{IDENTIFICACION_PRERELEASE} · {ESTADO_PRERELEASE}. {ADVERTENCIA_PRERELEASE}"
+        ),
         epilog=(
             "Línea de comandos: natxajo-auditor <grupo> <acción> [opciones]. "
             f"Grupos: {', '.join(GRUPOS)}. Use '<grupo> --help' para ver sus acciones."
         ),
     )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=(
+            f"%(prog)s {__version__} ({IDENTIFICACION_PRERELEASE}; {ESTADO_PRERELEASE}). "
+            f"{ADVERTENCIA_PRERELEASE}"
+        ),
+    )
     parser.add_argument(
         "--gui",
         action="store_true",

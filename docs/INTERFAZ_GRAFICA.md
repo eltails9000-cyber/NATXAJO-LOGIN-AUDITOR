@@ -11,6 +11,11 @@ python main.py --gui --sin-navegador  # muestra la dirección sin abrir el naveg
 
 `--sin-navegador` sin `--gui` es un error de uso y la aplicación no arranca.
 
+**Aviso de pre-release.** En `0.2.0-pre.1` la página de acceso y todas las pantallas muestran el aviso
+«NATXAJO LOGIN AUDITOR 0.2.0 PRE-RELEASE · STATUS: NOT PRODUCTION READY». La cabecera indica
+«PRE-RELEASE» junto a la versión. El servidor envía esta identificación en `pre_release` de `/api/sesion`.
+La interfaz no se ha probado en Windows; las pruebas automatizadas se ejecutan en Linux.
+
 ## Decisión de diseño: web local y no ventana nativa
 
 La interfaz no usa tkinter. Ese módulo no está disponible en el entorno de desarrollo y no está

@@ -2,6 +2,98 @@
 
 ## [Sin publicar]
 
+## [0.2.0-pre.1] - 2026-12-09 · PRE-RELEASE · NOT PRODUCTION READY
+
+**NATXAJO LOGIN AUDITOR 0.2.0 PRE-RELEASE** · **STATUS: NOT PRODUCTION READY**
+
+This is a pre-release version intended for testing and evaluation. It is not recommended for production environments.
+
+Pre-release de evaluación sobre la línea 0.1.x. Lo que sigue lista lo que hay en el código. Las
+etapas 2 a 5.3 están implementadas y probadas en Linux, pero su validación en Windows no se ha
+ejecutado. El detalle de cada etapa está más abajo, en «Historial detallado por etapa». Resumen
+y criterios en `docs/RELEASE_0.2.0_PRE.md`.
+
+### Added
+
+- Identidad de pre-release: `__version__` es `0.2.0-pre.1`. `pyproject.toml` la declara como `0.2.0rc1`
+  (forma PEP 440 de la misma versión). La identificación y la advertencia aparecen en `--version`,
+  en `--help`, en el estado de la terminal, en la página de acceso y en la cabecera de la GUI.
+- Script `scripts/validacion-windows.ps1`: ejecuta en un clon del repositorio la suite, Ruff, Mypy y los
+  lanzadores de Windows, y escribe los resultados en `resultados-validacion/`. No se ha ejecutado en
+  Windows en esta pre-release.
+- Diagnóstico `eventos`: avisa de eventos fallidos y de errores persistentes de almacenamiento, e indica
+  la antigüedad del pendiente más antiguo.
+- Pruebas de identidad y coherencia documental: `tests/test_identidad_prerelease.py`.
+- `.gitignore` excluye `resultados-validacion/` y los entornos `.venv*/` que crea el script.
+
+### Changed
+
+- **Cambio de API:** `AuditLog` exige el bus compartido de la plataforma: `AuditLog(database, outbox)`.
+  `AuditLog(database)` sin bus deja de existir (`TypeError`). Un bus sin el consumidor `auditoria`
+  (`AuditConsumer`) se rechaza con `ConfigurationError`. La composición de producción ya pasaba el bus
+  compartido; quien construya `AuditLog` fuera de ella debe hacer lo mismo.
+- La versión del núcleo que usan los manifiestos y los plugins es `KERNEL_VERSION = "0.1.0"`, no la
+  versión del paquete. Sin este cambio, `0.2.0-pre.1` no pasaría la validación SEMVER y el manifiesto
+  `versions/0.1.0` dejaría de ser compatible. Decisión D13 en `docs/arquitectura.md`.
+- Entrega del bus de eventos: un bloqueo transitorio de SQLite (`SQLITE_BUSY`, `SQLITE_LOCKED`) ya no
+  consume intentos y el evento queda pendiente. Los errores persistentes de almacenamiento tampoco
+  consumen intentos. El arranque se detiene si el conjunto de consumidores no coincide con el guardado.
+- La entrega se reanuda al arrancar, después de cada emisión y en las lecturas de auditoría, con un
+  máximo de cinco lotes de 200 eventos por llamada.
+- `scripts/validacion-windows.ps1`: la detección de Python usa el lanzador `py` para 3.11, 3.13 y 3.14, y
+  cada entorno se crea y se comprueba antes de ejecutar nada en él. Cambio del commit remoto `3aa823f`,
+  no ejecutado en Windows.
+
+### Fixed
+
+- `AuditLog` sin bus compartido creaba un bus privado: un evento quedaba marcado como entregado en la
+  tabla común sin que el consumidor compartido lo recibiera. El bus es ahora obligatorio y debe tener
+  `AuditConsumer`. Regresión: `tests/test_auditlog_bus_compartido.py`.
+- Un evento `dead` no vuelve a `delivered` por una entrega local; reencolarlo sigue siendo la única vía.
+- El informe de despacho cuenta solo las transiciones hechas por la llamada. No cuenta los eventos que
+  entregó otra instancia ni los fallos tardíos.
+- `scripts/validacion-windows.ps1`: el error de análisis de PowerShell («referencia de variable no válida»)
+  por `$version:` dentro de una cadena ya no aparece en la versión remota de `3aa823f`.
+
+### Security
+
+- Un consumidor del bus no puede escribir tablas de la plataforma ni modificar la auditoría: se ejecuta
+  bajo un autorizador de SQLite, comprobado por pruebas (`denegacion_del_autorizador`).
+- Revisión de seguridad por lectura de código: autorización en el servidor, separación entre empresas,
+  sesiones y CSRF, SQL parametrizado, rutas de archivo, informes, firmas y motor HTTP. No hay hallazgos
+  confirmados, así que esta pre-release no corrige ninguna vulnerabilidad. No se revisaron en detalle
+  `security/grants.py`, `core/limites.py`, `pruebas/interactivo.py` ni `storage/restauracion.py`.
+- Los errores persistentes de almacenamiento no se descartan en silencio: quedan anotados en el evento y
+  en el diagnóstico. Los que no son de almacenamiento consumen intentos y, tras cinco, el evento pasa a
+  cola de fallidos.
+- Sin migraciones nuevas ni cambios de esquema en esta pre-release. La clave `outbox_consumidores` se
+  guarda en `platform_metadata` y se crea en el primer arranque.
+
+### Known limitations
+
+- Windows no está verificado. El script de validación no se ha ejecutado en Windows. La CI
+  `windows.yml` no ha producido un resultado válido: las ejecuciones registradas terminan en `failure`
+  en 0 segundos y sin jobs.
+- Python 3.14 no se ha probado: el entorno de desarrollo no tiene intérprete 3.14.
+- PowerShell 5.1 y PowerShell 7 no se han ejecutado: el análisis de los scripts con PowerShell no está
+  disponible en el entorno de desarrollo (quedan como omitidos en las pruebas).
+- Las alertas de errores persistentes de SQLite se guardan solo en memoria del proceso.
+- Los consumidores se registran antes de arrancar. En `src` no hay registro posterior al arranque.
+- Las pruebas de la GUI con navegador no se ejecutan con Python 3.11 en el entorno de desarrollo.
+- Las afirmaciones de las etapas anteriores no se han vuelto a auditar línea a línea en esta preparación.
+
+### Not implemented
+
+- Ninguna de las áreas A a H del plan de la versión 0.2.0 está implementada: motor de automatización,
+  centro de analítica, perfiles personalizados, centro de actualizaciones, gestión empresarial avanzada,
+  ecosistema de plugins con catálogo remoto y ejecución aislada, seguridad avanzada (TOTP, cifrado,
+  auditoría encadenada) e informes profesionales (PDF, plantillas). Motivos y estado en
+  `docs/IMPLEMENTATION_STATUS.md`.
+- Validación en Windows de la pre-release (PowerShell 5.1, PowerShell 7, CMD, Python en Windows).
+- Publicación de la release en GitHub y etiquetas remotas: no se han creado.
+
+### Historial detallado por etapa
+
 - Bus de eventos (outbox) más robusto ante la contención de SQLite:
   - Un bloqueo transitorio (`database is locked`, `SQLITE_BUSY`) ya no consume intentos: la entrega se
     aplaza y el evento queda pendiente.

@@ -14,8 +14,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from natxajo_auditor.core.events import Event
-from natxajo_auditor.core.exceptions import ValidationError
-from natxajo_auditor.core.utilities import utc_now
+from natxajo_auditor.core.exceptions import ConfigurationError, ValidationError
 from natxajo_auditor.storage.database import Database
 from natxajo_auditor.storage.outbox import EventOutbox
 
@@ -52,11 +51,18 @@ class AuditConsumer:
 
 
 class AuditLog:
-    def __init__(self, database: Database, outbox: EventOutbox | None = None) -> None:
-        """Sin outbox, crea un bus propio con el consumidor de auditoría. El núcleo comparte el suyo."""
-        if outbox is None:
-            outbox = EventOutbox(database, utc_now)
-            outbox.register(AuditConsumer())
+    def __init__(self, database: Database, outbox: EventOutbox) -> None:
+        """Registro de auditoría sobre el bus compartido de la plataforma.
+
+        El bus es obligatorio. Un bus propio marcaba los eventos como entregados en la tabla común sin
+        que los demás consumidores de la plataforma los recibieran. El bus debe tener registrado
+        AuditConsumer: sin él, un evento quedaría entregado sin fila de auditoría.
+        """
+        if AUDIT_CONSUMER not in outbox.nombres_de_consumidores():
+            raise ConfigurationError(
+                f"El bus no tiene el consumidor «{AUDIT_CONSUMER}». Un registro de auditoría sin "
+                "su consumidor marcaría eventos como entregados sin escribirlos."
+            )
         self._database = database
         self._outbox = outbox
 

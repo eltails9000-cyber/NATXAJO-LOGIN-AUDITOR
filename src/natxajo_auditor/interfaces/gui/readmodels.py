@@ -18,6 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final, TypeVar
 
+from natxajo_auditor import __version__
 from natxajo_auditor.core.contracts import (
     ACCOUNT_READ_PERMISSION,
     COMPANY_READ_PERMISSION,
@@ -438,13 +439,13 @@ class ReadModels:
         _require_platform(self.viewer(token))
         report = dict(self._kernel.maintenance.diagnose(token))
         report["generado"] = to_iso(utc_now())
-        report["version"] = self._kernel.kernel_version
+        report["version"] = __version__
         return report
 
     def system_info(self, token: str) -> dict[str, object]:
         """Versión para cualquier cuenta. El detalle técnico (estado, servicios, versiones de Python
         y SQLite, sistema operativo) solo para la plataforma: una empresa no lo ve."""
-        version = self._kernel.kernel_version
+        version = __version__
         if not self.viewer(token).platform:
             return {"version": version, "restringido": True}
         health = self._kernel.health()

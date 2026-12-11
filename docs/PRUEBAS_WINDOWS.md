@@ -42,8 +42,8 @@ Obtenga el código en una carpeta con espacios y caracteres no ASCII, para proba
 New-Item -ItemType Directory -Force -Path "C:\Pruebas\natxajo árbol con espacios" | Out-Null
 Set-Location "C:\Pruebas\natxajo árbol con espacios"
 git clone https://github.com/eltails9000-cyber/natxajo-login-auditor .
-git checkout etapa-2-multiempresa-instalador-bus
-git log --oneline -1   # debe mostrar 9a371c7 o un commit posterior
+git checkout instalacion-windows-powershell
+git log --oneline -1   # debe mostrar el último commit de la rama instalacion-windows-powershell
 ```
 
 Cree un entorno virtual para cada versión de Python. Use el ejecutable directamente para no depender
@@ -74,8 +74,14 @@ Ejecute las comprobaciones desde la carpeta del proyecto:
 .\.venv311\Scripts\python.exe -m mypy --strict src
 ```
 
-Resultado esperado en la rama `etapa-3-kernel-composicion`: 325 pruebas aprobadas, sin errores de
-Ruff ni de mypy. Estas cifras son las de Linux con Python 3.13 y 3.11.
+Resultado esperado: la suite sin fallos, sin errores de Ruff ni de mypy. El número de pruebas y los
+resultados de Linux con Python 3.13 y 3.11 de la pre-release 0.2.0-pre.1 están en
+`docs/RELEASE_0.2.0_PRE.md`. Esa cifra no es un criterio de aprobación en Windows: los resultados de
+Windows se anotan aparte.
+
+Procedimiento automatizado: `scripts/validacion-windows.ps1`, ejecutado desde la raíz del clon con
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\validacion-windows.ps1`. Escribe el
+resumen en `resultados-validacion\resumen.txt`. Esa carpeta no se versiona.
 Repita con Python 3.13 (`py -3.13 -m venv .venv313`). Si una prueba falla solo en Windows, no la
 marque como fallo de código sin antes revisar la causa: anótela con el mensaje completo.
 
@@ -244,11 +250,16 @@ Específico de Windows
 Incidencias y capturas de los mensajes exactos:
 ```
 
-## 7. Plantilla opcional de CI
+## 7. Plantilla de CI
 
-Esta plantilla no está añadida al repositorio. Si el equipo decide ejecutar estas comprobaciones en
-cada commit, puede guardarla como `.github/workflows/windows.yml`. Antes, pruébela en una rama: no
-se ha ejecutado.
+El repositorio contiene `.github/workflows/windows.yml`, con los jobs `pruebas-windows` (PowerShell,
+PowerShell 7 y CMD sobre `windows-latest`) e `instalacion`. Estado observado: las ejecuciones
+registradas en GitHub el 9 de diciembre de 2026 terminan en `failure` en 0 segundos y sin jobs, así que
+no hay un resultado válido que citar. La causa no está determinada. Hasta que una ejecución de la CI
+pase, las comprobaciones de Windows de este documento siguen pendientes.
+
+El bloque siguiente es la plantilla original, conservada como referencia; el archivo real es
+`.github/workflows/windows.yml`.
 
 ```yaml
 name: windows

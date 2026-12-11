@@ -14,9 +14,9 @@ from pathlib import Path
 from natxajo_auditor.core.exceptions import SessionLimitError
 from natxajo_auditor.core.utilities import utc_now
 from natxajo_auditor.security.sessions import MAX_CONCURRENT_SESSIONS, SessionStore
-from natxajo_auditor.storage.audit import AuditLog
 from natxajo_auditor.storage.database import Database
 from natxajo_auditor.storage.migrations import apply_migrations
+from tests.apoyo_auditoria import registro_de_auditoria
 
 INTENTOS = 12
 
@@ -43,7 +43,7 @@ def _abrir_a_la_vez(path: Path, usuario: str, intentos: int) -> list[str]:
         database = Database(path)
         database.open()
         try:
-            store = SessionStore(database, AuditLog(database), utc_now)
+            store = SessionStore(database, registro_de_auditoria(database), utc_now)
             barrera.wait()
             try:
                 store.open(usuario)

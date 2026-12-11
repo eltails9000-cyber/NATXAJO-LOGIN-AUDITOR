@@ -15,7 +15,10 @@ def test_entry_point_runs_without_installing_the_package(tmp_path: Path) -> None
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert "0.1.0" in result.stdout
+    assert "0.2.0-pre.1" in result.stdout
+    assert "PRE-RELEASE" in result.stdout
+    assert "NOT PRODUCTION READY" in result.stdout
+    assert "not recommended for production environments" in result.stdout
     # --version no debe crear ningún archivo en el directorio de ejecución.
     assert list(tmp_path.iterdir()) == []
 
