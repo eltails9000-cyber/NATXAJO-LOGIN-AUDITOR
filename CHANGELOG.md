@@ -13,6 +13,11 @@
   `get` y `list_grants`. `estado_almacenado` conserva lo que hay en la base. Leer no escribe: no hay
   migraciones ni cambios silenciosos de registros. Revocar un permiso vencido se rechaza.
 
+- Extra opcional `pruebas-gui` en `pyproject.toml`, con Playwright 1.63.0 fijado en
+  `requirements-dev.lock`, junto con `greenlet` y `pyee`. No es una dependencia de ejecución ni forma
+  parte de `dev`. Sin Playwright, las pruebas del navegador se omiten durante la recogida. Ver
+  `docs/DEPENDENCIAS.md`.
+
 ### Security
 
 - Aprobar y revocar permisos temporales mediante `SecurityService.approve_grant` y `revoke_grant` exigen
@@ -34,6 +39,9 @@
 - Las decisiones sobre permisos temporales (solicitar, aprobar, rechazar y revocar) guardaban la
   cuenta solo en el JSON de la auditoría. La columna `actor` quedaba vacía. Ahora se registra en
   ambas.
+- `scripts/validacion-windows.ps1`: la cabecera indicaba `-File .\validacion-windows.ps1`, pero el
+  archivo está en `scripts\`. La ruta correcta es `.\scripts\validacion-windows.ps1`. Solo cambia esa
+  línea de comentario.
 
 ## [0.2.0-pre.1] - 2026-12-09 · PRE-RELEASE · NOT PRODUCTION READY
 

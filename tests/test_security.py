@@ -960,3 +960,70 @@ def test_grant_decisions_go_through_the_service_only() -> None:
             if decision.search(linea):
                 fuera_del_servicio.append(f"{relativo}:{numero}")
     assert fuera_del_servicio == []
+
+
+# Retirada de la propia solicitud: transición atómica, auditoría mínima y sesión del solicitante
+
+
+def test_withdrawing_is_atomic_when_the_request_changed_after_it_was_read(
+    secure: Kernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _temporary_setup(secure)
+    security = secure.security
+    grant_id = security.grants.request(
+        AUDITOR, AUDITOR, "versiones:nucleo:version:leer", 10, "doble retirada"
+    )
+    antes = security.grants.get(grant_id)
+    token = security.login(AUDITOR, PASSWORD)
+    assert security.reject_grant(token, grant_id, confirmed=False).status == "rejected"
+    # Lectura obsoleta: la solicitud aparece pendiente aunque ya está retirada.
+    monkeypatch.setattr(security.grants, "get", lambda _id: antes)
+    with pytest.raises(ValidationError, match="cambió de estado"):
+        security.reject_grant(token, grant_id, confirmed=False)
+    monkeypatch.undo()
+    assert security.grants.get(grant_id).status == "rejected"
+    assert len(secure.audit.events_of_type("grant.rejected")) == 1
+
+
+def test_the_withdrawal_audit_holds_only_the_grant_and_the_actor(secure: Kernel) -> None:
+    _temporary_setup(secure)
+    security = secure.security
+    motivo = "motivo-de-retirada-no-auditable"
+    grant_id = security.grants.request(
+        AUDITOR, AUDITOR, "versiones:nucleo:version:leer", 10, motivo
+    )
+    token = security.login(AUDITOR, PASSWORD)
+    security.reject_grant(token, grant_id, confirmed=False)
+    [evento] = secure.audit.events_of_type("grant.rejected")
+    assert evento["payload"] == {"grant": grant_id, "actor": AUDITOR}
+    assert evento["actor"] == AUDITOR
+    assert motivo not in repr(evento)
+    assert PASSWORD not in repr(evento)
+
+
+def test_a_withdrawn_request_cannot_be_approved_afterwards(secure: Kernel) -> None:
+    _temporary_setup(secure)
+    security = secure.security
+    grant_id = security.grants.request(
+        AUDITOR, AUDITOR, "versiones:nucleo:version:leer", 10, "retirada"
+    )
+    token = security.login(AUDITOR, PASSWORD)
+    security.reject_grant(token, grant_id, confirmed=False)
+    aprobador = _sesion_reautenticada(secure, SECOND_ADMIN, PASSWORD)
+    with pytest.raises(ValidationError, match="ya no está pendiente"):
+        security.approve_grant(aprobador, grant_id, confirmed=True)
+    assert security.grants.get(grant_id).status == "rejected"
+    assert secure.audit.events_of_type("grant.approved") == []
+
+
+def test_withdrawing_needs_the_requesters_session_to_be_open(secure: Kernel) -> None:
+    _temporary_setup(secure)
+    security = secure.security
+    grant_id = security.grants.request(
+        AUDITOR, AUDITOR, "versiones:nucleo:version:leer", 10, "sesión cerrada"
+    )
+    token = security.login(AUDITOR, PASSWORD)
+    security.logout(token)
+    with pytest.raises(SessionError):
+        security.reject_grant(token, grant_id, confirmed=False)
+    assert security.grants.get(grant_id).status == "pending"
