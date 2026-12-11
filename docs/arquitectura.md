@@ -168,7 +168,10 @@ reanuda al arrancar, después de cada emisión y en las lecturas de auditoría, 
 lotes de 200 eventos por llamada. El arranque se detiene si el conjunto de consumidores no coincide con
 el guardado en la base: todas las instancias que comparten una base registran los mismos consumidores.
 El registro se sella al verificar el arranque y en el primer despacho. Un consumidor registrado después
-lanza `ConfigurationError`: no se registra en silencio sin recibir los eventos ya entregados.
+lanza `ConfigurationError`: no se registra en silencio sin recibir los eventos ya entregados. El
+parámetro `consumidores` de `Kernel` y `compose` existe para que las pruebas de entrega usen el bus
+real. Se registra antes de la verificación y no es una vía para añadir consumidores después del
+sellado. El arranque de la aplicación no lo usa.
 La auditoría es un consumidor más. Las categorías
 `operativo` y `seguridad` se guardan por separado.
 

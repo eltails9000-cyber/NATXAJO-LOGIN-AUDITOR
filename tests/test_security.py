@@ -1,5 +1,6 @@
 """Seguridad: contraseñas, cuentas, roles, permisos temporales, sesiones y el guardián."""
 
+import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -794,3 +795,168 @@ def test_revoke_checks_the_expiry_again_inside_the_write(
     monkeypatch.undo()
     assert _fila_de_permiso(secure, grant_id)[0][0] == "active"
     assert not secure.audit.events_of_type("grant.revoked")
+
+
+# Rechazo de permisos temporales: retirar la propia solicitud o rechazar la de otra cuenta por el guardián
+
+
+def test_rejecting_another_accounts_request_needs_confirmation_and_recent_reauthentication(
+    secure: Kernel,
+) -> None:
+    _temporary_setup(secure)
+    security = secure.security
+    grant_id = security.grants.request(
+        ADMIN_USER, AUDITOR, "versiones:nucleo:version:ejecutar", 30, "rechazo"
+    )
+    token = security.login(SECOND_ADMIN, PASSWORD)
+    with pytest.raises(AuthorizationError, match="confirmación"):
+        security.reject_grant(token, grant_id, confirmed=False)
+    with pytest.raises(AuthorizationError, match="reautentique"):
+        security.reject_grant(token, grant_id, confirmed=True)
+    assert security.grants.get(grant_id).status == "pending"
+    assert secure.audit.events_of_type("operation.denied")
+
+    security.reauthenticate(token, PASSWORD)
+    assert security.reject_grant(token, grant_id, confirmed=True).status == "rejected"
+
+
+def test_withdrawing_your_own_request_needs_no_approval_permission_or_reauthentication(
+    secure: Kernel,
+) -> None:
+    _temporary_setup(secure)
+    security = secure.security
+    grant_id = security.grants.request(
+        AUDITOR, AUDITOR, "versiones:nucleo:version:leer", 10, "retirar"
+    )
+    # Sin permiso de aprobación y sin reautenticar: retirar la propia solicitud no concede nada.
+    token = security.login(AUDITOR, PASSWORD)
+    assert security.reject_grant(token, grant_id, confirmed=False).status == "rejected"
+    retiradas = secure.audit.events_of_type("grant.rejected")
+    assert [evento["actor"] for evento in retiradas] == [AUDITOR]
+
+
+def test_an_approver_withdrawing_their_own_request_is_not_an_approval(secure: Kernel) -> None:
+    _temporary_setup(secure)
+    security = secure.security
+    grant_id = security.grants.request(
+        SECOND_ADMIN, AUDITOR, "versiones:nucleo:version:leer", 10, "propia"
+    )
+    token = security.login(SECOND_ADMIN, PASSWORD)
+    assert security.reject_grant(token, grant_id, confirmed=False).status == "rejected"
+
+
+def test_a_user_without_the_approval_permission_cannot_reject_another_request(
+    secure: Kernel,
+) -> None:
+    _temporary_setup(secure)
+    security = secure.security
+    grant_id = security.grants.request(
+        ADMIN_USER, AUDITOR, "versiones:nucleo:version:ejecutar", 30, "rechazo"
+    )
+    token = _sesion_reautenticada(secure, AUDITOR, PASSWORD)
+    with pytest.raises(AuthorizationError, match="sin permiso"):
+        security.reject_grant(token, grant_id, confirmed=True)
+    assert security.grants.get(grant_id).status == "pending"
+
+
+def test_a_company_administrator_rejects_inside_its_company(secure: Kernel) -> None:
+    _temporary_setup(secure)
+    _dos_empresas(secure)
+    security = secure.security
+    grant_id = security.grants.request(
+        ADMIN_USER, "operador_acme", "versiones:nucleo:version:leer", 10, "revisión"
+    )
+    token = _sesion_reautenticada(secure, "admin_acme", PASSWORD)
+    assert security.reject_grant(token, grant_id, confirmed=True).status == "rejected"
+
+
+def test_a_company_administrator_cannot_reject_a_request_of_another_company(
+    secure: Kernel,
+) -> None:
+    _temporary_setup(secure)
+    _dos_empresas(secure)
+    security = secure.security
+    grant_id = security.grants.request(
+        ADMIN_USER, "operador_acme", "versiones:nucleo:version:leer", 10, "revisión"
+    )
+    token = _sesion_reautenticada(secure, "admin_globex", PASSWORD)
+    with pytest.raises(AuthorizationError, match=SCOPE_DENIED):
+        security.reject_grant(token, grant_id, confirmed=True)
+    assert security.grants.get(grant_id).status == "pending"
+
+
+def test_rejecting_refuses_requests_that_are_not_pending(secure: Kernel) -> None:
+    _temporary_setup(secure)
+    security = secure.security
+    aprobada = security.grants.request(
+        ADMIN_USER, AUDITOR, "versiones:nucleo:version:ejecutar", 30, "ya aprobada"
+    )
+    security.grants.approve(SECOND_ADMIN, aprobada, security.authorizer.is_allowed)
+    token = _sesion_reautenticada(secure, ADMIN_USER, ADMIN_PASSWORD)
+    with pytest.raises(ValidationError, match="ya no está pendiente"):
+        security.reject_grant(token, aprobada, confirmed=True)
+    assert security.grants.get(aprobada).status == "active"
+
+    rechazada = security.grants.request(
+        ADMIN_USER, AUDITOR, "versiones:nucleo:version:leer", 10, "dos veces"
+    )
+    security.reject_grant(token, rechazada, confirmed=True)
+    with pytest.raises(ValidationError, match="ya no está pendiente"):
+        security.reject_grant(token, rechazada, confirmed=True)
+
+
+def test_rejecting_needs_a_valid_session(secure: Kernel) -> None:
+    _temporary_setup(secure)
+    grant_id = secure.security.grants.request(
+        ADMIN_USER, AUDITOR, "versiones:nucleo:version:leer", 10, "sin sesión"
+    )
+    with pytest.raises(SessionError):
+        secure.security.reject_grant("token-que-no-existe", grant_id, confirmed=True)
+    assert secure.security.grants.get(grant_id).status == "pending"
+
+
+def test_the_terminal_rejects_through_the_guard(secure: Kernel) -> None:
+    _temporary_setup(secure)
+    grant_id = secure.security.grants.request(
+        ADMIN_USER, AUDITOR, "versiones:nucleo:version:ejecutar", 30, "terminal"
+    )
+    lines: list[str] = []
+    run_terminal(
+        secure,
+        read=_scripted([SECOND_ADMIN, "17", "16", "sí", str(grant_id), "r", "0"]),
+        write=lines.append,
+        read_secret=_scripted([PASSWORD, PASSWORD]),
+    )
+    assert "Solicitud rechazada" in lines
+    assert secure.security.grants.get(grant_id).status == "rejected"
+
+
+def test_the_terminal_stops_when_the_operator_does_not_confirm(secure: Kernel) -> None:
+    _temporary_setup(secure)
+    grant_id = secure.security.grants.request(
+        ADMIN_USER, AUDITOR, "versiones:nucleo:version:ejecutar", 30, "sin confirmar"
+    )
+    lines: list[str] = []
+    run_terminal(
+        secure,
+        read=_scripted([SECOND_ADMIN, "16", "no", "0"]),
+        write=lines.append,
+        read_secret=_scripted([PASSWORD]),
+    )
+    assert "Operación cancelada" in lines
+    assert secure.security.grants.get(grant_id).status == "pending"
+
+
+def test_grant_decisions_go_through_the_service_only() -> None:
+    """Ruta alternativa: nadie fuera del servicio debe aprobar, rechazar ni revocar permisos."""
+    raiz = Path(__file__).resolve().parents[1] / "src" / "natxajo_auditor"
+    decision = re.compile(r"\.grants\.(approve|reject|revoke)\(")
+    fuera_del_servicio: list[str] = []
+    for archivo in sorted(raiz.rglob("*.py")):
+        relativo = archivo.relative_to(raiz).as_posix()
+        if relativo in {"security/service.py", "security/grants.py"}:
+            continue
+        for numero, linea in enumerate(archivo.read_text(encoding="utf-8").splitlines(), 1):
+            if decision.search(linea):
+                fuera_del_servicio.append(f"{relativo}:{numero}")
+    assert fuera_del_servicio == []

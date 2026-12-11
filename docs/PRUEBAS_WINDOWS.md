@@ -366,3 +366,19 @@ Comprobaciones manuales pendientes en un equipo real:
 - [ ] `start.ps1 -SinNavegador` muestra la dirección y `Ctrl+C` la detiene.
 - [ ] `uninstall.ps1` pide `SI` y no borra datos.
 - [ ] `scripts\instalar-natxajo.ps1` (legado) sigue modificando el PATH del usuario: no se usa en la instalación nueva.
+
+## 12. Pendientes sin probar en Windows
+
+Nada de esta sección está probado en Windows. El entorno de desarrollo no tiene PowerShell.
+
+- **`diagnostico.ps1`: diferencia entre la rama y `main`.** En `instalacion-windows-powershell`, las
+  líneas 146 y 149 usan `"config\pruebas\$nombre ..."`. En `main` (commit `6b950fe`, «Corregir
+  interpolacion de variables en PowerShell 5.1») usan `"config\pruebas\${nombre} ..."`. En la línea 149,
+  `$nombre:` va seguido de texto, y PowerShell 5.1 puede interpretarlo como una referencia con ámbito.
+  La diferencia queda sin resolver. La rama no se sincroniza con `main` hasta que el script se pruebe
+  en PowerShell 5.1 real.
+- **CI `windows` sin trabajos.** La ejecución `48830692550`, de `e4321c3`, terminó en fallo con cero
+  trabajos y cero segundos. `gh run view --json jobs` devuelve `"jobs":[]`. Ejecuciones anteriores
+  muestran el mismo patrón. El workflow no se ha modificado. La causa parece estar en la configuración
+  de GitHub Actions, que no es visible desde el repositorio. Mientras los trabajos no se ejecuten, no
+  hay resultado de CI para Windows.

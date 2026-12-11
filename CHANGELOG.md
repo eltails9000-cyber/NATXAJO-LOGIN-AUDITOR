@@ -21,6 +21,19 @@
   opciones críticas; ese camino no cambia.
 - La revocación vuelve a comprobar el plazo dentro de la escritura: una lectura anterior al
   vencimiento no basta.
+- Rechazar solicitudes de permisos temporales mediante `SecurityService.reject_grant` pasa por el
+  guardián. Rechazar la solicitud de otra cuenta exige el permiso de aprobación, confirmación,
+  reautenticación reciente y ámbito de empresa, igual que aprobar. Retirar la propia solicitud exige
+  sesión y ámbito, pero no permiso de aprobación ni reautenticación, porque no concede nada.
+- La terminal resuelve las solicitudes (opción 16) solo a través del servicio: comprueba el guardián
+  antes de listar y después llama a `approve_grant` o `reject_grant`. Ninguna otra ruta llama al
+  almacén de permisos. Una prueba escanea `src/natxajo_auditor` para comprobarlo.
+
+### Fixed
+
+- Las decisiones sobre permisos temporales (solicitar, aprobar, rechazar y revocar) guardaban la
+  cuenta solo en el JSON de la auditoría. La columna `actor` quedaba vacía. Ahora se registra en
+  ambas.
 
 ## [0.2.0-pre.1] - 2026-12-09 · PRE-RELEASE · NOT PRODUCTION READY
 

@@ -117,7 +117,9 @@ def compose(
 ) -> None:
     """Construye y registra los servicios del núcleo en el orden descrito en este módulo.
 
-    `consumidores` se registran después del de auditoría y antes de verificar el arranque. El
+    `consumidores` se registran después del de auditoría y antes de verificar el arranque. Un
+    nombre repetido se rechaza en `register`. La verificación sella el registro al terminar con
+    éxito, de modo que un consumidor añadido después de `compose` lanza `ConfigurationError`. El
     arranque normal no pasa ninguno: existen para que las pruebas de entrega usen el bus real.
     """
     context.config_dir.mkdir(parents=True, exist_ok=True)

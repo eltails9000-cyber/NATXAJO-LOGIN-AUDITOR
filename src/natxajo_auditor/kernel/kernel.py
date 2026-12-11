@@ -102,8 +102,13 @@ class Kernel:
         ni libera el bloqueo, y su arranque se rechaza si el proceso no tiene el bloqueo de esa
         carpeta. Así un núcleo ajeno al proceso no entra nunca por esta vía.
 
-        `consumidores` se registran antes de verificar el arranque. Sin ellos, el núcleo solo
-        tiene el consumidor de auditoría.
+        `consumidores` son consumidores de eventos adicionales al de auditoría. Se registran antes
+        de verificar el arranque, que guarda el conjunto de nombres en la base y rechaza cualquier
+        diferencia con la base existente. El registro se sella en esa verificación y en el primer
+        despacho: no es una vía para añadir consumidores después del arranque, porque un consumidor
+        tardío se rechaza con `ConfigurationError` en lugar de perder eventos en silencio. Sin este
+        parámetro, el núcleo solo tiene el consumidor de auditoría. El arranque normal de la
+        aplicación no lo usa.
         """
         if password_iterations < MIN_PASSWORD_ITERATIONS:
             raise ValueError(f"password_iterations debe ser al menos {MIN_PASSWORD_ITERATIONS}")

@@ -121,6 +121,31 @@ class SecurityService:
             token, REVOKE_PERMISSION, operation, confirmed=confirmed, company_id=company
         )
 
+    def reject_grant(self, token: str, grant_id: int, *, confirmed: bool) -> GrantRecord:
+        """Rechaza una solicitud pendiente o retira la propia. Todo pasa por el guardián.
+
+        - Rechazar la solicitud de otra cuenta es una decisión de aprobación: exige
+          APPROVE_PERMISSION, confirmación y reautenticación reciente, igual que aprobar.
+        - Retirar la propia solicitud no exige permiso de aprobación, como dice GrantStore. Sí exige
+          sesión válida y ámbito sobre la empresa de la cuenta afectada, y no pide confirmación ni
+          reautenticación porque no concede nada.
+
+        La bifurcación depende de `requested_by`, que no cambia después de crear la solicitud.
+        """
+        actor = self.guard.actor_for(token)
+        record = self.grants.get(grant_id)
+        company = self.accounts.company_of(record.username)
+        if actor.username == record.requested_by:
+            self.guard.check_scope(token, company, record.permission)
+            return self.grants.reject(actor.username, grant_id, self.authorizer.is_allowed)
+
+        def operation() -> GrantRecord:
+            return self.grants.reject(actor.username, grant_id, self.authorizer.is_allowed)
+
+        return self.guard.run(
+            token, APPROVE_PERMISSION, operation, confirmed=confirmed, company_id=company
+        )
+
     def login(self, username: str, password: str) -> str:
         account = self.accounts.check_password(username, password)
         return self.sessions.open(account.username)

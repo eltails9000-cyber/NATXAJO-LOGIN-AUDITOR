@@ -81,6 +81,7 @@ class GrantStore:
                 {"grant": grant_id, "username": username, "permission": str(target)},
                 connection=connection,
                 company_id=target_company,
+                actor=requester,
             )
         return grant_id
 
@@ -113,6 +114,7 @@ class GrantStore:
                 {"grant": grant_id, "approver": approver, "permission": record.permission},
                 connection=connection,
                 company_id=target_company,
+                actor=approver,
             )
         return self.get(grant_id)
 
@@ -239,6 +241,7 @@ class GrantStore:
                 {"grant": grant_id, "actor": actor},
                 connection=connection,
                 company_id=company_id,
+                actor=actor,
             )
 
 
