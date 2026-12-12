@@ -16,6 +16,9 @@ from natxajo_auditor.core.credenciales import Autoridad, CredencialTrabajo
 
 PLATFORM_COMPANY = "plataforma"
 SCOPE_DENIED = "la operación pertenece a otra empresa"
+# Respuesta única para decidir sobre una solicitud que no existe o que queda fuera del ámbito de la
+# cuenta. Así una sesión válida no distingue entre ambos casos ni ve el estado de una solicitud ajena.
+GRANT_NOT_AVAILABLE = "la solicitud no existe o no está disponible para esta cuenta"
 APPROVE_PERMISSION = "seguridad:nucleo:permiso:aprobar"
 REVOKE_PERMISSION = "seguridad:nucleo:permiso:revocar"
 

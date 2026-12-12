@@ -8,7 +8,7 @@ from typing import cast
 
 import pytest
 
-from natxajo_auditor.core.contracts import PLATFORM_COMPANY, SCOPE_DENIED
+from natxajo_auditor.core.contracts import GRANT_NOT_AVAILABLE, PLATFORM_COMPANY, SCOPE_DENIED
 from natxajo_auditor.core.exceptions import AuthorizationError, ValidationError
 from natxajo_auditor.interfaces.terminal.app import run_terminal
 from natxajo_auditor.kernel.kernel import SERVICE_DATABASE, Kernel
@@ -188,13 +188,13 @@ def test_a_temporary_grant_cannot_cross_companies(world: Kernel) -> None:
         grants.request("admin_acme", "admin_globex", GRANT_PERMISSION, 5, "motivo")
     own = grants.request("admin_acme", "operador_acme", GRANT_PERMISSION, 5, "motivo")
     security.create_account("admin_acme_dos", PASSWORD, ["administrador"], "acme")
-    with pytest.raises(AuthorizationError, match=SCOPE_DENIED):
+    with pytest.raises(AuthorizationError, match=GRANT_NOT_AVAILABLE):
         grants.approve("admin_globex", own, security.authorizer.is_allowed)
-    with pytest.raises(AuthorizationError, match=SCOPE_DENIED):
+    with pytest.raises(AuthorizationError, match=GRANT_NOT_AVAILABLE):
         grants.reject("admin_globex", own, security.authorizer.is_allowed)
     approved = grants.approve("admin_acme_dos", own, security.authorizer.is_allowed)
     assert approved.status == "active"
-    with pytest.raises(AuthorizationError, match=SCOPE_DENIED):
+    with pytest.raises(AuthorizationError, match=GRANT_NOT_AVAILABLE):
         grants.revoke("admin_globex", own, security.authorizer.is_allowed)
 
 

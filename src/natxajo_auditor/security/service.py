@@ -11,14 +11,16 @@ cambiar roles desde fuera del proceso, usar `change_roles`, que sí pasa por el 
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from natxajo_auditor.core.contracts import (
     ACCOUNT_ADMIN_PERMISSION,
     APPROVE_PERMISSION,
+    GRANT_NOT_AVAILABLE,
     PLATFORM_COMPANY,
     REVOKE_PERMISSION,
 )
+from natxajo_auditor.core.exceptions import AuthorizationError
 from natxajo_auditor.core.utilities import Clock
 from natxajo_auditor.security.accounts import DISABLED, Account, AccountStore
 from natxajo_auditor.security.authorization import Authorizer
@@ -99,26 +101,24 @@ class SecurityService:
         reglas de GrantStore (no autoaprobarse, anti-escalado, transición atómica) siguen
         vigentes.
         """
-        actor = self.guard.actor_for(token)
-        company = self.accounts.company_of(self.grants.get(grant_id).username)
-
-        def operation() -> GrantRecord:
-            return self.grants.approve(actor.username, grant_id, self.authorizer.is_allowed)
-
-        return self.guard.run(
-            token, APPROVE_PERMISSION, operation, confirmed=confirmed, company_id=company
+        return self._decidir(
+            token,
+            APPROVE_PERMISSION,
+            grant_id,
+            confirmed=confirmed,
+            operacion=lambda actor: self.grants.approve(
+                actor, grant_id, self.authorizer.is_allowed
+            ),
         )
 
     def revoke_grant(self, token: str, grant_id: int, *, confirmed: bool) -> GrantRecord:
         """Revoca un permiso temporal activo por el guardián. Mismas exigencias que aprobar."""
-        actor = self.guard.actor_for(token)
-        company = self.accounts.company_of(self.grants.get(grant_id).username)
-
-        def operation() -> GrantRecord:
-            return self.grants.revoke(actor.username, grant_id, self.authorizer.is_allowed)
-
-        return self.guard.run(
-            token, REVOKE_PERMISSION, operation, confirmed=confirmed, company_id=company
+        return self._decidir(
+            token,
+            REVOKE_PERMISSION,
+            grant_id,
+            confirmed=confirmed,
+            operacion=lambda actor: self.grants.revoke(actor, grant_id, self.authorizer.is_allowed),
         )
 
     def reject_grant(self, token: str, grant_id: int, *, confirmed: bool) -> GrantRecord:
@@ -133,18 +133,67 @@ class SecurityService:
         La bifurcación depende de `requested_by`, que no cambia después de crear la solicitud.
         """
         actor = self.guard.actor_for(token)
-        record = self.grants.get(grant_id)
-        company = self.accounts.company_of(record.username)
-        if actor.username == record.requested_by:
-            self.guard.check_scope(token, company, record.permission)
+        registro = self.grants.find(grant_id)
+        if registro is not None and registro.requested_by == actor.username:
+            # Retirada: no concede nada, así que solo se comprueba el ámbito de la solicitud.
+            self._empresa_de_solicitud(token, registro.permission, grant_id)
             return self.grants.reject(actor.username, grant_id, self.authorizer.is_allowed)
-
-        def operation() -> GrantRecord:
-            return self.grants.reject(actor.username, grant_id, self.authorizer.is_allowed)
-
-        return self.guard.run(
-            token, APPROVE_PERMISSION, operation, confirmed=confirmed, company_id=company
+        return self._decidir(
+            token,
+            APPROVE_PERMISSION,
+            grant_id,
+            confirmed=confirmed,
+            operacion=lambda cuenta: self.grants.reject(
+                cuenta, grant_id, self.authorizer.is_allowed
+            ),
         )
+
+    def _decidir(
+        self,
+        token: str,
+        permission: str,
+        grant_id: int,
+        *,
+        confirmed: bool,
+        operacion: Callable[[str], GrantRecord],
+    ) -> GrantRecord:
+        """Decide sobre una solicitud de otra cuenta, en este orden:
+
+        1. Sesión, permiso, confirmación y reautenticación, sin ámbito. Su respuesta no depende de
+           si la solicitud existe ni de su empresa.
+        2. Empresa de la solicitud. Si no existe o queda fuera del ámbito, responde igual.
+        3. La operación del almacén, con el guardián completo: la auditoría de éxito o de fallo
+           queda como siempre.
+        """
+        actor = self.guard.actor_for(token)
+        self.guard.check_authority(token, permission, confirmed=confirmed)
+        company = self._empresa_de_solicitud(token, permission, grant_id)
+        return self.guard.run(
+            token,
+            permission,
+            lambda: operacion(actor.username),
+            confirmed=confirmed,
+            company_id=company,
+        )
+
+    def _empresa_de_solicitud(self, token: str, permission: str, grant_id: int) -> str:
+        """Empresa de la solicitud si la cuenta puede verla.
+
+        Si la solicitud no existe o queda fuera del ámbito, la respuesta es la misma. La auditoría
+        conserva el motivo real: solicitud inexistente o empresa ajena.
+        """
+        registro = self.grants.find(grant_id)
+        if registro is None:
+            self.guard.record_denied(
+                token, permission, f"solicitud de permiso no existe: {grant_id}"
+            )
+            raise AuthorizationError(GRANT_NOT_AVAILABLE)
+        company = self.accounts.company_of(registro.username)
+        try:
+            self.guard.check_scope(token, company, permission)
+        except AuthorizationError:
+            raise AuthorizationError(GRANT_NOT_AVAILABLE) from None
+        return company
 
     def login(self, username: str, password: str) -> str:
         account = self.accounts.check_password(username, password)

@@ -126,6 +126,27 @@ class OperationGuard:
             raise error
         return actor
 
+    def check_authority(self, token: str, permission: str, *, confirmed: bool = False) -> Actor:
+        """Comprueba sesión, permiso, confirmación y reautenticación, sin el ámbito.
+
+        Sirve para decidir sobre un registro que todavía no se ha leído. Así la respuesta a una
+        cuenta sin autoridad no depende de si el registro existe ni de su empresa. El ámbito se
+        comprueba después con `check_scope`. Una denegación queda auditada.
+        """
+        session = self._sessions.validate(token)
+        actor = self._actor(session.username, session.session_id)
+        self._authorize(
+            session, actor, permission, confirmed=confirmed, company_id=None, ambito=False
+        )
+        return actor
+
+    def record_denied(
+        self, token: str, permission: str, reason: str, target: str | None = None
+    ) -> None:
+        """Audita una denegación con su motivo real. La respuesta al llamador la da quien llama."""
+        actor = self.actor_for(token)
+        self._record_denied(actor, permission, reason, target)
+
     def run(
         self,
         token: Autoridad,
@@ -308,11 +329,12 @@ class OperationGuard:
         *,
         confirmed: bool,
         company_id: str | None,
+        ambito: bool = True,
     ) -> None:
         critical = permission in CRITICAL_PERMISSIONS
         try:
             self._authorizer.require(actor.username, permission)
-            if not _may_run_in(actor, company_id):
+            if ambito and not _may_run_in(actor, company_id):
                 raise AuthorizationError(SCOPE_DENIED)
             if critical and not confirmed:
                 raise AuthorizationError("operación crítica: se requiere confirmación")
