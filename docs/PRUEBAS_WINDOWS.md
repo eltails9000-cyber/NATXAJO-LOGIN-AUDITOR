@@ -399,14 +399,81 @@ Los tres puntos siguientes vienen de la auditoría de Windows. Cada uno indica s
     No se ha comprobado si esa comprobación cubre las uniones de Windows.
   - Hipótesis, no confirmada: Windows PowerShell 5.1 podría seguir un punto de unión dentro del
     árbol y borrar el contenido de su destino.
-  - Prueba necesaria, solo en Windows y con carpetas desechables. Nunca en el proyecto real:
-    1. Crear `C:\pruebas-junction\externo\centinela.txt`.
-    2. Crear una copia del proyecto en `C:\pruebas-junction\proyecto` y, dentro, una unión con
-       `mklink /J C:\pruebas-junction\proyecto\enlace C:\pruebas-junction\externo`.
-    3. Ejecutar `.\uninstall.ps1 -EliminarTodo` desde esa copia y confirmar con `SI`.
-    4. Comprobar si `C:\pruebas-junction\externo\centinela.txt` sigue existiendo.
-    Repetir con PowerShell 7. Si el centinela desaparece, el borrado debe eliminar solo la unión y no
-    su destino. No se ha modificado el código.
+  - Prueba reproducible, solo en Windows y con carpetas desechables. **NOT TESTED**: no se ha
+    ejecutado. No usa el proyecto real ni su `.venv`. Sirve para decidir si la hipótesis es cierta;
+    no corrige nada. No se ha modificado el código.
+
+    Reglas:
+    - `C:\pruebas-junction` no debe existir al empezar. Si queda de una prueba anterior, elimínela a
+      mano desde el Explorador, no con `uninstall.ps1` ni con `Remove-Item`. Una unión que sobreviva
+      podría borrar el centinela por el mismo motivo que se investiga.
+    - La copia del proyecto sale de `git archive`, que solo exporta archivos versionados. `config\` y
+      `storage\` no entran en la copia.
+    - Cada bloque comprueba antes que la carpeta actual está bajo `C:\pruebas-junction`.
+    - Los centinelas dicen `NO BORRAR` y están fuera del proyecto.
+
+    Preparación, una vez. `$Repo` es un clon de `instalacion-windows-powershell`:
+
+    ```powershell
+    $Base = 'C:\pruebas-junction'
+    $Repo = 'C:\ruta\al\clon'
+    if (Test-Path -LiteralPath $Base) { throw 'Detener: C:\pruebas-junction ya existe' }
+    New-Item -ItemType Directory -Path $Base | Out-Null
+    git -C $Repo archive --format=zip --output="$Base\codigo.zip" HEAD
+    Expand-Archive -LiteralPath "$Base\codigo.zip" -DestinationPath "$Base\codigo"
+    ```
+
+    Prueba A: unión en `.venv`, la ruta que borra la línea 95 de `uninstall.ps1`. Se ejecuta en
+    Windows PowerShell 5.1 (`powershell.exe`):
+
+    ```powershell
+    $Base = 'C:\pruebas-junction'
+    New-Item -ItemType Directory -Path "$Base\A\externo" | Out-Null
+    Copy-Item -LiteralPath "$Base\codigo" -Destination "$Base\A\proyecto" -Recurse
+    Set-Content -LiteralPath "$Base\A\externo\centinela.txt" -Value 'NO BORRAR' -Encoding ascii
+    Set-Content -LiteralPath "$Base\A\externo\pyvenv.cfg" -Value 'home = C:\prueba' -Encoding ascii
+    cmd /c mklink /J "$Base\A\proyecto\.venv" "$Base\A\externo"
+    Set-Location -LiteralPath "$Base\A\proyecto"
+    if ((Get-Location).Path -notlike "$Base\*") { throw 'Detener: ubicación fuera de la carpeta de prueba' }
+    .\uninstall.ps1        # responder SI cuando lo pida
+    ```
+
+    Comprobación:
+
+    ```powershell
+    Test-Path -LiteralPath "$Base\A\externo\centinela.txt"   # esperado: True
+    Test-Path -LiteralPath "$Base\A\proyecto\.venv"          # esperado: False
+    ```
+
+    Prueba B: unión dentro de `datos\`, con el borrado completo de `-EliminarTodo`, línea 67 de
+    `uninstall.ps1`. Se ejecuta en una consola interactiva, porque el script no acepta entrada
+    redirigida:
+
+    ```powershell
+    $Base = 'C:\pruebas-junction'
+    New-Item -ItemType Directory -Path "$Base\B\externo" | Out-Null
+    Copy-Item -LiteralPath "$Base\codigo" -Destination "$Base\B\proyecto" -Recurse
+    New-Item -ItemType Directory -Path "$Base\B\proyecto\datos" | Out-Null
+    Set-Content -LiteralPath "$Base\B\externo\centinela.txt" -Value 'NO BORRAR' -Encoding ascii
+    cmd /c mklink /J "$Base\B\proyecto\datos\enlace" "$Base\B\externo"
+    Set-Location -LiteralPath "$Base\B\proyecto"
+    if ((Get-Location).Path -notlike "$Base\*") { throw 'Detener: ubicación fuera de la carpeta de prueba' }
+    .\uninstall.ps1 -EliminarTodo        # escribir ELIMINAR en mayúsculas; SI cancela
+    ```
+
+    Comprobación:
+
+    ```powershell
+    Test-Path -LiteralPath "$Base\B\externo\centinela.txt"   # esperado: True
+    Test-Path -LiteralPath "$Base\B\proyecto"                # esperado: False
+    ```
+
+    Repetir A y B con PowerShell 7 (`pwsh`), con carpetas nuevas `A-ps7` y `B-ps7`. No reutilizar
+    carpetas donde ya hubo una unión.
+
+    Resultado: PASS si el centinela sigue existiendo. FAIL si desaparece, porque el borrado habría
+    seguido la unión. En ese caso la hipótesis queda confirmada y el código necesitará un cambio, que
+    no se hace en esta sección.
 
 - **L6. Argumentos vacíos en `cli.ps1` (hipótesis).**
   - Confirmado en el código: `cli.ps1` convierte `$args` a cadenas (línea 23). `Invoke-Python`, en
@@ -414,10 +481,83 @@ Los tres puntos siguientes vienen de la auditoría de Windows. Cada uno indica s
     cadenas vacías, y ninguna prueba pasa un argumento vacío a través del lanzador.
   - Hipótesis, no confirmada: Windows PowerShell 5.1 podría descartar argumentos vacíos al invocar un
     ejecutable nativo, de modo que la aplicación no los reciba.
-  - Prueba necesaria, en Windows PowerShell 5.1 y en PowerShell 7: ejecutar
-    `.\cli.ps1 forms list --usuario ""`, otra llamada con `"a b"` y otra con `"ñ&x"`. Comparar con la
-    llamada directa `python main.py ...` con los mismos argumentos. La aplicación debe recibir el mismo
-    número de argumentos y los mismos valores.
+  - Prueba reproducible, en Windows PowerShell 5.1 y en PowerShell 7. **NOT TESTED**: no se ha
+    ejecutado. No usa el proyecto ni la aplicación. Llama a `Invoke-Python` real de
+    `scripts\nt-comun.ps1`, con un intérprete de prueba que escribe los argumentos que recibe. Así se
+    separa el paso de argumentos de PowerShell de la lógica de la aplicación. Una prueba de extremo a
+    extremo con `cli.ps1` necesita una instalación desechable, que descarga paquetes; no está preparada.
+
+    Preparación, una vez, en una carpeta nueva. Los scripts son solo ASCII; la `ñ` se construye con su
+    código para no depender de la codificación del archivo:
+
+    ```powershell
+    $Base = 'C:\pruebas-args'
+    $Repo = 'C:\ruta\al\clon'
+    if (Test-Path -LiteralPath $Base) { throw 'Detener: C:\pruebas-args ya existe' }
+    New-Item -ItemType Directory -Path $Base | Out-Null
+    git -C $Repo archive --format=zip --output="$Base\scripts.zip" HEAD scripts
+    Expand-Archive -LiteralPath "$Base\scripts.zip" -DestinationPath "$Base\copia"
+    @'
+    import json
+    import os
+    import sys
+
+    with open(os.environ["PRUEBA_SALIDA"], "w", encoding="ascii") as f:
+        json.dump(sys.argv[1:], f)
+    '@ | Set-Content -LiteralPath "$Base\eco_args.py" -Encoding ascii
+    @'
+    param(
+        [string]$Python = 'python',
+        [string[]]$Prefijo = @()
+    )
+    $ErrorActionPreference = 'Stop'
+    $Base = 'C:\pruebas-args'
+    if ((Get-Location).Path -notlike "$Base*") { throw 'Ejecutar desde C:\pruebas-args' }
+    . (Join-Path $Base 'copia\scripts\nt-comun.ps1')
+    $enie = [string][char]0x00F1
+    $casos = [ordered]@{
+        'control'  = @('uno', 'dos')
+        'vacio'    = @('forms', 'list', '--usuario', '')
+        'espacio'  = @('a b')
+        'especial' = @("${enie}&x")
+        'comillas' = @('a "b" c')
+    }
+    $interprete = @{ Exe = $Python; Prefix = $Prefijo }
+    foreach ($nombre in $casos.Keys) {
+        $esperado = [string[]]$casos[$nombre]
+        $salida = Join-Path $Base "salida-$nombre.json"
+        if (Test-Path -LiteralPath $salida) { Remove-Item -LiteralPath $salida }
+        $env:PRUEBA_SALIDA = $salida
+        $null = Invoke-Python $interprete ([string[]](@((Join-Path $Base 'eco_args.py')) + $esperado))
+        $recibido = @()
+        if (Test-Path -LiteralPath $salida) {
+            $recibido = [string[]](ConvertFrom-Json (Get-Content -LiteralPath $salida -Raw))
+        }
+        $ok = $recibido.Count -eq $esperado.Count
+        if ($ok) {
+            for ($i = 0; $i -lt $esperado.Count; $i++) {
+                if ($recibido[$i] -cne $esperado[$i]) { $ok = $false }
+            }
+        }
+        $veredicto = 'FAIL'
+        if ($ok) { $veredicto = 'PASS' }
+        Write-Output ("{0}  {1}: esperados {2}, recibidos {3}" -f $veredicto, $nombre, $esperado.Count, $recibido.Count)
+    }
+    '@ | Set-Content -LiteralPath "$Base\prueba-l6.ps1" -Encoding ascii
+    ```
+
+    Ejecución, desde `C:\pruebas-args`:
+
+    ```powershell
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\prueba-l6.ps1 -Python python
+    pwsh -NoProfile -ExecutionPolicy Bypass -File .\prueba-l6.ps1 -Python python
+    ```
+
+    Si el intérprete debe ser el lanzador de Python, use `-Python py -Prefijo '-3.11'`. Resultado: el
+    caso `control` debe dar PASS. Los demás casos dan PASS si el intérprete de prueba recibe el mismo
+    número de argumentos y los mismos valores. Un FAIL en `vacio` con `recibidos` menor que
+    `esperados` confirmaría que el argumento vacío se pierde antes de llegar al intérprete. Eso no
+    dice nada sobre la aplicación, que se comprueba aparte.
 
 - **O3. Ruta de validación en la cabecera (corregido).**
   - Confirmado: la línea 5 de la cabecera de `scripts/validacion-windows.ps1` decía
@@ -426,3 +566,25 @@ Los tres puntos siguientes vienen de la auditoría de Windows. Cada uno indica s
   - Corregido: solo esa línea. Antes de cambiarla se comprobó que el archivo estaba limpio y que su
     última modificación era de los commits del proyecto. No hay ningún cambio ajeno.
   - Pendiente: ejecutar el comando corregido en un Windows real.
+
+### Registro de resultados de Windows
+
+Un resultado se anota solo después de ejecutar la prueba en Windows. Significado de cada estado:
+
+- **PASS**: se ejecutó y el resultado coincide con el esperado.
+- **FAIL**: se ejecutó y el resultado no coincide. Se anota la salida exacta.
+- **SKIP**: no se ejecutó por falta de entorno (por ejemplo, sin Windows PowerShell 5.1 o sin Python 3.11).
+- **NOT TESTED**: no se ha ejecutado. Es el estado actual de todas las filas.
+
+| Prueba | Entorno | Estado | Notas |
+|---|---|---|---|
+| M2 A (unión en `.venv`) | Windows PowerShell 5.1 | NOT TESTED | Hipótesis. |
+| M2 A (unión en `.venv`) | PowerShell 7 | NOT TESTED | Hipótesis. |
+| M2 B (`-EliminarTodo` con unión en `datos\`) | Windows PowerShell 5.1 | NOT TESTED | Hipótesis. |
+| M2 B (`-EliminarTodo` con unión en `datos\`) | PowerShell 7 | NOT TESTED | Hipótesis. |
+| L6 (`control`, `vacio`, `espacio`, `especial`, `comillas`) | Windows PowerShell 5.1 | NOT TESTED | Hipótesis. |
+| L6 (`control`, `vacio`, `espacio`, `especial`, `comillas`) | PowerShell 7 | NOT TESTED | Hipótesis. |
+| O3 (comando corregido de `validacion-windows.ps1`) | Windows | NOT TESTED | Corrección de texto. |
+
+Una hipótesis no pasa a ser un defecto confirmado sin un FAIL registrado aquí, con la salida que lo
+muestra.

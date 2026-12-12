@@ -85,8 +85,34 @@ como completa un resultado en el que esas diez pruebas no se han ejecutado.
 
 Límites de esta verificación:
 
-- Los metadatos de `playwright` 1.63.0 y `greenlet` 3.5.6 indican `Requires-Python >=3.10`. No se ha
-  comprobado que existan wheels para Python 3.11 ni se ha ejecutado con Python 3.11.
+Compatibilidad con Python 3.11 y Windows. Ninguna fila es una prueba ejecutada. Cada una indica su fuente:
+
+| Paquete | Python 3.11 | Windows | Estado |
+|---|---|---|---|
+| playwright 1.63.0 | Metadatos instalados: `Requires-Python >=3.10`. Compatibilidad teórica. | Sin comprobar. El historial de PyPI lista 8 archivos para esta versión, pero sus nombres no se han podido leer, así que no se sabe si hay wheel `win_amd64`. El wheel instalado aquí incluye `playwright/driver/node`, que es un ejecutable ELF de Linux, y no hay ningún `node.exe`. | NOT TESTED |
+| greenlet 3.5.6 | Metadatos: `Requires-Python >=3.10`. La página del proyecto en PyPI lista `greenlet-3.5.6-cp311-cp311-win_amd64.whl`. | Mismo wheel, indicado por el índice. | NOT TESTED. Dato del índice, no instalado |
+| pyee 13.0.1 | Wheel `py3-none-any` según el wheel instalado. `Requires-Python >=3.8`. | No depende de la plataforma. | NOT TESTED. Compatibilidad teórica |
+
+La información de PyPI proviene de una consulta de lectura a la página pública del proyecto (copia
+almacenada del 2026-12-09). No es una descarga de wheels ni una instalación. Para confirmarla en
+Windows con Python 3.11, sin instalar nada, se puede descargar solo los wheels en una carpeta vacía.
+El comando no se ha ejecutado:
+
+```powershell
+python -m pip download --only-binary=:all: --no-deps --platform win_amd64 --python-version 3.11 -d C:\pruebas-wheels greenlet==3.5.6 playwright==1.63.0 pyee==13.0.1
+```
+
+Anomalía sin resolver: el wheel de playwright 1.63.0 instalado en el entorno de desarrollo se etiqueta
+`py3-none-any`, pero contiene un binario de Linux. La etiqueta y el contenido no coinciden, y no se ha
+podido explicar desde aquí. Hasta comprobar el wheel de Windows, no se puede afirmar que el extra
+`pruebas-gui` funcione en Windows.
+
+No se ha cambiado ninguna versión. No hay evidencia de incompatibilidad que lo justifique. Si
+`pip download` no encuentra un wheel `win_amd64` de playwright 1.63.0, la decisión será de versión y
+se tomará entonces.
+
+- Con Python 3.11 no hay en este entorno ningún intérprete que pueda ejecutar estas pruebas: el
+  `greenlet` instalado es un binario cp313 de Linux, y el intérprete 3.11 no tiene pytest.
 - Nada de esto se ha probado en Windows.
 - La CI no ejecuta estas pruebas. El workflow `windows.yml` instala solo `.[dev]`. Una ejecución
   específica de GUI en CI queda pendiente hasta investigar por qué los trabajos actuales no se inician
