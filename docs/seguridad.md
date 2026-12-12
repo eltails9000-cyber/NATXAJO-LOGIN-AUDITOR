@@ -148,6 +148,14 @@ Estos límites vienen del documento maestro y no se relajan:
   - Aprobar, rechazar o revocar es una transición condicionada: una solicitud no se resuelve dos
     veces, ni una rechazada pasa a activa. Cada decisión queda en la auditoría con la cuenta que la
     tomó en el campo `actor`.
+  - Una solicitud inexistente y una solicitud de otra empresa responden igual a quien decide:
+    `GRANT_NOT_AVAILABLE` («la solicitud no existe o no está disponible para esta cuenta»). Así una
+    sesión válida no puede saber si un número de solicitud existe en otra empresa. El orden es:
+    sesión, permiso, confirmación y reautenticación, sin ámbito; después se busca la solicitud y se
+    comprueba su empresa. Una cuenta sin autoridad recibe el error de autoridad, exista o no la
+    solicitud. La auditoría conserva el motivo real (`solicitud de permiso no existe: N`, o
+    `SCOPE_DENIED` con `empresa_destino`) para quien revise el registro. Crear una solicitud
+    (`request`) no entra en esta respuesta: sigue distinguiendo una cuenta inexistente de una ajena.
 - **Guardián de operaciones.** Toda acción de la plataforma pasa por el guardián: sesión válida,
   permiso requerido y, en las operaciones críticas (`CRITICAL_PERMISSIONS` en
   `security/guard.py`), confirmación explícita y reautenticación reciente. Las denegaciones y las

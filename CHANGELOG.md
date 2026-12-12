@@ -30,6 +30,13 @@
   guardián. Rechazar la solicitud de otra cuenta exige el permiso de aprobación, confirmación,
   reautenticación reciente y ámbito de empresa, igual que aprobar. Retirar la propia solicitud exige
   sesión y ámbito, pero no permiso de aprobación ni reautenticación, porque no concede nada.
+- Aprobar, rechazar y revocar permisos temporales responden igual ante una solicitud inexistente y
+  ante una solicitud de otra empresa: `GRANT_NOT_AVAILABLE`. Antes el mensaje distinguía ambos casos
+  (`solicitud de permiso no existe` frente a `SCOPE_DENIED`), y una sesión válida podía comprobar qué
+  números de solicitud existían en otras empresas. Sin autoridad (permiso, confirmación o
+  reautenticación), la respuesta tampoco depende de la existencia. La auditoría conserva el motivo
+  real. La terminal muestra el mensaje genérico en esos casos. Crear solicitudes (`request`) sigue
+  distinguiendo una cuenta inexistente de una ajena: queda fuera de este cambio.
 - La terminal resuelve las solicitudes (opción 16) solo a través del servicio: comprueba el guardián
   antes de listar y después llama a `approve_grant` o `reject_grant`. Ninguna otra ruta llama al
   almacén de permisos. Una prueba escanea `src/natxajo_auditor` para comprobarlo.

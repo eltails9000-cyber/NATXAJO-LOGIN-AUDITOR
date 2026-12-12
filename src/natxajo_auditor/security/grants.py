@@ -18,7 +18,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from natxajo_auditor.core.contracts import APPROVE_PERMISSION, REVOKE_PERMISSION, SCOPE_DENIED
+from natxajo_auditor.core.contracts import (
+    APPROVE_PERMISSION,
+    GRANT_NOT_AVAILABLE,
+    REVOKE_PERMISSION,
+    SCOPE_DENIED,
+)
 from natxajo_auditor.core.exceptions import AuthorizationError, ValidationError
 from natxajo_auditor.core.permissions import Permission, parse_permission
 from natxajo_auditor.core.utilities import Clock, from_iso, to_iso
@@ -86,12 +91,12 @@ class GrantStore:
         return grant_id
 
     def approve(self, approver: str, grant_id: int, can: Can) -> GrantRecord:
-        record = self.get(grant_id)
+        record = self._record_for_decision(grant_id)
+        target_company = self._target_company(record.username)
+        self._require_decision_scope(approver, target_company)
         self._require_pending(record)
         if approver == record.requested_by:
             raise AuthorizationError("no puede aprobar su propia solicitud")
-        target_company = self._target_company(record.username)
-        self._require_scope(approver, target_company)
         if not can(approver, APPROVE_PERMISSION):
             raise AuthorizationError("no tiene permiso para aprobar solicitudes")
         if not can(approver, record.permission):
@@ -120,10 +125,10 @@ class GrantStore:
 
     def reject(self, actor: str, grant_id: int, can: Can) -> GrantRecord:
         """Rechaza una solicitud. Quien la hizo puede retirarla sin más permisos."""
-        record = self.get(grant_id)
-        self._require_pending(record)
+        record = self._record_for_decision(grant_id)
         target_company = self._target_company(record.username)
-        self._require_scope(actor, target_company)
+        self._require_decision_scope(actor, target_company)
+        self._require_pending(record)
         if actor != record.requested_by and not can(actor, APPROVE_PERMISSION):
             raise AuthorizationError("no tiene permiso para rechazar solicitudes")
         self._set_status(grant_id, PENDING, REJECTED, actor, "grant.rejected", target_company)
@@ -131,11 +136,11 @@ class GrantStore:
 
     def revoke(self, actor: str, grant_id: int, can: Can) -> GrantRecord:
         """Revoca un permiso activo y vigente. Uno vencido ya no tiene efecto que revocar."""
-        record = self.get(grant_id)
+        record = self._record_for_decision(grant_id)
+        target_company = self._target_company(record.username)
+        self._require_decision_scope(actor, target_company)
         if record.status != ACTIVE:
             raise ValidationError("solo se puede revocar un permiso activo y vigente")
-        target_company = self._target_company(record.username)
-        self._require_scope(actor, target_company)
         if not can(actor, REVOKE_PERMISSION):
             raise AuthorizationError("no tiene permiso para revocar permisos temporales")
         # El plazo se comprueba también en la escritura: si venció tras la lectura, no se revoca.
@@ -151,10 +156,15 @@ class GrantStore:
         return self.get(grant_id)
 
     def get(self, grant_id: int) -> GrantRecord:
-        rows = self._database.fetchall(_SELECT + " WHERE id = ?", (grant_id,))
-        if not rows:
+        record = self.find(grant_id)
+        if record is None:
             raise ValidationError(f"solicitud de permiso no existe: {grant_id}")
-        return _to_record(rows[0], self._clock())
+        return record
+
+    def find(self, grant_id: int) -> GrantRecord | None:
+        """Solicitud, o None si no existe. Solo lee: quien decide la trata como no disponible."""
+        rows = self._database.fetchall(_SELECT + " WHERE id = ?", (grant_id,))
+        return _to_record(rows[0], self._clock()) if rows else None
 
     def list_grants(self, company_id: str | None = None) -> list[GrantRecord]:
         """Solicitudes ordenadas por identificador. Con company_id, solo las de esa empresa."""
@@ -187,6 +197,19 @@ class GrantStore:
     def _require_pending(self, record: GrantRecord) -> None:
         if record.status != PENDING:
             raise ValidationError(f"la solicitud {record.grant_id} ya no está pendiente")
+
+    def _record_for_decision(self, grant_id: int) -> GrantRecord:
+        """Solicitud sobre la que decidir. Si no existe, la respuesta es la de una solicitud ajena."""
+        record = self.find(grant_id)
+        if record is None:
+            raise AuthorizationError(GRANT_NOT_AVAILABLE)
+        return record
+
+    def _require_decision_scope(self, actor: str, company_id: str) -> None:
+        """Como _require_scope, con la misma respuesta que una solicitud inexistente."""
+        actor_company = self._company_of(actor)
+        if actor_company is None or not company_allows(actor_company, company_id):
+            raise AuthorizationError(GRANT_NOT_AVAILABLE)
 
     def _require_scope(self, actor: str, company_id: str) -> None:
         """El actor debe poder actuar sobre la empresa. Una cuenta inexistente no puede."""

@@ -8,14 +8,20 @@ from pathlib import Path
 
 import pytest
 
-from natxajo_auditor.core.contracts import APPROVE_PERMISSION, SCOPE_DENIED
-from natxajo_auditor.core.exceptions import AuthorizationError, SessionError, ValidationError
+from natxajo_auditor.core.contracts import APPROVE_PERMISSION, GRANT_NOT_AVAILABLE, SCOPE_DENIED
+from natxajo_auditor.core.exceptions import (
+    AuthorizationError,
+    NatxajoError,
+    SessionError,
+    ValidationError,
+)
 from natxajo_auditor.core.permissions import parse_permission
 from natxajo_auditor.interfaces.terminal.app import run_terminal
 from natxajo_auditor.kernel.context import RuntimeContext
 from natxajo_auditor.kernel.kernel import SERVICE_DATABASE, SERVICE_SECURITY, Kernel
 from natxajo_auditor.security.accounts import ACTIVE
 from natxajo_auditor.security.passwords import hash_password, validate_policy, verify_password
+from natxajo_auditor.security.service import SecurityService
 from natxajo_auditor.storage.database import Database
 from tests.conftest import ADMIN_PASSWORD, ADMIN_USER, install_administrator
 
@@ -590,7 +596,7 @@ def test_a_company_administrator_cannot_approve_another_company(secure: Kernel) 
         ADMIN_USER, "operador_acme", "versiones:nucleo:version:leer", 10, "revisión"
     )
     token = _sesion_reautenticada(secure, "admin_globex", PASSWORD)
-    with pytest.raises(AuthorizationError, match=SCOPE_DENIED):
+    with pytest.raises(AuthorizationError, match=GRANT_NOT_AVAILABLE):
         security.approve_grant(token, grant_id, confirmed=True)
     assert security.grants.get(grant_id).status == "pending"
 
@@ -672,7 +678,7 @@ def test_revoking_refuses_a_grant_of_another_company(secure: Kernel) -> None:
     )
     security.grants.approve(SECOND_ADMIN, grant_id, security.authorizer.is_allowed)
     token = _sesion_reautenticada(secure, "admin_globex", PASSWORD)
-    with pytest.raises(AuthorizationError, match=SCOPE_DENIED):
+    with pytest.raises(AuthorizationError, match=GRANT_NOT_AVAILABLE):
         security.revoke_grant(token, grant_id, confirmed=True)
     assert security.grants.get(grant_id).status == "active"
 
@@ -785,10 +791,10 @@ def test_revoke_checks_the_expiry_again_inside_the_write(
     grant_id = _permiso_aprobado(secure, 10)
     security = secure.security
     grants = security.grants
-    real_get = grants.get
+    real_find = grants.find
     clock.advance(timedelta(minutes=10))
     monkeypatch.setattr(
-        grants, "get", lambda identifier: replace(real_get(identifier), status="active")
+        grants, "find", lambda identifier: replace(real_find(identifier), status="active")
     )
     with pytest.raises(ValidationError, match="cambió de estado"):
         grants.revoke(ADMIN_USER, grant_id, security.authorizer.is_allowed)
@@ -880,7 +886,7 @@ def test_a_company_administrator_cannot_reject_a_request_of_another_company(
         ADMIN_USER, "operador_acme", "versiones:nucleo:version:leer", 10, "revisión"
     )
     token = _sesion_reautenticada(secure, "admin_globex", PASSWORD)
-    with pytest.raises(AuthorizationError, match=SCOPE_DENIED):
+    with pytest.raises(AuthorizationError, match=GRANT_NOT_AVAILABLE):
         security.reject_grant(token, grant_id, confirmed=True)
     assert security.grants.get(grant_id).status == "pending"
 
@@ -977,7 +983,7 @@ def test_withdrawing_is_atomic_when_the_request_changed_after_it_was_read(
     token = security.login(AUDITOR, PASSWORD)
     assert security.reject_grant(token, grant_id, confirmed=False).status == "rejected"
     # Lectura obsoleta: la solicitud aparece pendiente aunque ya está retirada.
-    monkeypatch.setattr(security.grants, "get", lambda _id: antes)
+    monkeypatch.setattr(security.grants, "find", lambda _id: antes)
     with pytest.raises(ValidationError, match="cambió de estado"):
         security.reject_grant(token, grant_id, confirmed=False)
     monkeypatch.undo()
@@ -1027,3 +1033,120 @@ def test_withdrawing_needs_the_requesters_session_to_be_open(secure: Kernel) -> 
     with pytest.raises(SessionError):
         security.reject_grant(token, grant_id, confirmed=False)
     assert security.grants.get(grant_id).status == "pending"
+
+
+# Decisiones sobre solicitudes: una inexistente y una de otra empresa responden igual
+
+
+def _error_de(
+    security: SecurityService, operacion: str, token: str, grant_id: int, *, confirmed: bool = True
+) -> tuple[type[Exception], str]:
+    decisiones = {
+        "approve": security.approve_grant,
+        "reject": security.reject_grant,
+        "revoke": security.revoke_grant,
+    }
+    with pytest.raises(NatxajoError) as error:
+        decisiones[operacion](token, grant_id, confirmed=confirmed)
+    return type(error.value), str(error.value)
+
+
+def _solicitud_de_otra_empresa(security: SecurityService, *, activa: bool) -> int:
+    grant_id = security.grants.request(
+        ADMIN_USER, "operador_acme", "versiones:nucleo:version:leer", 10, "de acme"
+    )
+    if activa:
+        security.grants.approve(SECOND_ADMIN, grant_id, security.authorizer.is_allowed)
+    return grant_id
+
+
+@pytest.mark.parametrize("operacion", ["approve", "reject", "revoke"])
+@pytest.mark.parametrize("activa", [False, True])
+def test_an_unknown_request_and_another_companys_request_give_the_same_error(
+    secure: Kernel, operacion: str, activa: bool
+) -> None:
+    _temporary_setup(secure)
+    _dos_empresas(secure)
+    security = secure.security
+    ajena = _solicitud_de_otra_empresa(security, activa=activa)
+    token = _sesion_reautenticada(secure, "admin_globex", PASSWORD)
+    inexistente = _error_de(security, operacion, token, 999_999)
+    otra_empresa = _error_de(security, operacion, token, ajena)
+    assert inexistente == otra_empresa == (AuthorizationError, GRANT_NOT_AVAILABLE)
+
+
+@pytest.mark.parametrize("operacion", ["approve", "reject", "revoke"])
+def test_without_authority_an_unknown_and_another_companys_request_look_the_same(
+    secure: Kernel, operacion: str
+) -> None:
+    """Sin permiso, sin confirmación o sin reautenticación, la respuesta depende de la autoridad.
+
+    Así el error no cambia según exista la solicitud o sea de otra empresa.
+    """
+    _temporary_setup(secure)
+    _dos_empresas(secure)
+    security = secure.security
+    ajena = _solicitud_de_otra_empresa(security, activa=False)
+    sin_reautenticar = security.login("admin_globex", PASSWORD)
+    sin_permiso = security.login(AUDITOR, PASSWORD)
+    reautenticada = _sesion_reautenticada(secure, "admin_globex", PASSWORD)
+    casos = [
+        (sin_permiso, True),
+        (sin_reautenticar, True),
+        (reautenticada, False),
+    ]
+    for token, confirmed in casos:
+        inexistente = _error_de(security, operacion, token, 999_999, confirmed=confirmed)
+        otra_empresa = _error_de(security, operacion, token, ajena, confirmed=confirmed)
+        assert inexistente == otra_empresa
+        assert inexistente[1] != GRANT_NOT_AVAILABLE
+
+
+def test_the_audit_keeps_the_real_reason_of_each_refusal(secure: Kernel) -> None:
+    _temporary_setup(secure)
+    _dos_empresas(secure)
+    security = secure.security
+    ajena = _solicitud_de_otra_empresa(security, activa=False)
+    token = _sesion_reautenticada(secure, "admin_globex", PASSWORD)
+    _error_de(security, "approve", token, 999_999)
+    _error_de(security, "approve", token, ajena)
+    denegaciones = secure.audit.events_of_type("operation.denied")
+    assert [evento["payload"]["reason"] for evento in denegaciones[-2:]] == [
+        "solicitud de permiso no existe: 999999",
+        SCOPE_DENIED,
+    ]
+    assert denegaciones[-1]["payload"]["empresa_destino"] == "acme"
+    assert "empresa_destino" not in denegaciones[-2]["payload"]
+
+
+def test_the_grant_store_refuses_out_of_scope_decisions_without_revealing_state(
+    secure: Kernel,
+) -> None:
+    _temporary_setup(secure)
+    _dos_empresas(secure)
+    security = secure.security
+    activa = _solicitud_de_otra_empresa(security, activa=True)
+    pendiente = _solicitud_de_otra_empresa(security, activa=False)
+    can = security.authorizer.is_allowed
+    with pytest.raises(AuthorizationError, match=GRANT_NOT_AVAILABLE):
+        security.grants.approve("admin_globex", activa, can)
+    with pytest.raises(AuthorizationError, match=GRANT_NOT_AVAILABLE):
+        security.grants.reject("admin_globex", activa, can)
+    with pytest.raises(AuthorizationError, match=GRANT_NOT_AVAILABLE):
+        security.grants.revoke("admin_globex", pendiente, can)
+    assert security.grants.get(activa).status == "active"
+    assert security.grants.get(pendiente).status == "pending"
+
+
+def test_a_company_administrator_still_decides_inside_its_company(secure: Kernel) -> None:
+    _temporary_setup(secure)
+    _dos_empresas(secure)
+    security = secure.security
+    interna = security.grants.request(
+        ADMIN_USER, "operador_acme", "versiones:nucleo:version:leer", 10, "interna"
+    )
+    token = _sesion_reautenticada(secure, "admin_acme", PASSWORD)
+    assert security.reject_grant(token, interna, confirmed=True).status == "rejected"
+    # Dentro de su empresa, una solicitud ya resuelta sí responde con su motivo real.
+    with pytest.raises(ValidationError, match="ya no está pendiente"):
+        security.reject_grant(token, interna, confirmed=True)
