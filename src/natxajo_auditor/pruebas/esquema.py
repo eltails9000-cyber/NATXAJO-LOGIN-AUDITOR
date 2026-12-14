@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from natxajo_auditor.core.exceptions import ValidationError
+from natxajo_auditor.core.secretos import tiene_forma_de_secreto
 from natxajo_auditor.pruebas.campos import FECHA_ISO, NUMERO_DECIMAL, errores_de_definicion
 from natxajo_auditor.pruebas.modelo import (
     CONTRASENA,
@@ -303,7 +304,7 @@ def _formulario(bruto: object, ruta: str) -> Formulario:
     formulario = Formulario(
         id=_texto(objeto.get("id"), f"{ruta}.id", IDENTIFICADOR),
         tipo=tipo,
-        ruta=_texto(objeto.get("ruta"), f"{ruta}.ruta", RUTA),
+        ruta=_ruta(objeto.get("ruta"), f"{ruta}.ruta"),
         campos=campos,
         longitudes=longitudes,
         extra=extra,
@@ -497,7 +498,7 @@ def _reglas(bruto: object, ruta: str) -> ReglasRespuesta:
         exito=_marcadores(objeto.get("exito"), f"{ruta}.exito", minimo=1),
         fallo=_marcadores(objeto.get("fallo"), f"{ruta}.fallo", minimo=1),
         bloqueo=_marcadores(objeto.get("bloqueo", []), f"{ruta}.bloqueo", minimo=0),
-        ruta_login=_texto(objeto.get("ruta_login"), f"{ruta}.ruta_login", RUTA),
+        ruta_login=_ruta(objeto.get("ruta_login"), f"{ruta}.ruta_login"),
     )
 
 
@@ -508,7 +509,7 @@ def _csrf(bruto: object, ruta: str) -> Csrf | None:
     _solo_claves(objeto, frozenset({"campo", "pagina"}), ruta)
     return Csrf(
         campo=_texto(objeto.get("campo"), f"{ruta}.campo", NOMBRE_CAMPO),
-        pagina=_texto(objeto.get("pagina"), f"{ruta}.pagina", RUTA),
+        pagina=_ruta(objeto.get("pagina"), f"{ruta}.pagina"),
     )
 
 
@@ -520,7 +521,7 @@ def _mfa(bruto: object, ruta: str) -> Mfa | None:
     marcadores = _marcadores([objeto.get("marcador")], f"{ruta}.marcador", minimo=1)
     return Mfa(
         campo=_texto(objeto.get("campo"), f"{ruta}.campo", NOMBRE_CAMPO),
-        ruta=_texto(objeto.get("ruta"), f"{ruta}.ruta", RUTA),
+        ruta=_ruta(objeto.get("ruta"), f"{ruta}.ruta"),
         marcador=marcadores[0],
     )
 
@@ -563,6 +564,18 @@ def _solo_claves(
     desconocidas = sorted(set(objeto) - set(permitidas))
     if desconocidas:
         raise ValidationError(f"{ruta}: claves no admitidas: {', '.join(map(str, desconocidas))}")
+
+
+def _ruta(valor: object, ruta: str) -> str:
+    """Ruta de un formulario: sin consulta, fragmento ni segmento con forma de secreto.
+
+    El mensaje no repite el valor: una ruta rechazada puede contener el secreto que se intentó guardar.
+    """
+    if not isinstance(valor, str) or RUTA.fullmatch(valor) is None:
+        raise ValidationError(f"{ruta}: valor no válido")
+    if tiene_forma_de_secreto(valor):
+        raise ValidationError(f"{ruta}: la ruta tiene un segmento con forma de secreto")
+    return valor
 
 
 def _texto(valor: object, ruta: str, patron: re.Pattern[str]) -> str:

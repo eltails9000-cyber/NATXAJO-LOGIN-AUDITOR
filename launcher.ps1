@@ -3,10 +3,11 @@
 # Uso: .\launcher.ps1 [argumentos de main.py]
 #
 # - Usa el entorno .venv si existe y funciona (lo crea .\install.ps1).
-# - Si no hay entorno, busca un interprete Python 3.11 o posterior real: py -3.11, py -3, python y python3.
-#   Avisa por stderr de que conviene ejecutar .\install.ps1.
-# - Ignora los alias de la Microsoft Store (carpeta WindowsApps): no son instalaciones.
-# - Comprueba cada candidato ejecutandolo; un alias roto o una instalacion antigua no pasan.
+# - Si no hay entorno, busca un interprete Python 3.11 o posterior de 64 bits con Find-PythonReal de
+#   scripts\nt-comun.ps1: py -3.11, py -3, python y python3. Avisa por stderr de que conviene ejecutar
+#   .\install.ps1.
+# - Ese criterio es el mismo de install.ps1, start.ps1, cli.ps1, diagnostico.ps1 e instalar-natxajo.ps1.
+#   Los alias de la Microsoft Store (carpeta WindowsApps) no son instalaciones y se ignoran.
 # - Ejecuta main.py desde la carpeta del proyecto, acepta sus argumentos y devuelve su codigo de
 #   salida. Si el lanzador no puede empezar, devuelve 1.
 # - Restaura la carpeta de la sesion al terminar: no la cambia para el usuario.
@@ -20,50 +21,25 @@ if (-not (Test-Path -LiteralPath $Entry -PathType Leaf)) {
     exit 1
 }
 
-$Check = "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
-$VersionQuery = "import sys; print('.'.join(str(part) for part in sys.version_info[:3]))"
-$Candidates = @(
-    @{ Exe = "py"; Prefix = @("-3.11") },
-    @{ Exe = "py"; Prefix = @("-3") },
-    @{ Exe = "python"; Prefix = @() },
-    @{ Exe = "python3"; Prefix = @() }
-)
+. (Join-Path (Join-Path $ProjectRoot "scripts") "nt-comun.ps1")
 
 function Find-Interpreter {
-    # Los programas nativos escriben en stderr al fallar; con Stop, PowerShell lo trataria como error.
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        $venv = Join-Path (Join-Path (Join-Path $ProjectRoot ".venv") "Scripts") "python.exe"
-        if (Test-Path -LiteralPath $venv -PathType Leaf) {
-            & $venv -c $Check *> $null
-            if ($LASTEXITCODE -eq 0) {
-                $version = & $venv -c $VersionQuery 2>$null | Select-Object -First 1
-                return @{ Exe = $venv; Prefix = @(); Version = [string]$version; Origen = "entorno .venv" }
-            }
-            [Console]::Error.WriteLine("Aviso: el entorno .venv no funciona. Ejecute .\install.ps1 para recrearlo.")
-        }
-        foreach ($candidate in $Candidates) {
-            $command = Get-Command $candidate.Exe -CommandType Application -ErrorAction SilentlyContinue
-            if (-not $command) { continue }
-            if ($command.Source -match '\\WindowsApps\\') { continue }
-            & $command.Source @($candidate.Prefix) -c $Check *> $null
-            if ($LASTEXITCODE -ne 0) { continue }
-            $version = & $command.Source @($candidate.Prefix) -c $VersionQuery 2>$null |
-                Select-Object -First 1
-            [Console]::Error.WriteLine("Aviso: no hay entorno .venv; se usa el Python del sistema. Ejecute .\install.ps1.")
-            return @{
-                Exe = $command.Source
-                Prefix = $candidate.Prefix
-                Version = [string]$version
-                Origen = "sistema"
-            }
-        }
-        return $null
+    # Get-PythonDelEntorno y Find-PythonReal ya cambian $ErrorActionPreference a Continue mientras
+    # prueban cada interprete: un programa nativo que escribe en stderr no detiene el lanzador.
+    $venv = Get-PythonDelEntorno $ProjectRoot
+    if ($venv) {
+        return @{ Exe = $venv.Exe; Prefix = $venv.Prefix; Version = (Get-VersionPython $venv); Origen = "entorno .venv" }
     }
-    finally {
-        $ErrorActionPreference = $previous
+    $rutaVenv = Join-Path (Join-Path (Join-Path $ProjectRoot ".venv") "Scripts") "python.exe"
+    if (Test-Path -LiteralPath $rutaVenv -PathType Leaf) {
+        [Console]::Error.WriteLine("Aviso: el entorno .venv no funciona. Ejecute .\install.ps1 para recrearlo.")
     }
+    $sistema = Find-PythonReal
+    if ($sistema) {
+        [Console]::Error.WriteLine("Aviso: no hay entorno .venv; se usa el Python del sistema. Ejecute .\install.ps1.")
+        return @{ Exe = $sistema.Exe; Prefix = $sistema.Prefix; Version = (Get-VersionPython $sistema); Origen = "sistema" }
+    }
+    return $null
 }
 
 $Codigo = 1
@@ -71,9 +47,8 @@ Push-Location -LiteralPath $ProjectRoot
 try {
     $Interpreter = Find-Interpreter
     if (-not $Interpreter) {
-        [Console]::Error.WriteLine("Error: no se encontró Python 3.11 o posterior en este equipo.")
-        [Console]::Error.WriteLine("Instálelo desde https://www.python.org/downloads/ y marque 'Add python.exe to PATH'.")
-        [Console]::Error.WriteLine("Si solo aparecen alias de la Microsoft Store, desactívelos en Configuración > Aplicaciones > Configuración avanzada de aplicaciones > Alias de ejecución de aplicaciones.")
+        [Console]::Error.WriteLine("Error: no se encontró Python 3.11 o posterior de 64 bits en este equipo.")
+        Write-AyudaPython
     } else {
         [Console]::Error.WriteLine("Python $($Interpreter.Version) ($($Interpreter.Origen): $($Interpreter.Exe))")
         & $Interpreter.Exe @($Interpreter.Prefix) $Entry @args

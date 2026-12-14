@@ -84,7 +84,15 @@ def test_la_suite_custom_fields_se_ejecuta_desde_la_cli_contra_el_laboratorio(
     cli_kernel: Kernel,
 ) -> None:
     with LaboratorioHttp() as lab:
-        registro, _, errores = _cli(cli_kernel, "targets", "add", lab.origen, "--confirmar")
+        registro, _, errores = _cli(
+            cli_kernel,
+            "targets",
+            "add",
+            lab.origen,
+            "--confirmar",
+            "--autorizacion",
+            "Laboratorio local: propietario de prueba",
+        )
         assert registro == 0, errores
         codigo, salida, errores = _cli(
             cli_kernel,

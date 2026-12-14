@@ -79,7 +79,8 @@ function Get-VersionPython([hashtable]$Python) {
 }
 
 function Find-PythonReal {
-    # Mismos candidatos que launcher.ps1. Un alias roto o una instalacion de 32 bits o antigua no pasa.
+    # Fuente unica del criterio de interprete: lo usan launcher.ps1, instalar-natxajo.ps1, install.ps1 y
+    # diagnostico.ps1. Un alias roto, una instalacion de 32 bits o una version antigua no pasa.
     $candidatos = @(
         @{ Exe = 'py'; Prefix = @('-3.11') },
         @{ Exe = 'py'; Prefix = @('-3') },

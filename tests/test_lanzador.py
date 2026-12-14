@@ -16,11 +16,24 @@ from pathlib import Path
 import pytest
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "launcher.ps1"
+COMUN = Path(__file__).resolve().parents[1] / "scripts" / "nt-comun.ps1"
 BOM = b"\xef\xbb\xbf"
 
 
 def _text() -> str:
     return LAUNCHER.read_bytes().decode("utf-8-sig")
+
+
+def _comun() -> str:
+    # El criterio de interprete vive en scripts\nt-comun.ps1; el lanzador lo usa, no lo copia.
+    return COMUN.read_bytes().decode("utf-8")
+
+
+def _bloque_de_busqueda() -> str:
+    comun = _comun()
+    return comun[
+        comun.index("function Find-PythonReal") : comun.index("function Get-PythonDelEntorno")
+    ]
 
 
 def test_the_script_is_saved_with_a_utf8_bom_for_windows_powershell() -> None:
@@ -29,22 +42,26 @@ def test_the_script_is_saved_with_a_utf8_bom_for_windows_powershell() -> None:
 
 
 def test_the_script_requires_python_311_or_later() -> None:
-    assert "sys.version_info >= (3, 11)" in _text()
+    # La version minima y los 64 bits se comprueban en una sola funcion compartida.
+    assert "sys.version_info >= (3, 11)" in _comun()
+    assert "calcsize('P') == 8" in _comun()
+    assert "Find-PythonReal" in _text()
 
 
 def test_store_aliases_are_skipped_and_every_candidate_is_run_before_use() -> None:
-    text = _text()
-    assert "WindowsApps" in text
-    assert "-CommandType Application" in text
-    assert "if ($LASTEXITCODE -ne 0) { continue }" in text
+    bloque = _bloque_de_busqueda()
+    assert "WindowsApps" in bloque
+    assert "-CommandType Application" in bloque
+    # Cada candidato se ejecuta antes de aceptarlo: un alias roto no pasa.
+    assert "Test-PythonValido $python" in bloque
 
 
 def test_candidates_cover_the_py_launcher_and_both_python_names() -> None:
-    text = _text()
-    assert '"-3.11"' in text
-    assert '"-3"' in text
-    assert 'Exe = "python"' in text
-    assert 'Exe = "python3"' in text
+    bloque = _bloque_de_busqueda()
+    assert "'-3.11'" in bloque
+    assert "'-3'" in bloque
+    assert "Exe = 'python'" in bloque
+    assert "Exe = 'python3'" in bloque
 
 
 def test_arguments_are_forwarded_and_the_exit_code_propagates() -> None:

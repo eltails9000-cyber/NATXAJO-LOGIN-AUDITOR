@@ -2,7 +2,25 @@
 
 ## [Sin publicar]
 
+### Added
+
+- Pruebas HTTP: descubrimiento de formularios desde una URL de un objetivo registrado (`forms discover`
+  en la CLI y panel en la GUI). Una única petición GET; describe método, destino, campos, cabeceras,
+  cookies y desafíos. No muestra ni guarda valores de campos ni de cookies.
+- Pruebas HTTP: detección de desafíos humanos (reCAPTCHA, hCaptcha, Turnstile y campos captcha). La prueba
+  queda `BLOCKED`, la ejecución deja de enviar y no se intenta resolver el desafío. Un script de reCAPTCHA
+  v3 o un enlace a la política de un proveedor no cuentan como desafío.
+- Pruebas HTTP: el registro de un objetivo exige la autorización de su propietario (`--autorizacion` en la
+  CLI, campo en la GUI y pregunta en la terminal). Queda en el evento `pruebas.objetivo_registrado`.
+
 ### Changed
+
+- CLI de pruebas HTTP: una ejecución detenida por verificación humana sale con código `4` (antes `0`), y
+  `requests inspect` hace lo mismo con esa ejecución guardada. Los casos no evaluados no cuentan como éxito.
+
+- Pruebas HTTP: la auditoría del descubrimiento y de la petición interactiva ya no registra la ruta, que puede
+  llevar un token. Un valor de texto con forma de secreto (`token=…`, `?clave=…`, `Bearer …`) se rechaza al
+  auditar, sin repetirlo en el mensaje de error.
 
 - Registro de consumidores del outbox sellado. `EventOutbox` se sella al verificar el arranque y en el
   primer despacho. Un consumidor registrado después lanza `ConfigurationError`; antes se registraba en
@@ -40,6 +58,13 @@
 - La terminal resuelve las solicitudes (opción 16) solo a través del servicio: comprueba el guardián
   antes de listar y después llama a `approve_grant` o `reject_grant`. Ninguna otra ruta llama al
   almacén de permisos. Una prueba escanea `src/natxajo_auditor` para comprobarlo.
+- Pruebas HTTP: la auditoría, la autorización del objetivo, el motivo de una excepción y las rutas de
+  formularios rechazan secretos sin etiqueta: cadenas alfanuméricas largas y de alta entropía, y segmentos de
+  ruta con esa forma (`/token-…`). Se aplica a campos de texto libre; no a hashes ni identificadores
+  (`core/secretos.py`). El error no repite el valor.
+- Pruebas HTTP: `config/pruebas/formularios.json` no admite un segmento con forma de secreto en `ruta`,
+  `ruta_login`, `pagina` ni `mfa.ruta`. Un archivo existente con una ruta así no carga y debe corregirse a mano.
+  Las copias `.bak` no se borran automáticamente.
 
 ### Fixed
 
@@ -49,6 +74,13 @@
 - `scripts/validacion-windows.ps1`: la cabecera indicaba `-File .\validacion-windows.ps1`, pero el
   archivo está en `scripts\`. La ruta correcta es `.\scripts\validacion-windows.ps1`. Solo cambia esa
   línea de comentario.
+- Windows (instalador legado `scripts\instalar-natxajo.ps1`): el PATH del usuario se lee y se escribe como
+  valor crudo, sin expandir `%VAR%` ni cambiar `REG_EXPAND_SZ` a `REG_SZ`. La escritura se verifica y, si falla,
+  se restaura el valor anterior. Pendiente de ejecutar en Windows.
+- Windows: `NATXAJO_HOME` solo se retira al desinstalar si lo creó el instalador (marca
+  `NATXAJO_HOME_INSTALADOR`). Una variable preexistente con otro valor no se cambia.
+- Windows: un único criterio para elegir Python (64 bits, 3.11 o posterior) en `scripts\nt-comun.ps1`, que usan
+  el lanzador, el instalador, `install.ps1` y `diagnostico.ps1`. Antes cada script tenía su propia lista.
 
 ## [0.2.0-pre.1] - 2026-12-09 · PRE-RELEASE · NOT PRODUCTION READY
 

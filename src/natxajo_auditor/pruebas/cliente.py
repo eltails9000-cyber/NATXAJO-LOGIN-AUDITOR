@@ -26,7 +26,7 @@ from typing import Final
 from urllib.parse import urlencode, urljoin, urlsplit
 
 from natxajo_auditor.core.exceptions import ServiceError, ValidationError
-from natxajo_auditor.pruebas.modelo import RUTA
+from natxajo_auditor.pruebas.modelo import ruta_admisible
 from natxajo_auditor.pruebas.objetivos import Origen
 from natxajo_auditor.pruebas.politica import PoliticaDestinoError
 
@@ -204,7 +204,7 @@ class ClienteHttp:
             raise ValidationError("método HTTP no admitido")
         if tipo_cuerpo not in TIPOS_CUERPO:
             raise ValidationError("tipo de cuerpo no admitido")
-        if RUTA.fullmatch(ruta) is None:
+        if not ruta_admisible(ruta):
             raise ValidationError("ruta no válida para una petición de prueba")
         cabeceras = {
             "User-Agent": USER_AGENT,

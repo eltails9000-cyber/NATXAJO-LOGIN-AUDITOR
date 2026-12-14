@@ -168,6 +168,9 @@ def test_una_persona_crea_el_formulario_registra_el_objetivo_y_ve_los_resultados
 
             # 3) Objetivo: el origen del laboratorio, registrado desde la interfaz.
             pagina.locator("#objetivo-origen").fill(lab.origen)
+            pagina.locator("#objetivo-autorizacion").fill(
+                "Laboratorio local: propietario de prueba"
+            )
             _accion_critica(
                 pagina,
                 pagina.get_by_role("button", name="Registrar (crítica)", exact=True),

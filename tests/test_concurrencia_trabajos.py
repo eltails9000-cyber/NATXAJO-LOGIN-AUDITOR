@@ -79,7 +79,13 @@ def admin(app: GuiApp, plataforma: Kernel) -> ClienteGui:
 
 def registrar_objetivo(cliente: ClienteGui, origen: str) -> None:
     respuesta = cliente.pedir(
-        "POST", "/api/acciones/pruebas/objetivo", datos={"origen": origen, "confirmado": True}
+        "POST",
+        "/api/acciones/pruebas/objetivo",
+        datos={
+            "origen": origen,
+            "autorizacion": "Laboratorio local: propietario de prueba",
+            "confirmado": True,
+        },
     )
     assert respuesta.estado == 200, respuesta.cuerpo
 
@@ -261,7 +267,12 @@ def test_la_ejecucion_con_sesion_conserva_la_concurrencia_configurada(plataforma
     token = plataforma.security.login(ADMIN_USER, ADMIN_PASSWORD)
     plataforma.security.reauthenticate(token, ADMIN_PASSWORD)
     with LaboratorioHttp(Escenario(retardo_s=0.5)) as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         ejecucion = plataforma.pruebas.ejecutar_suite(
             token,
             suite="validation",

@@ -57,6 +57,13 @@ CUENTAS_LAB: Final[tuple[CuentaLab, ...]] = (
 )
 
 
+CLAVE_DE_SITIO: Final = "clave-de-sitio-de-prueba"
+PAGINA_DE_DESAFIO: Final = (
+    "<!doctype html><html><body><p>Confirme que no es un robot.</p>"
+    f'<div class="g-recaptcha" data-sitekey="{CLAVE_DE_SITIO}"></div></body></html>'
+)
+
+
 @dataclass
 class Escenario:
     """Comportamiento del servidor. Por defecto es un servidor correcto."""
@@ -78,6 +85,13 @@ class Escenario:
     retardo_cuenta_existente_s: float = 0.0
     # (certificado, clave) en PEM. Si se indica, el servidor sirve HTTPS.
     certificado: tuple[Path, Path] | None = None
+    # Si es True, cada envío a /login recibe un desafío CAPTCHA en vez de una respuesta de autenticación.
+    desafio: bool = False
+    # Si es True, la página de acceso ya muestra el widget de verificación (el CSRF se lee igual).
+    widget_en_pagina: bool = False
+    # Si es True, la página de acceso fija una cookie de preferencias con un valor secreto: el
+    # descubrimiento debe describir sus atributos y nunca mostrar ese valor.
+    cookie_en_login: bool = False
 
 
 class LaboratorioHttp:
@@ -185,17 +199,30 @@ class LaboratorioHttp:
             with self._cerrojo:
                 self._tokens.add(token)
             oculto = f'<input type="hidden" name="csrf_token" value="{token}">'
+        widget = (
+            f'<div class="g-recaptcha" data-sitekey="{CLAVE_DE_SITIO}"></div>'
+            if self.escenario.widget_en_pagina
+            else ""
+        )
         html = (
             '<!doctype html><html><body><form method="post" action="/login">'
             '<input name="usuario" type="text"><input name="clave" type="password">'
-            f"{oculto}<button>Entrar</button></form></body></html>"
+            f"{oculto}{widget}<button>Entrar</button></form></body></html>"
         )
-        _enviar(manejador, 200, html)
+        cabeceras: list[tuple[str, str]] = []
+        if self.escenario.cookie_en_login:
+            cabeceras.append(
+                ("Set-Cookie", self._cookie("preferencias", "SECRETO-DE-COOKIE-NO-DEBE-SALIR"))
+            )
+        _enviar(manejador, 200, html, cabeceras)
 
     def _entrar(self, manejador: BaseHTTPRequestHandler, *, correo: bool, con_csrf: bool) -> None:
         campos = _campos(manejador)
         with self._cerrojo:
             self.campos_recibidos.append(dict(campos))
+        if self.escenario.desafio:
+            _enviar(manejador, 200, PAGINA_DE_DESAFIO)
+            return
         if self.escenario.fallar_500:
             _enviar(manejador, 500, "Error interno del servidor de prueba.")
             return

@@ -319,6 +319,12 @@ No ejecutado. Estas comprobaciones necesitan un equipo Windows o el runner `wind
 - [ ] PATH del usuario: una segunda `instalar` no duplica la entrada.
 - [ ] PATH del usuario: `desinstalar` quita solo la entrada añadida y deja intactas las demás.
 - [ ] PATH del usuario: el tipo del valor `Path` del usuario (REG_EXPAND_SZ) se conserva tras escribirlo.
+- [ ] NATXAJO_HOME: si `NATXAJO_HOME` no existía, `instalar` la crea y `desinstalar` la retira. Si ya existía con
+  otro valor, ni `instalar` ni `desinstalar` la cambian.
+- [ ] Pruebas automáticas con PowerShell y clave desechable: `python -m pytest tests\test_entorno_usuario_windows.py -q`
+  debe pasar. No toca el PATH real (usa `HKCU\Software\NATXAJO-Pruebas-<guid>`, que se borra al terminar).
+- [ ] Criterio de Python: `python -m pytest tests\test_criterio_python_windows.py -q` debe pasar (las dos arquitecturas
+  se simulan; no sustituye a probar un Python de 32 bits real).
 - [ ] Windows Terminal y la terminal de VS Code: `python main.py` abre el menú y el submenú de pruebas HTTP.
 - [ ] Editor de formularios en el navegador de Windows: crear, previsualizar y guardar un formulario.
 - [ ] Riesgos conocidos: permisos POSIX (modo 0600 de la clave de firma) y enlaces simbólicos en tres pruebas.

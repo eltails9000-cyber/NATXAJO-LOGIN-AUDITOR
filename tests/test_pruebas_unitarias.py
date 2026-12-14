@@ -538,11 +538,19 @@ def kernel_administrado(context: Any) -> Any:
 def test_un_objetivo_no_se_registra_dos_veces(kernel_administrado: Any) -> None:
     token = kernel_administrado.security.login(ADMIN_USER, ADMIN_PASSWORD)
     kernel_administrado.security.reauthenticate(token, ADMIN_PASSWORD)
-    kernel_administrado.pruebas.registrar_objetivo(token, "http://127.0.0.1:8080", confirmed=True)
+    kernel_administrado.pruebas.registrar_objetivo(
+        token,
+        "http://127.0.0.1:8080",
+        confirmed=True,
+        autorizacion="Laboratorio local: propietario de prueba",
+    )
 
     with pytest.raises(ValidationError, match="ya está registrado"):
         kernel_administrado.pruebas.registrar_objetivo(
-            token, "http://127.0.0.1:8080", confirmed=True
+            token,
+            "http://127.0.0.1:8080",
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
         )
     assert [o["origen"] for o in kernel_administrado.pruebas.objetivos(token)] == [
         "http://127.0.0.1:8080"
@@ -555,7 +563,10 @@ def test_un_origen_con_ruta_no_se_registra(kernel_administrado: Any) -> None:
 
     with pytest.raises(ValidationError, match="ruta"):
         kernel_administrado.pruebas.registrar_objetivo(
-            token, "http://127.0.0.1:8080/login", confirmed=True
+            token,
+            "http://127.0.0.1:8080/login",
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
         )
 
 
@@ -565,5 +576,8 @@ def test_registrar_un_objetivo_sin_confirmar_se_rechaza(kernel_administrado: Any
 
     with pytest.raises(AuthorizationError, match="confirmación"):
         kernel_administrado.pruebas.registrar_objetivo(
-            token, "http://127.0.0.1:8080", confirmed=False
+            token,
+            "http://127.0.0.1:8080",
+            confirmed=False,
+            autorizacion="Laboratorio local: propietario de prueba",
         )

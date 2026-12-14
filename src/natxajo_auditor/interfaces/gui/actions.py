@@ -91,10 +91,17 @@ class Actions:
 
     # ----- Pruebas HTTP y formularios -------------------------------------------------------
 
-    def registrar_objetivo(self, token: str, origen: str, *, confirmed: bool) -> dict[str, object]:
+    def registrar_objetivo(
+        self, token: str, origen: str, *, autorizacion: str | None, confirmed: bool
+    ) -> dict[str, object]:
         pruebas = self._kernel.pruebas
         pruebas.comprobar_objetivo(token, confirmed=confirmed)
-        return pruebas.registrar_objetivo(token, origen, confirmed=confirmed)
+        return pruebas.registrar_objetivo(
+            token, origen, confirmed=confirmed, autorizacion=autorizacion
+        )
+
+    def descubrir_formulario(self, token: str, url: str, *, confirmed: bool) -> dict[str, object]:
+        return self._kernel.pruebas.descubrir_formulario(token, url, confirmed=confirmed)
 
     def previsualizar_formulario(self, token: str, datos: dict[str, object]) -> dict[str, object]:
         return self._kernel.pruebas.previsualizar_formulario(token, datos)

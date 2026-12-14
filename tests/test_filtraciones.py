@@ -86,7 +86,12 @@ def test_la_contrasena_de_una_cuenta_no_aparece_en_ningun_sitio(
     caplog.set_level(logging.DEBUG)
     token = _token(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         ejecucion = plataforma.pruebas.ejecutar_suite(
             token,
             suite="credentials",
@@ -128,7 +133,12 @@ def test_la_cookie_de_sesion_del_laboratorio_no_aparece_en_ningun_sitio(
         install_administrator(kernel)
         token = _token(kernel)
         with LaboratorioHttp() as lab:
-            kernel.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+            kernel.pruebas.registrar_objetivo(
+                token,
+                lab.origen,
+                confirmed=True,
+                autorizacion="Laboratorio local: propietario de prueba",
+            )
             ejecucion = kernel.pruebas.ejecutar_suite(
                 token,
                 suite="credentials",
@@ -152,7 +162,12 @@ def test_un_error_de_servidor_no_revela_la_contrasena_en_su_motivo(
 ) -> None:
     token = _token(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         lab.escenario.fallar_500 = True
         ejecucion = plataforma.pruebas.ejecutar_suite(
             token,
@@ -182,7 +197,12 @@ def test_un_fallo_de_validacion_no_repite_el_valor_que_rechaza(
         install_administrator(kernel)
         token = _token(kernel)
         with LaboratorioHttp() as lab:
-            kernel.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+            kernel.pruebas.registrar_objetivo(
+                token,
+                lab.origen,
+                confirmed=True,
+                autorizacion="Laboratorio local: propietario de prueba",
+            )
             ejecucion = kernel.pruebas.ejecutar_suite(
                 token,
                 suite="credentials",
@@ -210,7 +230,12 @@ def test_la_base_y_el_proyecto_no_contienen_ninguna_contrasena_de_prueba(
     install_administrator(kernel)
     token = _token(kernel)
     with LaboratorioHttp() as lab:
-        kernel.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        kernel.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         ejecucion = kernel.pruebas.ejecutar_suite(
             token,
             suite="credentials",

@@ -32,7 +32,9 @@ def kernel_cli(context: RuntimeContext, monkeypatch: pytest.MonkeyPatch) -> Iter
     install_administrator(kernel)
     token = kernel.security.login(ADMIN_USER, ADMIN_PASSWORD)
     kernel.security.reauthenticate(token, ADMIN_PASSWORD)
-    kernel.pruebas.registrar_objetivo(token, ORIGEN, confirmed=True)
+    kernel.pruebas.registrar_objetivo(
+        token, ORIGEN, confirmed=True, autorizacion="Laboratorio local: propietario de prueba"
+    )
     kernel.security.logout(token)
     yield kernel
     kernel.stop()

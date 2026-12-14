@@ -13,16 +13,22 @@
   - actualizar: si la carpeta es un repositorio git, hace git pull --ff-only; reinstala el comando y
     comprueba que su carpeta esta en el PATH del usuario, con la misma autorizacion que instalar.
     Los datos no se tocan.
-  - desinstalar: quita el comando, la variable NATXAJO_HOME y, solo si este script anadio la entrada,
-    la entrada del PATH del usuario. Los datos se conservan.
-  - estado: muestra el interprete, la variable, el PATH, la version instalada y las carpetas de datos.
+  - desinstalar: quita el comando, la variable NATXAJO_HOME solo si la creo este script, y la entrada del
+    PATH del usuario solo si la anadio este script. Los datos se conservan.
+  - estado: muestra el interprete, las variables, el PATH, la version instalada y las carpetas de datos.
 
-  Solo se modifica el PATH del usuario (ambito User). El PATH del sistema no se toca y no hacen falta
-  permisos de administrador. Una entrada que ya estaba en el PATH no se duplica ni se quita al
-  desinstalar: el script guarda una marca (NATXAJO_PATH_AGREGADO) solo cuando anade la entrada.
+  Solo se modifica el entorno del usuario (ambito User). El PATH del sistema no se toca y no hacen falta
+  permisos de administrador. El PATH se lee y se escribe como valor crudo del registro, con su tipo
+  original (REG_SZ o REG_EXPAND_SZ), sin expandir las referencias %VAR%. Si la escritura no se puede
+  verificar, se restaura el valor anterior.
 
-  El interprete se busca igual que launcher.ps1: py -3.11, py -3, python y python3, ignorando los
-  alias de la Microsoft Store (carpeta WindowsApps).
+  Marcas: el script guarda NATXAJO_PATH_AGREGADO solo cuando anade la entrada del PATH, y
+  NATXAJO_HOME_INSTALADOR solo cuando crea NATXAJO_HOME. Una variable que ya existia con otro valor no se
+  cambia, y no se retira al desinstalar.
+
+  El interprete se busca con Find-PythonReal de scripts\nt-comun.ps1: Python 3.11 o posterior de 64 bits,
+  con los candidatos py -3.11, py -3, python y python3, y sin los alias de la Microsoft Store (carpeta
+  WindowsApps). Es el mismo criterio de launcher.ps1, install.ps1, start.ps1, cli.ps1 y diagnostico.ps1.
 
 .PARAMETER Accion
   instalar, actualizar, desinstalar o estado.
@@ -57,9 +63,9 @@ $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $PackageName = 'natxajo-login-auditor'
 $CommandName = 'natxajo.exe'
-$HomeVariable = 'NATXAJO_HOME'
-$PathMarker = 'NATXAJO_PATH_AGREGADO'
-$MaxUserPathLength = 32000
+
+. (Join-Path $PSScriptRoot 'nt-comun.ps1')
+. (Join-Path $PSScriptRoot 'entorno-usuario.ps1')
 
 function Write-Info([string]$Mensaje) { Write-Host $Mensaje }
 
@@ -68,53 +74,20 @@ function Write-Fail([string]$Mensaje) {
     exit 1
 }
 
-function Find-Python {
-    # Mismos candidatos y mismo criterio que launcher.ps1: se ignoran los alias de la Store.
-    $candidates = @(
-        @{ Exe = 'py'; Prefix = @('-3.11') },
-        @{ Exe = 'py'; Prefix = @('-3') },
-        @{ Exe = 'python'; Prefix = @() },
-        @{ Exe = 'python3'; Prefix = @() }
-    )
-    $check = 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'
+function Get-CommandsDir([hashtable]$Interprete) {
+    # Carpeta de scripts de pip --user (esquema nt_user de sysconfig), donde queda natxajo.exe.
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        foreach ($candidate in $candidates) {
-            $command = Get-Command $candidate.Exe -CommandType Application -ErrorAction SilentlyContinue
-            if (-not $command) { continue }
-            if ($command.Source -match '\\WindowsApps\\') { continue }
-            & $command.Source @($candidate.Prefix) -c $check *> $null
-            if ($LASTEXITCODE -ne 0) { continue }
-            return @{ Exe = $command.Source; Prefix = $candidate.Prefix }
-        }
-        return $null
+        $salida = & $Interprete.Exe @($Interprete.Prefix) -c "import sysconfig; print(sysconfig.get_path('scripts', 'nt_user'))" 2>$null
+        if ($LASTEXITCODE -ne 0) { return $null }
+        $linea = @($salida) | Where-Object { $_ -and "$_".Trim() } | Select-Object -First 1
+        if (-not $linea) { return $null }
+        return ("$linea").Trim()
     }
     finally {
         $ErrorActionPreference = $previous
     }
-}
-
-function Invoke-Python([hashtable]$Interprete, [string[]]$Argumentos) {
-    # Devuelve el codigo de salida; la salida del interprete va a la consola.
-    # La salida de pip va a la consola con Out-Host. Sin esto, la funcion devolveria el texto junto
-    # con el codigo, y cualquier comparacion con 0 daria verdadero aunque la instalacion fuera bien.
-    & $Interprete.Exe @($Interprete.Prefix) @Argumentos | Out-Host
-    return $LASTEXITCODE
-}
-
-function Get-UserHome {
-    return [Environment]::GetEnvironmentVariable($HomeVariable, 'User')
-}
-
-function Set-UserHome([string]$Valor) {
-    [Environment]::SetEnvironmentVariable($HomeVariable, $Valor, 'User')
-    Set-Item -Path "env:$HomeVariable" -Value $Valor
-}
-
-function Remove-UserHome {
-    [Environment]::SetEnvironmentVariable($HomeVariable, $null, 'User')
-    Remove-Item -Path "env:$HomeVariable" -ErrorAction SilentlyContinue
 }
 
 function Show-DataFolders {
@@ -137,68 +110,27 @@ function Show-CommandLocation {
     return $false
 }
 
-function Get-CommandsDir([hashtable]$Interprete) {
-    # Carpeta de scripts de pip --user (esquema nt_user de sysconfig), donde queda natxajo.exe.
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        $salida = & $Interprete.Exe @($Interprete.Prefix) -c "import sysconfig; print(sysconfig.get_path('scripts', 'nt_user'))" 2>$null
-        if ($LASTEXITCODE -ne 0) { return $null }
-        $linea = @($salida) | Where-Object { $_ -and "$_".Trim() } | Select-Object -First 1
-        if (-not $linea) { return $null }
-        return ("$linea").Trim()
-    }
-    finally {
-        $ErrorActionPreference = $previous
+function Write-EstadoHome([string]$Estado, [string]$Carpeta) {
+    switch ($Estado) {
+        'creada' { Write-Info "$HomeVariable = $Carpeta (variable de usuario, creada por este script)" }
+        'actualizada' { Write-Info "$HomeVariable = $Carpeta (variable de usuario, actualizada por este script)" }
+        'sin_cambios' { Write-Info "$HomeVariable ya apuntaba a esta carpeta; la creo este script." }
+        'ya_existia' { Write-Info "$HomeVariable ya apuntaba a esta carpeta y no la creo este script: no se retirara al desinstalar." }
+        'conservada' {
+            Write-Info "Aviso: $HomeVariable ya existe con otro valor y no la creo este script: no se cambia."
+            Write-Info "Revise su valor con -Accion estado. Para usar esta carpeta, quite esa variable a mano y repita la instalacion."
+        }
     }
 }
 
-function Test-PathEntry([string]$Entrada, [string]$Carpeta) {
-    # Compara sin distinguir mayusculas, sin comillas, sin la barra final y con las variables de
-    # entorno expandidas: una entrada %APPDATA%\... equivale a su ruta real y no se duplica.
-    $a = [Environment]::ExpandEnvironmentVariables(("$Entrada").Trim().Trim('"')).TrimEnd('\')
-    $b = [Environment]::ExpandEnvironmentVariables(("$Carpeta").Trim().Trim('"')).TrimEnd('\')
-    return $a.Equals($b, [StringComparison]::OrdinalIgnoreCase)
-}
-
-function Get-UserPathEntries {
-    $actual = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if (-not $actual) { return @() }
-    return @($actual -split ';' | Where-Object { $_.Trim() -ne '' })
-}
-
-function Set-UserPathEntries([string[]]$Entradas) {
-    $valor = $Entradas -join ';'
-    if ($valor.Length -gt $MaxUserPathLength) {
-        Write-Fail "el PATH del usuario superaria $MaxUserPathLength caracteres; no se modifica."
+function Write-EstadoHomeBaja([string]$Estado) {
+    # Mensaje de la desinstalacion segun lo que se encontro. Solo se retira lo que creo este script.
+    switch ($Estado) {
+        'retirada' { Write-Info "Variable $HomeVariable retirada (la creo este script)." }
+        'ya_no_existia' { Write-Info "La variable $HomeVariable ya no existia." }
+        'modificada' { Write-Info "Aviso: $HomeVariable cambio despues de la instalacion: se conserva; solo se ha quitado la marca." }
+        'no_creada' { Write-Info "$HomeVariable no la creo este script: se conserva." }
     }
-    if ($valor) {
-        [Environment]::SetEnvironmentVariable('Path', $valor, 'User')
-    }
-    else {
-        [Environment]::SetEnvironmentVariable('Path', $null, 'User')
-    }
-}
-
-function Add-UserPathEntry([string]$Carpeta) {
-    # Devuelve $true solo si la carpeta no estaba y se ha anadido.
-    $entradas = Get-UserPathEntries
-    foreach ($entrada in $entradas) {
-        if (Test-PathEntry $entrada $Carpeta) { return $false }
-    }
-    Set-UserPathEntries (@($entradas) + $Carpeta)
-    $enSesion = @($env:Path -split ';' | Where-Object { $_ -and (Test-PathEntry $_ $Carpeta) })
-    if ($enSesion.Count -eq 0) { $env:Path = "$env:Path;$Carpeta" }
-    return $true
-}
-
-function Remove-UserPathEntry([string]$Carpeta) {
-    # Quita solo las entradas que coinciden con la carpeta; el resto del PATH se conserva.
-    $entradas = Get-UserPathEntries
-    $resto = @($entradas | Where-Object { -not (Test-PathEntry $_ $Carpeta) })
-    if ($resto.Count -eq $entradas.Count) { return $false }
-    Set-UserPathEntries $resto
-    return $true
 }
 
 function Add-CommandToPath([hashtable]$Interprete) {
@@ -211,8 +143,25 @@ function Add-CommandToPath([hashtable]$Interprete) {
         Write-Info "No aparece $CommandName en $carpeta; el PATH no se modifica."
         return
     }
-    if (Add-UserPathEntry $carpeta) {
-        [Environment]::SetEnvironmentVariable($PathMarker, $carpeta, 'User')
+    try {
+        $anadida = Add-UserPathEntry -Carpeta $carpeta
+        if ($anadida) {
+            try {
+                Set-ValorUsuarioCrudo -Nombre $PathMarker -Valor $carpeta
+            }
+            catch {
+                # Sin marca, la entrada no se podria retirar al desinstalar: se deshace el cambio.
+                Remove-UserPathEntry -Carpeta $carpeta | Out-Null
+                throw
+            }
+        }
+    }
+    catch {
+        Write-Fail $_.Exception.Message
+    }
+    if ($anadida) {
+        $enSesion = @($env:Path -split ';' | Where-Object { $_ -and (Test-PathEntry $_ $carpeta) })
+        if ($enSesion.Count -eq 0) { $env:Path = "$env:Path;$carpeta" }
         Write-Info "Carpeta anadida al PATH del usuario: $carpeta"
         Write-Info "Abra una ventana nueva para que el cambio se aplique en otras consolas."
     }
@@ -222,26 +171,40 @@ function Add-CommandToPath([hashtable]$Interprete) {
 }
 
 function Remove-CommandFromPath {
-    $carpeta = [Environment]::GetEnvironmentVariable($PathMarker, 'User')
+    $carpeta = (Get-ValorUsuarioCrudo -Nombre $PathMarker).Valor
     if (-not $carpeta) {
         Write-Info "Este script no anadio ninguna entrada al PATH del usuario; el PATH no se cambia."
         return
     }
-    if (Remove-UserPathEntry $carpeta) {
-        Write-Info "Carpeta retirada del PATH del usuario: $carpeta"
+    try {
+        if (Remove-UserPathEntry -Carpeta $carpeta) {
+            Write-Info "Carpeta retirada del PATH del usuario: $carpeta"
+        }
+        else {
+            Write-Info "La carpeta ya no estaba en el PATH del usuario."
+        }
     }
-    else {
-        Write-Info "La carpeta ya no estaba en el PATH del usuario."
+    catch {
+        Write-Fail $_.Exception.Message
     }
-    [Environment]::SetEnvironmentVariable($PathMarker, $null, 'User')
+    Set-ValorUsuarioCrudo -Nombre $PathMarker -Valor $null
+}
+
+function Show-HomeState {
+    $valor = (Get-ValorUsuarioCrudo -Nombre $HomeVariable).Valor
+    $marca = (Get-ValorUsuarioCrudo -Nombre $HomeMarca).Valor
+    $textoValor = if ($valor) { $valor } else { 'no definida' }
+    Write-Info "$HomeVariable (usuario): $textoValor"
+    Write-Info "Creada por este script: $(if ($marca) { 'si' } else { 'no' })"
 }
 
 function Show-PathState([hashtable]$Interprete) {
     $carpeta = Get-CommandsDir $Interprete
-    $marca = [Environment]::GetEnvironmentVariable($PathMarker, 'User')
+    $marca = (Get-ValorUsuarioCrudo -Nombre $PathMarker).Valor
     $enPath = $false
     if ($carpeta) {
-        $enPath = @(Get-UserPathEntries | Where-Object { Test-PathEntry $_ $carpeta }).Count -gt 0
+        $texto = (Get-ValorUsuarioCrudo -Nombre 'Path').Valor
+        $enPath = @($texto -split ';' | Where-Object { $_ -and (Test-PathEntry $_ $carpeta) }).Count -gt 0
     }
     $textoCarpeta = if ($carpeta) { $carpeta } else { 'no disponible' }
     Write-Info "Carpeta de scripts de pip: $textoCarpeta"
@@ -268,9 +231,10 @@ if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot 'main.py') -PathType Le
     Write-Fail "no se encuentra main.py en $ProjectRoot. Ejecute el script desde la carpeta del proyecto."
 }
 
-$Python = Find-Python
+$Python = Find-PythonReal
 if (-not $Python) {
-    Write-Fail "no se encontro Python 3.11 o posterior. Instale Python desde https://www.python.org/downloads/ y active 'Add python.exe to PATH'."
+    Write-AyudaPython
+    Write-Fail "no se encontro Python 3.11 o posterior de 64 bits."
 }
 
 switch ($Accion) {
@@ -279,8 +243,9 @@ switch ($Accion) {
         $codigo = Invoke-Python $Python @('-m', 'pip', 'install', '--user', '--upgrade', '-e', $ProjectRoot)
         if ($codigo -ne 0) { Write-Fail "pip no pudo instalar el paquete (codigo $codigo)." }
         if (Confirm-EnvironmentChange) {
-            Set-UserHome $ProjectRoot
-            Write-Info "$HomeVariable = $ProjectRoot (variable de usuario)"
+            try { $estado = Set-UserHome $ProjectRoot } catch { Write-Fail $_.Exception.Message }
+            if ($estado -ne 'conservada') { $env:NATXAJO_HOME = $ProjectRoot }
+            Write-EstadoHome $estado $ProjectRoot
             Add-CommandToPath $Python
         }
         [void](Show-CommandLocation)
@@ -302,7 +267,9 @@ switch ($Accion) {
         $codigo = Invoke-Python $Python @('-m', 'pip', 'install', '--user', '--upgrade', '-e', $ProjectRoot)
         if ($codigo -ne 0) { Write-Fail "pip no pudo reinstalar el paquete (codigo $codigo)." }
         if (Confirm-EnvironmentChange) {
-            Set-UserHome $ProjectRoot
+            try { $estado = Set-UserHome $ProjectRoot } catch { Write-Fail $_.Exception.Message }
+            if ($estado -ne 'conservada') { $env:NATXAJO_HOME = $ProjectRoot }
+            Write-EstadoHome $estado $ProjectRoot
             Add-CommandToPath $Python
         }
         Show-DataFolders
@@ -311,7 +278,7 @@ switch ($Accion) {
 
     'desinstalar' {
         if (-not $Confirmar) {
-            $respuesta = Read-Host "Se quitara el comando natxajo, la variable $HomeVariable y la entrada del PATH anadida por este script. Los datos de $ProjectRoot se conservan. Continuar? (s/N)"
+            $respuesta = Read-Host "Se quitara el comando natxajo, la variable $HomeVariable si la creo este script, y la entrada del PATH anadida por este script. Los datos de $ProjectRoot se conservan. Continuar? (s/N)"
             if ($respuesta -notmatch '^[sS]') {
                 Write-Info "Desinstalacion cancelada."
                 exit 0
@@ -319,16 +286,20 @@ switch ($Accion) {
         }
         $codigo = Invoke-Python $Python @('-m', 'pip', 'uninstall', '-y', $PackageName)
         if ($codigo -ne 0) { Write-Info "pip no encontro el paquete instalado (codigo $codigo); se continua." }
-        Remove-UserHome
+        try { $estadoHome = Remove-UserHome } catch { Write-Fail $_.Exception.Message }
+        if ($estadoHome -in @('retirada', 'ya_no_existia')) {
+            Remove-Item -Path "env:$HomeVariable" -ErrorAction SilentlyContinue
+        }
+        Write-EstadoHomeBaja $estadoHome
         Remove-CommandFromPath
-        Write-Info "Comando, variable $HomeVariable y entrada del PATH retirados."
+        Write-Info "Comando retirado."
         Show-DataFolders
         Write-Info "Para borrar tambien los datos, elimine esas carpetas a mano: este script no lo hace."
     }
 
     'estado' {
         Write-Info "Python: $($Python.Exe) $($Python.Prefix -join ' ')"
-        Write-Info "$HomeVariable (usuario): $(Get-UserHome)"
+        Show-HomeState
         Show-PathState $Python
         $version = Invoke-Python $Python @('-m', 'pip', 'show', $PackageName)
         if ($version -ne 0) { Write-Info "El paquete no esta instalado." }

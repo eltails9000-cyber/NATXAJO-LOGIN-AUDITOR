@@ -28,7 +28,7 @@ from natxajo_auditor.pruebas.cliente import (
     ClienteHttp,
     Sesion,
 )
-from natxajo_auditor.pruebas.modelo import RUTA
+from natxajo_auditor.pruebas.modelo import ruta_admisible
 from natxajo_auditor.pruebas.objetivos import Origen
 
 MAX_CAMPOS: Final = 20
@@ -147,8 +147,10 @@ def validar_peticion(
     intervalo_s: float,
     tiempo_s: float,
 ) -> Peticion:
-    if RUTA.fullmatch(ruta) is None:
-        raise ValidationError("la ruta debe empezar por / y no puede llevar consulta ni fragmento")
+    if not ruta_admisible(ruta):
+        raise ValidationError(
+            "la ruta debe empezar por / y no puede llevar consulta, fragmento ni un segmento con forma de secreto"
+        )
     if tipo_cuerpo not in TIPOS_CUERPO:
         raise ValidationError(f"tipo de contenido no admitido; use {TIPO_FORMULARIO} o {TIPO_JSON}")
     if not 1 <= intentos <= MAX_INTENTOS:
@@ -337,7 +339,6 @@ class SesionInteractiva:
             "pruebas.interactiva_enviada",
             {
                 "sesion": self.id,
-                "ruta": self._peticion.ruta,
                 "metodo": "POST",
                 "confirmacion": "confirmada",
                 "codigo": respuesta.codigo,

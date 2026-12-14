@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, cast
 
+from natxajo_auditor.core.contracts import MOTIVO_DETENCION_POR_DESAFIO
 from natxajo_auditor.core.exceptions import ValidationError
 from natxajo_auditor.interfaces.cli import salida
 from natxajo_auditor.kernel.kernel import Kernel
@@ -90,6 +91,75 @@ def formulario_validar(ctx: Contexto, args: argparse.Namespace) -> Salida:
     )
     codigo = CODIGO_FALLOS if any(c["estado"] == "FAIL" for c in controles) else CODIGO_OK
     return Salida(controles, texto, codigo)
+
+
+def formulario_descubrir(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    datos = ctx.kernel.pruebas.descubrir_formulario(
+        ctx.token, args.url, confirmed=bool(args.confirmar)
+    )
+    codigo = CODIGO_TECNICO if datos["error"] else CODIGO_OK
+    return Salida(datos, _texto_descubrimiento(datos), codigo)
+
+
+def _texto_descubrimiento(datos: Mapping[str, Any]) -> str:
+    resumen = salida.pares(
+        {
+            "url": datos["url"],
+            "código HTTP": datos["codigo_http"],
+            "duración (ms)": datos["duracion_ms"],
+            "redirección": datos["ubicacion"] or "ninguna",
+            "tipo de contenido": datos["tipo_contenido"] or "desconocido",
+            "desafíos humanos": ", ".join(cast(list[str], datos["desafios"])) or "ninguno",
+            "error": datos["error"] or "ninguno",
+        }
+    )
+    cabeceras = sorted(cast(Mapping[str, str], datos["cabeceras_de_seguridad"]))
+    cookies = cast(list[Mapping[str, Any]], datos["cookies"])
+    partes = [
+        resumen,
+        "Cabeceras de seguridad: " + (", ".join(cabeceras) or "ninguna"),
+        "Cookies: " + ("; ".join(_describir_cookie(c) for c in cookies) or "ninguna"),
+    ]
+    formularios = cast(list[Mapping[str, Any]], datos["formularios"])
+    if formularios:
+        filas = [
+            (
+                f["posicion"],
+                f["metodo"],
+                f["destino"] or "—",
+                "sí" if f["utilizable"] else f["motivo_no_utilizable"],
+                _describir_campos(cast(list[Mapping[str, Any]], f["campos"])),
+            )
+            for f in formularios
+        ]
+        partes.append(salida.tabla(("n.º", "método", "destino", "utilizable", "campos"), filas))
+    else:
+        partes.append("No hay formularios en la página.")
+    partes.append(str(datos["nota"]))
+    return "\n\n".join(partes)
+
+
+def _describir_cookie(cookie: Mapping[str, Any]) -> str:
+    atributos = [
+        "HttpOnly" if cookie["httponly"] else "sin HttpOnly",
+        "Secure" if cookie["secure"] else "sin Secure",
+        f"SameSite={cookie['samesite']}" if cookie["samesite"] else "sin SameSite",
+    ]
+    return f"{cookie['nombre']} ({', '.join(atributos)})"
+
+
+def _describir_campos(campos: Sequence[Mapping[str, Any]]) -> str:
+    if not campos:
+        return "sin campos"
+    descripciones = []
+    for campo in campos:
+        detalle = [str(campo["tipo"])]
+        if campo["oculto"]:
+            detalle.append("oculto, sin valor mostrado")
+        if campo["sugerido_como"]:
+            detalle.append(f"sugerido: {campo['sugerido_como']}")
+        descripciones.append(f"{campo['nombre']} ({'; '.join(detalle)})")
+    return ", ".join(descripciones)
 
 
 def formularios_probar(ctx: Contexto, args: argparse.Namespace) -> Salida:
@@ -183,7 +253,12 @@ def solicitudes_inspeccionar(ctx: Contexto, args: argparse.Namespace) -> Salida:
     ejecucion = ctx.kernel.pruebas.inspeccionar(ctx.token, run)
     resultados = cast(Sequence[Mapping[str, Any]], ejecucion["resultados"])
     texto = salida.resumen_ejecucion(ejecucion) + "\n\n" + salida.tabla_resultados(resultados)
-    codigo = CODIGO_FALLOS if salida.hay_fallos(resultados) else CODIGO_OK
+    if salida.hay_fallos(resultados):
+        codigo = CODIGO_FALLOS
+    else:
+        codigo = _codigo_sin_fallos(resultados)
+    if _detenida_por_desafio(resultados):
+        texto += _NOTA_DETENIDA
     return Salida(ejecucion, texto, codigo)
 
 
@@ -268,6 +343,7 @@ def objetivos_registrar(ctx: Contexto, args: argparse.Namespace) -> Salida:
         args.origen,
         confirmed=bool(args.confirmar),
         excepcion_publica=args.excepcion_publica,
+        autorizacion=args.autorizacion,
     )
     aviso = (
         " (con excepción autorizada para direcciones públicas)"
@@ -338,8 +414,28 @@ def _salida_ejecucion(ejecucion: Mapping[str, Any]) -> Salida:
     elif salida.hay_fallos(resultados):
         codigo = CODIGO_FALLOS
     else:
-        codigo = CODIGO_OK
+        codigo = _codigo_sin_fallos(resultados)
+    if _detenida_por_desafio(resultados):
+        texto += _NOTA_DETENIDA
     return Salida(dict(ejecucion), texto, codigo)
+
+
+_NOTA_DETENIDA: Final = (
+    "\n\nLa ejecución se detuvo porque el objetivo exige verificación humana: "
+    "los casos restantes no se evaluaron."
+)
+
+
+def _detenida_por_desafio(resultados: Sequence[Mapping[str, Any]]) -> bool:
+    return any(
+        r["resultado"] == "SKIPPED" and r.get("motivo") == MOTIVO_DETENCION_POR_DESAFIO
+        for r in resultados
+    )
+
+
+def _codigo_sin_fallos(resultados: Sequence[Mapping[str, Any]]) -> int:
+    # Una ejecución detenida por verificación humana no evaluó sus casos: no sale como éxito.
+    return CODIGO_TECNICO if _detenida_por_desafio(resultados) else CODIGO_OK
 
 
 def _objetivo(ctx: Contexto, indicado: str | None) -> str:

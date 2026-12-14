@@ -158,7 +158,12 @@ def test_un_servidor_que_responde_se_da_por_disponible_al_primer_intento(
 ) -> None:
     token = _token(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         sesion = _sesion(plataforma, token, lab.origen)
         assert sesion.comprobar(lambda s: False, lambda c: None) is True
 
@@ -171,7 +176,12 @@ def test_un_error_de_cliente_es_definitivo_y_no_se_reintenta(plataforma: Kernel)
     # /registro no admite GET: el servidor responde 404. Responde, así que está disponible y no se reintenta.
     token = _token(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         sesion = _sesion(plataforma, token, lab.origen, ruta="/registro", intentos=5)
         assert sesion.comprobar(lambda s: False, lambda c: None) is True
 
@@ -182,7 +192,9 @@ def test_un_error_de_cliente_es_definitivo_y_no_se_reintenta(plataforma: Kernel)
 def test_un_servidor_no_disponible_agota_los_intentos_y_no_envia(plataforma: Kernel) -> None:
     token = _token(plataforma)
     origen = f"http://127.0.0.1:{_puerto_cerrado()}"
-    plataforma.pruebas.registrar_objetivo(token, origen, confirmed=True)
+    plataforma.pruebas.registrar_objetivo(
+        token, origen, confirmed=True, autorizacion="Laboratorio local: propietario de prueba"
+    )
     sesion = _sesion(plataforma, token, origen, intentos=3, intervalo_s=0.5)
 
     intervalos: list[float] = []
@@ -205,7 +217,9 @@ def test_un_servidor_no_disponible_agota_los_intentos_y_no_envia(plataforma: Ker
 def test_cancelar_durante_la_espera_detiene_las_comprobaciones(plataforma: Kernel) -> None:
     token = _token(plataforma)
     origen = f"http://127.0.0.1:{_puerto_cerrado()}"
-    plataforma.pruebas.registrar_objetivo(token, origen, confirmed=True)
+    plataforma.pruebas.registrar_objetivo(
+        token, origen, confirmed=True, autorizacion="Laboratorio local: propietario de prueba"
+    )
     sesion = _sesion(plataforma, token, origen, intentos=10)
 
     assert sesion.comprobar(lambda s: True, lambda c: None) is False
@@ -219,7 +233,12 @@ def test_cancelar_durante_la_espera_detiene_las_comprobaciones(plataforma: Kerne
 def test_cancelar_no_envia_ningun_post_y_descarta_los_valores(plataforma: Kernel) -> None:
     token = _token(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         sesion = _sesion(plataforma, token, lab.origen)
         sesion.comprobar(lambda s: False, lambda c: None)
         sesion.cancelar("cancelada_por_usuario")
@@ -240,7 +259,12 @@ def test_el_post_json_envia_los_campos_y_redacta_el_secreto_en_la_respuesta(
 ) -> None:
     token = _token(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         sesion = _sesion(plataforma, token, lab.origen)
         sesion.comprobar(lambda s: False, lambda c: None)
         respuesta = sesion.enviar()
@@ -259,7 +283,12 @@ def test_el_post_json_envia_los_campos_y_redacta_el_secreto_en_la_respuesta(
 def test_el_post_de_formulario_usa_codificacion_de_formulario(plataforma: Kernel) -> None:
     token = _token(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         sesion = _sesion(plataforma, token, lab.origen, tipo_cuerpo=TIPO_FORMULARIO)
         sesion.comprobar(lambda s: False, lambda c: None)
         sesion.enviar()
@@ -276,7 +305,12 @@ def test_la_vista_previa_se_acota_y_la_completa_queda_disponible_bajo_solicitud(
     largo = "A" * 500
     campos = _campos(*[(f"c{i}", largo, False) for i in range(10)])
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         sesion = _sesion(plataforma, token, lab.origen, campos=campos)
         sesion.comprobar(lambda s: False, lambda c: None)
         respuesta = sesion.enviar()
@@ -293,7 +327,12 @@ def test_la_vista_previa_se_acota_y_la_completa_queda_disponible_bajo_solicitud(
 def test_la_auditoria_registra_cada_paso_y_ningun_valor(plataforma: Kernel) -> None:
     token = _token(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         sesion = _sesion(plataforma, token, lab.origen)
         sesion.comprobar(lambda s: False, lambda c: None)
         sesion.enviar()
@@ -346,7 +385,12 @@ def test_un_origen_no_registrado_se_rechaza_antes_de_nada(plataforma: Kernel) ->
 def test_sin_confirmacion_o_sin_reautenticacion_no_hay_sesion(plataforma: Kernel) -> None:
     sin_reauth = plataforma.security.login(ADMIN_USER, ADMIN_PASSWORD)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(_token(plataforma), lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            _token(plataforma),
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         with pytest.raises(AuthorizationError, match="reautentique"):
             _sesion(plataforma, sin_reauth, lab.origen)
         with pytest.raises(AuthorizationError, match="confirmación"):
@@ -384,7 +428,12 @@ def test_el_trabajo_espera_la_decision_y_envia_solo_al_confirmar(
     trabajos = GestorTrabajos(context.project_root)
     acciones = Actions(plataforma, navegador=lambda url: abiertas.append(url) or True)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         try:
             trabajo = acciones.iniciar_interactiva(
                 token,
@@ -425,7 +474,12 @@ def test_cancelar_en_el_trabajo_no_envia_y_queda_registrado(
     trabajos = GestorTrabajos(context.project_root)
     acciones = Actions(plataforma, navegador=lambda url: False)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         try:
             trabajo = acciones.iniciar_interactiva(
                 token,
@@ -462,7 +516,12 @@ def test_otra_cuenta_no_puede_decidir_sobre_el_trabajo(
     trabajos = GestorTrabajos(context.project_root)
     acciones = Actions(plataforma, navegador=lambda url: False)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         try:
             trabajo = acciones.iniciar_interactiva(
                 token,
@@ -498,7 +557,12 @@ def test_un_fallo_al_abrir_el_navegador_no_detiene_la_comprobacion(
 
     acciones = Actions(plataforma, navegador=navegador_roto)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         try:
             trabajo = acciones.iniciar_interactiva(
                 token,
@@ -531,7 +595,9 @@ def test_cancelar_durante_la_comprobacion_descarta_los_valores_y_queda_auditado(
 ) -> None:
     token = _token(plataforma)
     origen = f"http://127.0.0.1:{_puerto_cerrado()}"
-    plataforma.pruebas.registrar_objetivo(token, origen, confirmed=True)
+    plataforma.pruebas.registrar_objetivo(
+        token, origen, confirmed=True, autorizacion="Laboratorio local: propietario de prueba"
+    )
     sesion = _sesion(plataforma, token, origen, intentos=10)
 
     assert sesion.comprobar(lambda s: True, lambda c: None) is False
@@ -546,7 +612,9 @@ def test_cancelar_durante_la_comprobacion_descarta_los_valores_y_queda_auditado(
 def test_un_servidor_no_disponible_descarta_los_valores(plataforma: Kernel) -> None:
     token = _token(plataforma)
     origen = f"http://127.0.0.1:{_puerto_cerrado()}"
-    plataforma.pruebas.registrar_objetivo(token, origen, confirmed=True)
+    plataforma.pruebas.registrar_objetivo(
+        token, origen, confirmed=True, autorizacion="Laboratorio local: propietario de prueba"
+    )
     sesion = _sesion(plataforma, token, origen, intentos=2)
 
     assert sesion.comprobar(lambda s: False, lambda c: None) is False
@@ -562,7 +630,12 @@ def test_la_ubicacion_y_las_cabeceras_tambien_se_redactan(
 ) -> None:
     token = _token(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         sesion = _sesion(plataforma, token, lab.origen)
         assert sesion.comprobar(lambda s: False, lambda c: None) is True
 
@@ -595,7 +668,12 @@ def test_ningun_registro_del_sistema_contiene_el_marcador_sensible(
     token = _token(plataforma)
     caplog.set_level(logging.DEBUG)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         sesion = _sesion(plataforma, token, lab.origen, campos=_campos(("clave", SECRETO, True)))
         sesion.comprobar(lambda s: False, lambda c: None)
         sesion.enviar()
@@ -612,7 +690,12 @@ def test_ningun_registro_del_sistema_contiene_el_marcador_sensible(
 def test_la_auditoria_de_envio_declara_metodo_confirmacion_y_codigo(plataforma: Kernel) -> None:
     token = _token(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         sesion = _sesion(plataforma, token, lab.origen)
         sesion.comprobar(lambda s: False, lambda c: None)
         sesion.enviar()
@@ -631,7 +714,12 @@ def test_la_auditoria_de_envio_declara_metodo_confirmacion_y_codigo(plataforma: 
 def test_una_respuesta_html_se_entrega_como_texto_sin_interpretar(plataforma: Kernel) -> None:
     token = _token(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         sesion = _sesion(
             plataforma,
             token,
@@ -657,7 +745,9 @@ def test_el_tiempo_maximo_corta_una_respuesta_que_no_llega(plataforma: Kernel) -
     servidor.listen(5)
     try:
         origen = f"http://127.0.0.1:{servidor.getsockname()[1]}"
-        plataforma.pruebas.registrar_objetivo(token, origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token, origen, confirmed=True, autorizacion="Laboratorio local: propietario de prueba"
+        )
         sesion = _sesion(plataforma, token, origen, intentos=1, tiempo_s=1.0)
         inicio = time.monotonic()
         assert sesion.comprobar(lambda s: False, lambda c: None) is False

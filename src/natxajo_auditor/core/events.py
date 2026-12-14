@@ -15,6 +15,7 @@ from enum import StrEnum
 from typing import Any
 
 from natxajo_auditor.core.exceptions import ValidationError
+from natxajo_auditor.core.secretos import tiene_forma_etiquetada, tiene_fragmento_sin_etiqueta
 from natxajo_auditor.core.utilities import to_iso
 
 COMPANY_ID = re.compile(r"[a-z][a-z0-9-]{2,39}")
@@ -31,13 +32,22 @@ class EventSpec:
     category: Category
     required: frozenset[str]
     optional: frozenset[str] = frozenset()
+    # Campos de texto libre: pueden llevar una credencial sin etiqueta. Además de la forma etiquetada,
+    # se rechaza cualquier fragmento con forma de credencial. No se usa en hashes ni identificadores.
+    free_text: frozenset[str] = frozenset()
 
 
-def _spec(category: Category, required: str = "", optional: str = "") -> EventSpec:
+def _spec(
+    category: Category,
+    required: str = "",
+    optional: str = "",
+    free_text: str = "",
+) -> EventSpec:
     return EventSpec(
         category=category,
         required=frozenset(required.split()),
         optional=frozenset(optional.split()),
+        free_text=frozenset(free_text.split()),
     )
 
 
@@ -97,8 +107,11 @@ CATALOG: Mapping[str, EventSpec] = {
     "plugin.quarantine_released": _spec(_SEC, "plugin version username"),
     "plugin.updated": _spec(_OP, "plugin from to publisher username"),
     "plugin.rolled_back": _spec(_OP, "plugin from to username"),
-    "pruebas.objetivo_registrado": _spec(_SEC, "origen"),
-    "pruebas.excepcion_publica_autorizada": _spec(_SEC, "origen motivo"),
+    "pruebas.objetivo_registrado": _spec(_SEC, "origen autorizacion", free_text="autorizacion"),
+    "pruebas.formulario_descubierto": _spec(
+        _SEC, "origen codigo formularios desafios", "error", free_text="error"
+    ),
+    "pruebas.excepcion_publica_autorizada": _spec(_SEC, "origen motivo", free_text="motivo"),
     "pruebas.formulario_guardado": _spec(
         _SEC, "formulario accion respaldo huella_anterior huella_nueva"
     ),
@@ -108,12 +121,12 @@ CATALOG: Mapping[str, EventSpec] = {
     ),
     "pruebas.ejecucion_recuperada": _spec(_OP, "run_id resultados solicitudes"),
     "pruebas.informe_exportado": _spec(_OP, "run_id formato sha256"),
-    "pruebas.interactiva_iniciada": _spec(_SEC, "sesion origen ruta tipo_cuerpo campos"),
+    "pruebas.interactiva_iniciada": _spec(_SEC, "sesion origen tipo_cuerpo campos"),
     "pruebas.interactiva_disponibilidad": _spec(_OP, "sesion intentos disponible ultimo_codigo"),
     "pruebas.interactiva_enviada": _spec(
-        _SEC, "sesion ruta metodo confirmacion codigo duracion_ms resultado"
+        _SEC, "sesion metodo confirmacion codigo duracion_ms resultado"
     ),
-    "pruebas.interactiva_cancelada": _spec(_SEC, "sesion motivo"),
+    "pruebas.interactiva_cancelada": _spec(_SEC, "sesion motivo", free_text="motivo"),
 }
 
 JsonValue = str | int | bool | None | list[str]
@@ -153,6 +166,13 @@ def build_event(
     for key in keys:
         if any(hint in key.lower() for hint in _SECRET_HINTS):
             raise ValidationError(f"evento {name}: la clave {key} parece sensible")
+        for texto in _textos(payload[key]):
+            if tiene_forma_etiquetada(texto):
+                raise ValidationError(f"evento {name}: el valor de {key} parece sensible")
+            if key in spec.free_text and tiene_fragmento_sin_etiqueta(texto):
+                raise ValidationError(
+                    f"evento {name}: el valor de {key} parece contener un secreto"
+                )
     if company_id is not None and not COMPANY_ID.fullmatch(company_id):
         raise ValidationError(f"identificador de empresa no válido: {company_id}")
     return Event(
@@ -164,6 +184,15 @@ def build_event(
         actor=actor,
         payload={key: _normalize(name, key, payload[key]) for key in sorted(keys)},
     )
+
+
+def _textos(valor: object) -> list[str]:
+    """Las cadenas de un valor admitido: el texto mismo o los elementos de una lista de texto."""
+    if isinstance(valor, str):
+        return [valor]
+    if isinstance(valor, (list, tuple)):
+        return [item for item in valor if isinstance(item, str)]
+    return []
 
 
 def _normalize(name: str, key: str, value: object) -> JsonValue:

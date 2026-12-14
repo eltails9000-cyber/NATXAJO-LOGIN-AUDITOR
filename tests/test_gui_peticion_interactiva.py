@@ -86,6 +86,9 @@ def test_el_panel_confirma_antes_del_post_y_muestra_la_respuesta_redactada(tmp_p
 
             # Objetivo registrado desde la interfaz, como en la prueba de extremo a extremo.
             pagina.locator("#objetivo-origen").fill(lab.origen)
+            pagina.locator("#objetivo-autorizacion").fill(
+                "Laboratorio local: propietario de prueba"
+            )
             _accion_critica(
                 pagina,
                 pagina.get_by_role("button", name="Registrar (crítica)", exact=True),

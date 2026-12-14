@@ -230,7 +230,9 @@ No hay un archivo de registro de texto: la auditoría está en `storage\natxajo.
 - No modifica el PATH ni las variables de entorno de su usuario ni del sistema.
 - `scripts\instalar-natxajo.ps1` es el instalador anterior. Solo cambia `NATXAJO_HOME` y el PATH del
   usuario si se autoriza (`-ModificarEntorno` o una respuesta afirmativa en la consola). Sin autorización
-  instala el paquete y deja esas variables como estaban. No lo use para esta instalación;
+  instala el paquete y deja esas variables como estaban. El PATH se escribe sin expandir sus `%VAR%` ni
+  cambiar su tipo, y se restaura si la escritura falla. `NATXAJO_HOME` solo se retira al desinstalar si lo
+  creó el propio script; si ya existía con otro valor, se conserva. No lo use para esta instalación;
   `.\install.ps1` no lo necesita.
 - No cambia la política de ejecución de PowerShell de forma permanente.
 - No descarga ejecutables de sitios desconocidos: usa pip con el índice por defecto de Python.

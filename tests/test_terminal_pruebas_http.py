@@ -27,6 +27,7 @@ from tests.test_pruebas_http import (
 )
 
 FIN = "0"  # Vuelve del submenú; después la terminal principal espera la siguiente opción.
+AUTORIZACION_PRUEBA = "Laboratorio local: propietario de prueba"
 
 
 def _scripted(answers: Iterable[str]) -> Callable[[str], str]:
@@ -99,7 +100,11 @@ def test_una_opcion_inexistente_no_cierra_el_submenu(arrancar: Callable[..., Ker
 def test_registrar_un_objetivo_se_cancela_sin_confirmacion(arrancar: Callable[..., Kernel]) -> None:
     kernel = arrancar()
     with LaboratorioHttp() as lab:
-        lineas = _terminal(kernel, [ADMIN_USER, "34", "5", lab.origen, "no", FIN], [ADMIN_PASSWORD])
+        lineas = _terminal(
+            kernel,
+            [ADMIN_USER, "34", "5", lab.origen, AUTORIZACION_PRUEBA, "no", FIN],
+            [ADMIN_PASSWORD],
+        )
         token = _admin(kernel)
         registrados = kernel.pruebas.objetivos(token)
 
@@ -114,7 +119,7 @@ def test_registrar_un_objetivo_con_confirmacion_lo_autoriza(
     with LaboratorioHttp() as lab:
         lineas = _terminal(
             kernel,
-            [ADMIN_USER, "34", "5", lab.origen, "sí", FIN],
+            [ADMIN_USER, "34", "5", lab.origen, AUTORIZACION_PRUEBA, "sí", FIN],
             [ADMIN_PASSWORD, ADMIN_PASSWORD],
         )
         token = _admin(kernel)
@@ -222,7 +227,12 @@ def test_un_operador_ve_el_submenu_pero_no_ejecuta(arrancar: Callable[..., Kerne
     kernel.security.accounts.create(OPERADOR, CLAVE_OPERADOR, roles=["operador"])
     with LaboratorioHttp() as lab:
         token = _admin(kernel)
-        kernel.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        kernel.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         lineas = _terminal(
             kernel,
             [OPERADOR, "34", "6", FIN],
