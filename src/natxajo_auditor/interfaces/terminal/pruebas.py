@@ -246,9 +246,12 @@ def _verificar_informes(console: Console) -> None:
 
 def _registrar_objetivo(console: Console) -> None:
     origen = _pedir(console, "Origen a registrar (p. ej. https://app.ejemplo.test)")
+    autorizacion = _pedir(console, "Autorización del propietario (10 a 300 caracteres)")
     if not _confirmar(console, f"Se autorizará «{origen}» como objetivo de pruebas."):
         return
-    registro = console.kernel.pruebas.registrar_objetivo(console.token, origen, confirmed=True)
+    registro = console.kernel.pruebas.registrar_objetivo(
+        console.token, origen, confirmed=True, autorizacion=autorizacion
+    )
     console.write(f"Objetivo registrado: {registro['origen']}")
 
 

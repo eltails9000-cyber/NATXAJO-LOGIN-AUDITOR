@@ -45,7 +45,9 @@ def _admin(kernel: Kernel) -> str:
 
 def _objetivo(kernel: Kernel, lab: LaboratorioHttp) -> str:
     token = _admin(kernel)
-    kernel.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+    kernel.pruebas.registrar_objetivo(
+        token, lab.origen, confirmed=True, autorizacion="Laboratorio local: propietario de prueba"
+    )
     return token
 
 
@@ -351,7 +353,9 @@ def test_servidor_inalcanzable_produce_ERROR_de_conexion(plataforma: Kernel) -> 
     with LaboratorioHttp() as lab:
         origen = lab.origen
     token = _admin(plataforma)
-    plataforma.pruebas.registrar_objetivo(token, origen, confirmed=True)
+    plataforma.pruebas.registrar_objetivo(
+        token, origen, confirmed=True, autorizacion="Laboratorio local: propietario de prueba"
+    )
     ejecucion = plataforma.pruebas.ejecutar_suite(
         token,
         suite="validation",
@@ -434,7 +438,12 @@ def test_objetivo_no_registrado_se_rechaza_sin_abrir_ejecucion(plataforma: Kerne
 def test_ejecutar_sin_confirmacion_se_rechaza(plataforma: Kernel) -> None:
     token = _admin(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         with pytest.raises(AuthorizationError, match="confirmación"):
             plataforma.pruebas.ejecutar_suite(
                 token,
@@ -454,14 +463,24 @@ def test_un_operador_puede_leer_pero_no_ejecutar(plataforma: Kernel) -> None:
 
     assert len(plataforma.pruebas.formularios(token)) == 3
     with LaboratorioHttp() as lab, pytest.raises(AuthorizationError):
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
 
 
 def test_cuenta_de_la_plataforma_no_se_usa_como_sintetica(plataforma: Kernel) -> None:
     plataforma.security.accounts.create("prueba-a", CLAVE_OPERADOR, roles=["operador"])
     token = _admin(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         with pytest.raises(ValidationError, match="cuenta de la plataforma"):
             _suite(plataforma, token, lab, "validation")
     assert _ejecuciones(plataforma) == 0
@@ -510,7 +529,12 @@ def test_la_ejecucion_queda_registrada_y_se_puede_inspeccionar(plataforma: Kerne
 def test_informes_verificables_y_alteracion_detectada(plataforma: Kernel) -> None:
     token = _admin(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         ejecucion = _suite(plataforma, token, lab, "validation")
 
     exportes = [
@@ -536,7 +560,12 @@ def test_informes_verificables_y_alteracion_detectada(plataforma: Kernel) -> Non
 def test_informes_y_base_no_contienen_contrasenas(plataforma: Kernel) -> None:
     token = _admin(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         ejecucion = _suite(plataforma, token, lab, "credentials", cuentas=("a", "b"))
         exportes = [
             plataforma.pruebas.exportar(token, ejecucion["id"], f)
@@ -554,7 +583,12 @@ def test_informes_y_base_no_contienen_contrasenas(plataforma: Kernel) -> None:
 def test_la_auditoria_registra_cada_paso_sin_secretos(plataforma: Kernel) -> None:
     token = _admin(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         ejecucion = _suite(plataforma, token, lab, "validation")
         plataforma.pruebas.exportar(token, ejecucion["id"], "json")
 
@@ -579,7 +613,12 @@ def test_la_auditoria_registra_cada_paso_sin_secretos(plataforma: Kernel) -> Non
 def test_la_base_impide_modificar_una_ejecucion_cerrada(plataforma: Kernel) -> None:
     token = _admin(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         ejecucion = _suite(plataforma, token, lab, "validation")
 
     base = plataforma.services.fetch(DATABASE)
@@ -604,7 +643,12 @@ def test_la_base_impide_modificar_una_ejecucion_cerrada(plataforma: Kernel) -> N
 
 def test_no_se_exporta_una_ejecucion_en_curso(plataforma: Kernel) -> None:
     token = _admin(plataforma)
-    plataforma.pruebas.registrar_objetivo(token, "http://127.0.0.1:9", confirmed=True)
+    plataforma.pruebas.registrar_objetivo(
+        token,
+        "http://127.0.0.1:9",
+        confirmed=True,
+        autorizacion="Laboratorio local: propietario de prueba",
+    )
     base = plataforma.services.fetch(DATABASE)
     with base.transaction() as conexion:
         RepositorioPruebas(base).abrir_ejecucion(

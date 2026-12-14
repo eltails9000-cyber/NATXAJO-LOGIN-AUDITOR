@@ -76,7 +76,12 @@ ORIGEN_SIN_SOLICITUDES = "http://127.0.0.1:9"
 def _preparar(kernel: Kernel) -> str:
     """Sesión de administrador con el origen de estas ejecuciones ya autorizado."""
     token = _token(kernel)
-    kernel.pruebas.registrar_objetivo(token, ORIGEN_SIN_SOLICITUDES, confirmed=True)
+    kernel.pruebas.registrar_objetivo(
+        token,
+        ORIGEN_SIN_SOLICITUDES,
+        confirmed=True,
+        autorizacion="Laboratorio local: propietario de prueba",
+    )
     return token
 
 
@@ -179,7 +184,12 @@ def test_el_latido_renueva_el_arrendamiento_mientras_la_ejecucion_esta_en_curso(
     monkeypatch.setattr(servicio, "ARRENDAMIENTO_LATIDO_SEGUNDOS", 0.01)
     ahora["avanza"] = True
     with LaboratorioHttp(Escenario(retardo_s=0.05)) as lab:
-        kernel.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        kernel.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         ejecucion = kernel.pruebas.ejecutar_suite(
             token,
             suite="validation",

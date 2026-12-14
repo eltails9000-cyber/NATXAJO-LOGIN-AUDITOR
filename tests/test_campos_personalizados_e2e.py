@@ -139,7 +139,9 @@ def _suite(
     kernel: Kernel, lab: LaboratorioHttp, nombre: str, formulario_id: str = "registro"
 ) -> dict[str, Any]:
     token = _token(kernel)
-    kernel.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+    kernel.pruebas.registrar_objetivo(
+        token, lab.origen, confirmed=True, autorizacion="Laboratorio local: propietario de prueba"
+    )
     return kernel.pruebas.ejecutar_suite(
         token,
         suite=nombre,

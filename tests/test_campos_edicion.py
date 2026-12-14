@@ -366,7 +366,12 @@ def test_un_formulario_get_con_credenciales_no_llega_a_ejecutarse(
 ) -> None:
     # El formulario se escribió a mano en el archivo, sin pasar por el editor: el motor lo rechaza igual.
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         with pytest.raises(ValidationError) as info:
             plataforma.pruebas.ejecutar_suite(
                 token,

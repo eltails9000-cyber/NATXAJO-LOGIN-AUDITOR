@@ -16,6 +16,8 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parents[1]
 SCRIPT = RAIZ / "scripts" / "instalar-natxajo.ps1"
+HELPER = RAIZ / "scripts" / "entorno-usuario.ps1"
+COMUN = RAIZ / "scripts" / "nt-comun.ps1"
 
 
 @pytest.fixture(scope="module")
@@ -26,6 +28,21 @@ def script_bytes() -> bytes:
 @pytest.fixture(scope="module")
 def script() -> str:
     return SCRIPT.read_bytes().decode("utf-8-sig")
+
+
+@pytest.fixture(scope="module")
+def helper() -> str:
+    return HELPER.read_bytes().decode("utf-8")
+
+
+@pytest.fixture(scope="module")
+def comun() -> str:
+    return COMUN.read_bytes().decode("utf-8")
+
+
+def _sin_comentarios(texto: str) -> str:
+    texto = re.sub(r"<#.*?#>", "", texto, flags=re.DOTALL)
+    return "\n".join(linea for linea in texto.splitlines() if not linea.lstrip().startswith("#"))
 
 
 def _funcion(texto: str, nombre: str) -> str:
@@ -40,11 +57,12 @@ def test_el_script_tiene_bom_utf8_y_solo_ascii(script_bytes: bytes) -> None:
     assert all(byte < 128 for byte in script_bytes[3:])
 
 
-def test_el_path_que_se_modifica_es_solo_el_del_usuario(script: str) -> None:
-    assert "'Path', $valor, 'User'" in script or "'Path', $null, 'User'" in script
-    assert "'Machine'" not in script
-    assert "LocalMachine" not in script
-    assert "HKLM" not in script
+def test_el_path_que_se_modifica_es_solo_el_del_usuario(script: str, helper: str) -> None:
+    codigo = _sin_comentarios(script) + _sin_comentarios(helper)
+    assert "OpenSubKey('Environment'" in helper
+    assert "'Machine'" not in codigo
+    assert "LocalMachine" not in codigo
+    assert "HKLM" not in codigo
 
 
 def test_la_marca_existe_y_la_desinstalacion_solo_quita_lo_que_anadio(script: str) -> None:
@@ -53,23 +71,23 @@ def test_la_marca_existe_y_la_desinstalacion_solo_quita_lo_que_anadio(script: st
     assert cuerpo.index("if (-not $carpeta)") < cuerpo.index("Remove-UserPathEntry")
 
 
-def test_no_se_duplica_ni_se_pierden_entradas_del_path(script: str) -> None:
-    anadir = _funcion(script, "Add-UserPathEntry")
+def test_no_se_duplica_ni_se_pierden_entradas_del_path(helper: str) -> None:
+    anadir = _funcion(helper, "Add-UserPathEntry")
     assert "Test-PathEntry" in anadir
     assert "return $false" in anadir
-    quitar = _funcion(script, "Remove-UserPathEntry")
+    quitar = _funcion(helper, "Remove-UserPathEntry")
     # Solo se filtran las entradas que coinciden; el resto se vuelve a escribir tal cual.
     assert "-not (Test-PathEntry" in quitar
 
 
-def test_la_comparacion_expande_las_variables_de_entorno(script: str) -> None:
+def test_la_comparacion_expande_las_variables_de_entorno(helper: str) -> None:
     # Una entrada como %APPDATA%\\Python\\Scripts ya presente debe reconocerse, no duplicarse.
-    cuerpo = _funcion(script, "Test-PathEntry")
+    cuerpo = _funcion(helper, "Test-PathEntry")
     assert cuerpo.count("ExpandEnvironmentVariables") == 2
 
 
-def test_la_comparacion_de_rutas_no_distingue_mayusculas(script: str) -> None:
-    cuerpo = _funcion(script, "Test-PathEntry")
+def test_la_comparacion_de_rutas_no_distingue_mayusculas(helper: str) -> None:
+    cuerpo = _funcion(helper, "Test-PathEntry")
     assert "OrdinalIgnoreCase" in cuerpo
     assert "TrimEnd('\\')" in cuerpo
 
@@ -101,10 +119,10 @@ def test_las_acciones_son_las_documentadas(script: str) -> None:
         assert accion in script
 
 
-def test_invoke_python_no_devuelve_la_salida_de_pip(script: str) -> None:
+def test_invoke_python_no_devuelve_la_salida_de_pip(comun: str) -> None:
     # Regresion: sin Out-Host, la salida de pip se mezcla con el codigo de salida y las comprobaciones
-    # 'if ($codigo -ne 0)' fallan aunque pip termine bien.
-    cuerpo = _funcion(script, "Invoke-Python")
+    # 'if ($codigo -ne 0)' fallan aunque pip termine bien. Invoke-Python vive en nt-comun.ps1.
+    cuerpo = _funcion(comun, "Invoke-Python")
     assert "| Out-Host" in cuerpo
     assert cuerpo.index("| Out-Host") < cuerpo.index("return $LASTEXITCODE")
 
@@ -141,3 +159,67 @@ def test_sin_consola_interactiva_la_confirmacion_no_cambia_nada(script: str) -> 
     )
     assert cuerpo.index("IsInputRedirected") < cuerpo.index("Read-Host")
     assert cuerpo.count("return $false") == 2
+
+
+# ----- M2 y M3: propiedad de NATXAJO_HOME y escritura cruda del PATH -------------------------------
+
+
+def test_el_path_se_lee_y_se_escribe_como_valor_crudo_con_su_tipo(helper: str) -> None:
+    codigo = _sin_comentarios(helper)
+    # Sin expandir %VAR% al leer, y con el tipo original al escribir (REG_EXPAND_SZ se conserva).
+    assert "DoNotExpandEnvironmentNames" in codigo
+    assert "GetValueKind" in codigo
+    assert "SetValue($Nombre" in codigo
+    assert "SetEnvironmentVariable" not in codigo
+    assert "GetEnvironmentVariable" not in codigo
+
+
+def test_la_escritura_del_path_se_verifica_y_restaura_si_falla(helper: str) -> None:
+    cuerpo = _funcion(helper, "Set-PathUsuario")
+    assert "verificacion" in cuerpo
+    assert cuerpo.index("catch") < cuerpo.index("Valor $previo.Valor -Tipo $previo.Tipo")
+    assert "throw" in cuerpo
+
+
+def test_el_limite_de_longitud_del_path_se_comprueba_antes_de_escribir(helper: str) -> None:
+    cuerpo = _funcion(helper, "Set-PathUsuario")
+    escritura = "Set-ValorUsuarioCrudo -Clave $Clave -Nombre 'Path' -Valor $valorEscritura"
+    assert cuerpo.index("$MaxUserPathLength") < cuerpo.index(escritura)
+
+
+def test_la_entrada_del_path_se_anade_al_final_sin_reordenar_el_resto(helper: str) -> None:
+    cuerpo = _funcion(helper, "Add-UserPathEntry")
+    assert "$previo.Valor + ';' + $Carpeta" in cuerpo
+    assert "$previo.Valor + $Carpeta" in cuerpo  # valor que ya acaba en ';'
+
+
+def test_el_home_solo_se_reemplaza_si_lo_creo_este_script(helper: str) -> None:
+    cuerpo = _funcion(helper, "Set-UserHome")
+    assert "$HomeMarca" in cuerpo
+    assert "if ($marca.Existe" in cuerpo
+    assert cuerpo.index("if ($marca.Existe") < cuerpo.index("'actualizada'")
+    # Un valor preexistente distinto no se toca: se devuelve 'conservada' sin escribir.
+    assert "'ya_existia'" in cuerpo
+    assert cuerpo.index("'actualizada'") < cuerpo.index("'conservada'")
+
+
+def test_el_home_no_se_retira_sin_marca(helper: str) -> None:
+    cuerpo = _funcion(helper, "Remove-UserHome")
+    assert "if (-not $marca.Existe) { return 'no_creada' }" in cuerpo
+    assert cuerpo.index("'no_creada'") < cuerpo.index("'retirada'")
+    assert "'modificada'" in cuerpo
+
+
+def test_desinstalar_solo_borra_la_variable_si_este_script_la_creo(script: str) -> None:
+    bloque = _bloque(script, "'desinstalar' {", "'estado' {")
+    assert "if ($estadoHome -in @('retirada', 'ya_no_existia'))" in bloque
+    assert bloque.index("Remove-UserHome") < bloque.index("if ($estadoHome -in")
+
+
+def test_instalar_usa_el_buscador_de_python_compartido(script: str, comun: str) -> None:
+    assert "Find-PythonReal" in script
+    assert "function Find-Python " not in script
+    assert "function Invoke-Python" not in script
+    assert "function Find-PythonReal" in comun
+    assert ". (Join-Path $PSScriptRoot 'nt-comun.ps1')" in script
+    assert ". (Join-Path $PSScriptRoot 'entorno-usuario.ps1')" in script

@@ -80,7 +80,13 @@ def admin(app: GuiApp, plataforma: Kernel) -> ClienteGui:
 
 def registrar_objetivo(cliente: ClienteGui, origen: str, *, confirmado: bool = True) -> Respuesta:
     return cliente.pedir(
-        "POST", "/api/acciones/pruebas/objetivo", datos={"origen": origen, "confirmado": confirmado}
+        "POST",
+        "/api/acciones/pruebas/objetivo",
+        datos={
+            "origen": origen,
+            "autorizacion": "Laboratorio local: propietario de prueba",
+            "confirmado": confirmado,
+        },
     )
 
 
@@ -743,3 +749,32 @@ def test_un_fallo_inesperado_del_trabajo_solo_muestra_su_tipo(
     cuerpo = admin.pedir("GET", f"/api/pruebas/trabajo?id={trabajo}").cuerpo.decode("utf-8")
     assert raiz not in cuerpo
     assert CLAVE_A not in cuerpo
+
+
+def test_el_administrador_exige_autorizacion_y_lee_un_formulario_por_la_gui(
+    admin: ClienteGui, plataforma: Kernel
+) -> None:
+    with LaboratorioHttp() as lab:
+        sin_autorizacion = admin.pedir(
+            "POST",
+            "/api/acciones/pruebas/objetivo",
+            datos={"origen": lab.origen, "confirmado": True},
+        )
+        assert admin.pedir("GET", "/api/pruebas").datos["objetivos"] == []
+        registro = registrar_objetivo(admin, lab.origen)
+        lectura = admin.pedir(
+            "POST",
+            "/api/acciones/pruebas/formulario/descubrir",
+            datos={"url": f"{lab.origen}/login", "confirmado": True},
+        )
+
+    assert (sin_autorizacion.estado, sin_autorizacion.codigo) == (422, "validacion")
+    assert "autorización" in sin_autorizacion.cuerpo.decode("utf-8")
+    assert registro.estado == 200, registro.cuerpo
+    assert lectura.estado == 200, lectura.cuerpo
+    assert lectura.datos["formularios"][0]["metodo"] == "POST"
+    assert {c["nombre"] for c in lectura.datos["formularios"][0]["campos"]} == {
+        "csrf_token",
+        "usuario",
+        "clave",
+    }

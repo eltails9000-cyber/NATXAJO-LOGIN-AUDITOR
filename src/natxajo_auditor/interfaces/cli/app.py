@@ -97,6 +97,14 @@ def construir_parser() -> argparse.ArgumentParser:
         suite=True,
     )
     arbol.hoja(
+        ("forms", "discover"),
+        "lee una página de un objetivo registrado y describe sus formularios (una petición GET)",
+        c.formulario_descubrir,
+        [comunes],
+        critico=True,
+        url=True,
+    )
+    arbol.hoja(
         ("auth", "test"),
         "ejecuta una suite de credenciales y cuentas sintéticas",
         c.auth_probar,
@@ -233,6 +241,7 @@ def construir_parser() -> argparse.ArgumentParser:
         critico=True,
         posicional=("origen",),
         excepcion=True,
+        autorizacion=True,
     )
     arbol.hoja(
         ("targets", "allow-public"),
@@ -406,12 +415,30 @@ class _Arbol:
         formato: bool = False,
         excepcion: bool = False,
         motivo: bool = False,
+        url: bool = False,
+        autorizacion: bool = False,
     ) -> None:
         parser = self._nivel(ruta[:-1]).add_parser(ruta[-1], help=ayuda, parents=padres)
         for nombre in posicional:
             parser.add_argument(nombre)
         if suite:
             parser.add_argument("--suite", required=True, help="nombre de la suite")
+        if url:
+            parser.add_argument(
+                "--url",
+                required=True,
+                help=(
+                    "página del objetivo, p. ej. http://127.0.0.1:8080/login "
+                    "(sin consulta ni fragmento)"
+                ),
+            )
+        if autorizacion:
+            parser.add_argument(
+                "--autorizacion",
+                required=True,
+                metavar="TEXTO",
+                help="autorización del propietario del objetivo (10 a 300 caracteres)",
+            )
         if limite:
             parser.add_argument("--limite", type=int, default=20, help="número de ejecuciones")
         if excepcion:

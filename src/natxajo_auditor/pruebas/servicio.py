@@ -35,6 +35,7 @@ from natxajo_auditor.core.contracts import (
 )
 from natxajo_auditor.core.credenciales import Autoridad, CredencialTrabajo
 from natxajo_auditor.core.exceptions import AuthorizationError, StorageError, ValidationError
+from natxajo_auditor.core.secretos import tiene_forma_de_secreto
 from natxajo_auditor.core.utilities import Clock, atomic_write_bytes, sha256_bytes, to_iso
 from natxajo_auditor.pruebas import editor
 from natxajo_auditor.pruebas.autoridades import cargar_autoridades, contexto_para
@@ -42,9 +43,15 @@ from natxajo_auditor.pruebas.cliente import (
     CambioDnsError,
     ClienteHttp,
     Resolver,
+    Sesion,
     resolver_del_sistema,
 )
 from natxajo_auditor.pruebas.cuentas import resolver_credenciales
+from natxajo_auditor.pruebas.descubrimiento import (
+    FormularioHallado,
+    analizar_pagina,
+    separar_url,
+)
 from natxajo_auditor.pruebas.esquema import (
     ARCHIVO_FORMULARIOS,
     cargar_cuentas,
@@ -260,14 +267,17 @@ class PruebasService:
         origen: str,
         *,
         confirmed: bool,
+        autorizacion: str | None = None,
         excepcion_publica: str | None = None,
     ) -> dict[str, object]:
-        """Registra un origen como objetivo. Un destino con direcciones públicas exige una excepción."""
+        """Registra un origen como objetivo. Exige la autorización de su propietario y, si el destino
+        tiene direcciones públicas, una excepción con motivo. La autorización queda en la auditoría."""
 
         def operacion() -> dict[str, object]:
             usuario = self._gate.username_for(token)
             origen_normalizado = normalizar_origen(origen)
             normalizado = origen_normalizado.texto
+            texto_autorizacion = _autorizacion(autorizacion)
             motivo = None if excepcion_publica is None else _motivo_excepcion(excepcion_publica)
             direcciones = self._resolver_objetivo(origen_normalizado)
             if direcciones is not None:
@@ -278,7 +288,10 @@ class PruebasService:
             with self._db.transaction() as conexion:
                 self._repo.registrar_objetivo(conexion, normalizado, usuario, momento)
                 self._audit.record(
-                    "pruebas.objetivo_registrado", {"origen": normalizado}, conexion, actor=usuario
+                    "pruebas.objetivo_registrado",
+                    {"origen": normalizado, "autorizacion": texto_autorizacion},
+                    conexion,
+                    actor=usuario,
                 )
                 if motivo is not None:
                     self._repo.registrar_excepcion_publica(
@@ -341,6 +354,67 @@ class PruebasService:
 
     def objetivos(self, token: str) -> list[dict[str, object]]:
         return self._gate.run(token, HTTP_READ_PERMISSION, self._repo.objetivos)
+
+    # ----- Descubrimiento de formularios ----------------------------------------------------
+
+    def descubrir_formulario(self, token: str, url: str, *, confirmed: bool) -> dict[str, object]:
+        """Lee una página de un objetivo registrado con una única petición GET y describe sus formularios.
+
+        No envía credenciales ni valores de campos. El destino debe pertenecer a un objetivo
+        registrado y pasa por la política de destinos. Deja un evento de auditoría con el resultado.
+        Es una ejecución, así que exige confirmación y reautenticación reciente.
+        """
+        usuario = self._gate.username_for(token)
+
+        def operacion() -> dict[str, object]:
+            origen, ruta = separar_url(url)
+            if not esta_permitido(origen, self._repo.objetivos_registrados()):
+                raise AuthorizationError("el objetivo no está registrado como permitido")
+            cliente = self._cliente(origen, cargar_limites(self._config_dir))
+            cliente.fijar_direcciones()
+            respuesta = cliente.enviar("GET", ruta, None, Sesion())
+            pagina = (
+                analizar_pagina(respuesta.cuerpo, f"{origen.texto}{ruta}")
+                if respuesta.error is None
+                else None
+            )
+            desafios = list(pagina.desafios) if pagina is not None else []
+            formularios = pagina.formularios if pagina is not None else ()
+            self._audit.record(
+                "pruebas.formulario_descubierto",
+                {
+                    "origen": origen.texto,
+                    "codigo": respuesta.codigo,
+                    "formularios": len(formularios),
+                    "desafios": desafios,
+                    "error": respuesta.error or "",
+                },
+                company_id=PLATFORM_COMPANY,
+                actor=usuario,
+            )
+            return {
+                "url": f"{origen.texto}{ruta}",
+                "codigo_http": respuesta.codigo,
+                "duracion_ms": respuesta.duracion_ms,
+                "ubicacion": respuesta.ubicacion,
+                "tipo_contenido": respuesta.tipo_contenido,
+                "error": respuesta.error,
+                "cabeceras_de_seguridad": dict(respuesta.seguridad),
+                "cookies": [
+                    {
+                        "nombre": cookie.nombre,
+                        "httponly": cookie.httponly,
+                        "secure": cookie.secure,
+                        "samesite": cookie.samesite,
+                    }
+                    for cookie in respuesta.cookies
+                ],
+                "desafios": desafios,
+                "formularios": [_formulario_hallado(f) for f in formularios],
+                "nota": NOTA_DESCUBRIMIENTO,
+            }
+
+        return self._gate.run(token, HTTP_RUN_PERMISSION, operacion, confirmed=confirmed)
 
     # ----- Configuración: formularios, cuentas y límites (solo lectura) ----------------------
 
@@ -581,7 +655,6 @@ class PruebasService:
                 {
                     "sesion": sesion.id,
                     "origen": origen.texto,
-                    "ruta": ruta,
                     "tipo_cuerpo": tipo_cuerpo,
                     "campos": len(campos),
                 },
@@ -1145,9 +1218,57 @@ def _no_aplica(nombre: str, detalle: str) -> dict[str, object]:
     return {"control": nombre, "estado": "SKIPPED", "detalle": detalle}
 
 
+NOTA_DESCUBRIMIENTO: Final = (
+    "Solo se lee la página. Los valores de los campos no se muestran ni se guardan; "
+    "los campos ocultos aparecen solo por nombre. Las sugerencias son orientativas: "
+    "confírmelas al configurar el formulario."
+)
+
+
+def _formulario_hallado(formulario: FormularioHallado) -> dict[str, object]:
+    return {
+        "posicion": formulario.posicion,
+        "metodo": formulario.metodo,
+        "destino": formulario.destino,
+        "utilizable": formulario.utilizable,
+        "motivo_no_utilizable": formulario.motivo_no_utilizable,
+        "consulta_en_destino": formulario.consulta,
+        "campos": [
+            {
+                "nombre": campo.nombre,
+                "tipo": campo.tipo,
+                "oculto": campo.oculto,
+                "sugerido_como": campo.sugerido_como,
+            }
+            for campo in formulario.campos
+        ],
+    }
+
+
+def _autorizacion(texto: str | None) -> str:
+    """Autorización del propietario: obligatoria, entre 10 y 300 caracteres, sin saltos de línea."""
+    if texto is None:
+        raise ValidationError("registrar un objetivo exige la autorización de su propietario")
+    limpio = texto.strip()
+    if not 10 <= len(limpio) <= 300 or any(ord(ch) < 32 for ch in limpio):
+        raise ValidationError(
+            "la autorización del propietario debe tener entre 10 y 300 caracteres"
+        )
+    if tiene_forma_de_secreto(limpio):
+        # El mensaje no repite el texto: podría contener la credencial que se intentó guardar.
+        raise ValidationError(
+            "la autorización no puede contener credenciales: describa el permiso sin valores secretos"
+        )
+    return limpio
+
+
 def _motivo_excepcion(texto: str) -> str:
     """Motivo de una excepción pública: obligatorio, entre 10 y 300 caracteres, sin saltos de línea."""
     limpio = texto.strip()
     if not 10 <= len(limpio) <= 300 or any(ord(ch) < 32 for ch in limpio):
         raise ValidationError("el motivo de la excepción debe tener entre 10 y 300 caracteres")
+    if tiene_forma_de_secreto(limpio):
+        raise ValidationError(
+            "el motivo de la excepción no puede contener credenciales: describalo sin valores secretos"
+        )
     return limpio

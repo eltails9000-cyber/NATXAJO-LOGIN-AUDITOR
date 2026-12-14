@@ -12,8 +12,9 @@ import dataclasses
 import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from natxajo_auditor.core.contracts import MOTIVO_DETENCION_POR_DESAFIO
 from natxajo_auditor.pruebas.clasificacion import clasificar, evaluar
 from natxajo_auditor.pruebas.cliente import (
     CambioDnsError,
@@ -22,6 +23,7 @@ from natxajo_auditor.pruebas.cliente import (
     Respuesta,
     Sesion,
 )
+from natxajo_auditor.pruebas.desafios import hay_desafio
 from natxajo_auditor.pruebas.formulario import campos_ocultos, construir_campos
 from natxajo_auditor.pruebas.modelo import (
     Caso,
@@ -84,11 +86,15 @@ class Contexto:
     # Cierra la conexión a la base de datos que el hilo que llama abrió. Lo llama cada hilo del grupo al
     # terminar un caso, porque SQLite no permite cerrar una conexión desde otro hilo. None sin base.
     cerrar_conexion_del_hilo: Callable[[], None] | None = None
+    # Se activa cuando el objetivo muestra un desafío humano. Desde entonces no se envía nada más.
+    desafio: threading.Event = field(default_factory=threading.Event)
 
     def reservar(self) -> None:
         """Comprueba la cancelación, revalida la autoridad y reserva una solicitud del presupuesto."""
         if self.cancelacion.is_set():
             raise Detenida("ejecución cancelada por el operador")
+        if self.desafio.is_set():
+            raise Detenida(MOTIVO_DETENCION_POR_DESAFIO)
         if self.revalidar is not None:
             self.revalidar()
         if not self.presupuesto.reservar():
@@ -108,6 +114,9 @@ class Contexto:
         except CambioDnsError:
             self.cancelacion.set()
             raise
+        if hay_desafio(respuesta.cuerpo):
+            # La respuesta se clasifica como bloqueo; las siguientes peticiones ya no se envían.
+            self.desafio.set()
         if self.limites.pausa_ms > 0:
             self.cancelacion.wait(self.limites.pausa_ms / 1000)
         return respuesta
@@ -137,6 +146,9 @@ def obtener_token(formulario: Formulario, contexto: Contexto, sesion: Sesion) ->
     if formulario.csrf is None:
         return None
     respuesta = contexto.peticion("GET", formulario.csrf.pagina, None, sesion)
+    if contexto.desafio.is_set():
+        # Sin el formulario no hay token ni solicitud que enviar: el caso queda SKIPPED, no ERROR.
+        raise Detenida(MOTIVO_DETENCION_POR_DESAFIO)
     if respuesta.error is not None or not 200 <= respuesta.codigo < 300:
         motivo = respuesta.error or f"HTTP {respuesta.codigo}"
         raise FalloTecnico(f"no se pudo leer la página del formulario ({motivo})")

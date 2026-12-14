@@ -91,7 +91,9 @@ def _registrar(kernel: Kernel, origen: str) -> None:
     """Registra el objetivo del laboratorio. Es la preparación común, no lo que se compara."""
     with _sesion(kernel) as token:
         kernel.security.reauthenticate(token, ADMIN_PASSWORD)
-        kernel.pruebas.registrar_objetivo(token, origen, confirmed=True)
+        kernel.pruebas.registrar_objetivo(
+            token, origen, confirmed=True, autorizacion="Laboratorio local: propietario de prueba"
+        )
 
 
 def _leer(respuestas: Sequence[str]) -> Callable[[str], str]:

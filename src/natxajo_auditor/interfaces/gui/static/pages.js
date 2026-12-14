@@ -1496,6 +1496,60 @@
     });
   }
 
+  function pintarDescubrimiento(r) {
+    const partes = [];
+    if (r.desafios && r.desafios.length) {
+      partes.push(N.alerta("peligro", `Verificación humana detectada (${r.desafios.join(", ")}). La página no se automatiza: no se prueban credenciales contra ella.`));
+    }
+    if (r.error) partes.push(N.alerta("peligro", `No se pudo leer la página: ${r.error}`));
+    partes.push(N.el("p", { text: `${r.url} · HTTP ${r.codigo_http} · ${r.duracion_ms} ms · redirección: ${r.ubicacion || "ninguna"}` }));
+    const cabeceras = Object.keys(r.cabeceras_de_seguridad || {});
+    partes.push(N.el("p", { text: `Cabeceras de seguridad: ${cabeceras.length ? cabeceras.join(", ") : "ninguna"}` }));
+    const cookies = (r.cookies || []).map((c) => `${c.nombre} (${c.httponly ? "HttpOnly" : "sin HttpOnly"}, ${c.secure ? "Secure" : "sin Secure"}, ${c.samesite ? "SameSite=" + c.samesite : "sin SameSite"})`);
+    partes.push(N.el("p", { text: `Cookies: ${cookies.length ? cookies.join("; ") : "ninguna"}` }));
+    partes.push(N.tabla({
+      id: "descubrir-formularios",
+      buscar: false,
+      columnas: [
+        { clave: "posicion", titulo: "N.º" },
+        { clave: "metodo", titulo: "Método" },
+        { clave: "destino", titulo: "Destino", render: (f) => f.destino || "—" },
+        { clave: "utilizable", titulo: "Utilizable", render: (f) => (f.utilizable ? "sí" : f.motivo_no_utilizable) },
+        { clave: "campos", titulo: "Campos", envolver: true, render: (f) => (f.campos.length
+          ? f.campos.map((c) => `${c.nombre} (${c.tipo}${c.oculto ? ", oculto, sin valor mostrado" : ""}${c.sugerido_como ? ", sugerido: " + c.sugerido_como : ""})`).join(", ")
+          : "sin campos") },
+      ],
+      filas: r.formularios || [],
+      vacio: "La página no tiene formularios.",
+    }));
+    partes.push(N.el("p", { text: r.nota }));
+    return partes;
+  }
+
+  function bloqueDescubrimiento() {
+    const url = N.el("input", { id: "descubrir-url", type: "url", placeholder: "http://127.0.0.1:8080/login", maxlength: "600", autocomplete: "off" });
+    const resultado = N.el("div", { class: "columna", role: "status" });
+    const leer = () => {
+      const valor = url.value.trim();
+      N.accionCritica((confirmado) => N.api("POST", "/api/acciones/pruebas/formulario/descubrir", { cuerpo: { url: valor, confirmado } }), {
+        titulo: "Leer los formularios de una página",
+        texto: "Se envía una única petición GET a la página, que debe pertenecer a un objetivo registrado. No se envían credenciales ni valores de campos.",
+        etiqueta: "Leer página",
+      }).then((r) => {
+        if (!r) return;
+        N.pintar(resultado, pintarDescubrimiento(r));
+      }).catch((fallo) => {
+        if (!esSesionCaducada(fallo)) N.pintar(resultado, [N.alerta("peligro", fallo.message)]);
+      });
+    };
+    return N.el("div", { class: "columna" },
+      N.el("h3", { text: "Descubrir formularios desde una página" }),
+      N.el("div", { class: "filtros" },
+        N.el("div", { class: "campo" }, N.el("label", { for: "descubrir-url", text: "Página del objetivo" }), url),
+        N.el("button", { class: "btn", type: "button", text: "Leer página (crítica)", onclick: leer })),
+      resultado);
+  }
+
   function vistaFormularios(ctx, datos) {
     const elegido = N.el("select", { id: "validar-formulario" }, datos.formularios.map((f) => opcion(f.id, f.id)));
     const resultado = N.el("div", { class: "columna", role: "status" });
@@ -1526,6 +1580,7 @@
     return N.el("div", { class: "columna" },
       tablaFormularios(datos),
       editor,
+      bloqueDescubrimiento(),
       N.el("div", { class: "filtros" },
         N.el("div", { class: "campo" }, N.el("label", { for: "validar-formulario", text: "Validar sin enviar peticiones" }), elegido),
         N.el("button", { class: "btn", type: "button", text: "Validar", onclick: validar })),
@@ -1534,11 +1589,13 @@
 
   function vistaObjetivos(ctx, datos) {
     const origen = N.el("input", { id: "objetivo-origen", type: "url", placeholder: "http://127.0.0.1:8080", maxlength: "200", autocomplete: "off" });
+    const autorizacion = N.el("input", { id: "objetivo-autorizacion", type: "text", maxlength: "300", autocomplete: "off", placeholder: "Propietario, contrato o referencia de la autorización" });
     const registrar = () => {
       const valor = origen.value.trim();
-      N.accionCritica((confirmado) => N.api("POST", "/api/acciones/pruebas/objetivo", { cuerpo: { origen: valor, confirmado } }), {
+      const textoAutorizacion = autorizacion.value.trim();
+      N.accionCritica((confirmado) => N.api("POST", "/api/acciones/pruebas/objetivo", { cuerpo: { origen: valor, autorizacion: textoAutorizacion, confirmado } }), {
         titulo: "Registrar objetivo autorizado",
-        texto: `Solo registre un origen sobre el que tenga autorización por escrito. Se resolverá su dirección y quedará fijada: un cambio posterior de DNS detiene las pruebas.`,
+        texto: `Solo registre un origen sobre el que tenga autorización por escrito del propietario. Se resolverá su dirección y quedará fijada: un cambio posterior de DNS detiene las pruebas.`,
         etiqueta: "Registrar",
       }).then((resultado) => {
         if (!resultado) return;
@@ -1562,6 +1619,7 @@
       }),
       N.el("div", { class: "filtros" },
         N.el("div", { class: "campo" }, N.el("label", { for: "objetivo-origen", text: "Nuevo objetivo" }), origen),
+        N.el("div", { class: "campo" }, N.el("label", { for: "objetivo-autorizacion", text: "Autorización del propietario" }), autorizacion),
         N.el("button", { class: "btn btn-peligro", type: "button", text: "Registrar (crítica)", onclick: registrar })));
   }
 

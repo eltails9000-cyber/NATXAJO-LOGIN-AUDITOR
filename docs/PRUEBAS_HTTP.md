@@ -227,7 +227,7 @@ contra el almacén de confianza del sistema.
 ### Objetivos y cuentas por línea de comandos
 
 ```text
-natxajo targets add http://127.0.0.1:8080 --confirmar
+natxajo targets add http://127.0.0.1:8080 --autorizacion "Laboratorio local, propietario: equipo de QA" --confirmar
 natxajo targets list
 natxajo accounts list
 ```
@@ -242,6 +242,7 @@ o cambian la lista de objetivos: exigen `--confirmar` y reautenticación con la 
 | `forms list` | Formularios configurados | |
 | `forms inspect <id>` | Campos, longitudes, CSRF, MFA y reglas | |
 | `forms validate <id>` | Cuentas, variables de entorno, código MFA y declaración del token CSRF (sin red) | |
+| `forms discover --url <página>` | Lee una página de un objetivo registrado con una petición GET y describe sus formularios: método, destino, campos, cabeceras, cookies y desafíos humanos. No envía credenciales | sí |
 | `forms test --suite validation\|format\|login-validation` | Suite de formulario | sí |
 | `auth test --suite credentials\|synthetic-accounts` | Credenciales y cuentas | sí |
 | `auth policy inspect` | Longitudes declaradas del formulario (sin red) | |
@@ -261,7 +262,7 @@ o cambian la lista de objetivos: exigen `--confirmar` y reautenticación con la 
 | `reports verify` | Compara cada informe exportado con su huella registrada | |
 | `test suites list` | Suites y procedimientos | |
 | `test suites run <suite>` | Ejecuta cualquier suite (por ejemplo, `login-validation`) | sí |
-| `targets list` / `targets add <origen> [--excepcion-publica MOTIVO]` | Objetivos permitidos. `add` exige confirmación; con `--excepcion-publica` autoriza además direcciones públicas | `add` sí |
+| `targets list` / `targets add <origen> --autorizacion TEXTO [--excepcion-publica MOTIVO]` | Objetivos permitidos. `add` exige la autorización del propietario (10 a 300 caracteres), que queda en la auditoría, y confirmación; con `--excepcion-publica` autoriza además direcciones públicas | `add` sí |
 | `targets allow-public <origen> --motivo MOTIVO` | Autoriza direcciones públicas para un objetivo ya registrado | sí |
 | `accounts list` | Cuentas sintéticas y si sus variables están definidas | |
 
@@ -285,7 +286,8 @@ identificador del caso, cuenta y motivo.
 
 Códigos de salida de la CLI: `0` correcto y sin FAIL ni ERROR; `1` hay resultados FAIL o ERROR (o un
 informe alterado o ausente en `reports verify`); `2` uso incorrecto o plan no válido; `3` autorización, sesión
-o confirmación denegada; `4` error técnico, ejecución cancelada o interrupción.
+o confirmación denegada; `4` error técnico, ejecución cancelada, interrupción o ejecución detenida por
+verificación humana (sus casos restantes no se evaluaron, así que nunca sale como `0`).
 
 ## Control de la ejecución
 
@@ -407,6 +409,43 @@ El script no modifica el PATH del sistema ni pide permisos de administrador. No 
 
 **Sin validar en Windows.** Ver la sección 9 de `docs/PRUEBAS_WINDOWS.md`.
 
+## Descubrimiento de formularios
+
+`forms discover` (y el panel «Descubrir formularios desde una página» de la GUI) lee una página del objetivo
+con una única petición GET y describe lo que contiene, para que el operador configure el formulario sin
+copiar a mano los nombres de los campos:
+
+- Método (`GET` o `POST`), destino y campos de cada formulario. El destino se resuelve contra la página; si
+  apunta a otro origen, el formulario se marca como no utilizable.
+- Campos ocultos: se listan solo por nombre. Su valor, que puede ser un token CSRF, no se muestra ni se guarda.
+- Sugerencias orientativas: `contrasena` para el campo de tipo contraseña, `identidad` para el primer campo
+  de texto o correo que parezca un usuario, `csrf` para un campo oculto con nombre de token. El operador las
+  confirma al escribir el formulario en `formularios.json` o en el editor.
+- Cabeceras de seguridad, redirección, tiempo de respuesta y cookies con sus atributos (`HttpOnly`, `Secure`,
+  `SameSite`). Los valores de las cookies no se incluyen en el resultado.
+
+La URL debe ser la de una página de un objetivo registrado. No admite consulta, fragmento ni credenciales.
+Deja el evento `pruebas.formulario_descubierto` con el origen, el código y el número de formularios. No registra la
+ruta de la página, porque puede llevar un token en un segmento.
+
+## Desafíos humanos (CAPTCHA)
+
+Las ejecuciones y el descubrimiento detectan los widgets de reCAPTCHA, hCaptcha y Turnstile, y los campos
+llamados «captcha», en las respuestas del objetivo. La petición interactiva no aplica esta detección: envía lo que
+el operador confirma. Cuando aparece un desafío en una ejecución:
+
+- La respuesta se clasifica como bloqueo y la prueba queda `BLOCKED` con el motivo «la página exige una
+  verificación humana (CAPTCHA); la prueba no intenta resolverla».
+- La ejecución no reserva más solicitudes. Los casos que faltan quedan `SKIPPED` con el motivo de detención. Con concurrencia mayor que uno, las peticiones que ya estaban en vuelo pueden terminar. Si el
+  desafío aparece al leer el formulario (token CSRF), no se envía ninguna credencial.
+- La CLI devuelve `4` y lo indica en el texto: una ejecución detenida no puede contar como correcta.
+- Las páginas que solo cargan reCAPTCHA v3 (que puntúa sin mostrar desafío) o que enlazan a la política de un
+  proveedor no cuentan como desafío. Solo cuentan los contenedores de widget visibles y los campos captcha.
+- El descubrimiento informa del desafío y no configura nada automáticamente.
+
+El motor no resuelve, no esquiva ni reintenta un desafío. Si una página lo muestra, la prueba debe hacerse
+con un entorno sin CAPTCHA o con un procedimiento acordado con el propietario del sistema.
+
 ## Qué NO hace
 
 - No sigue redirecciones. Cada petición la decide el motor, de modo que nunca se contacta un host no
@@ -419,6 +458,9 @@ El script no modifica el PATH del sistema ni pide permisos de administrador. No 
   hace como mucho `max_intentos` (tope absoluto de 10) intentos incorrectos contra una cuenta
   sintética y se detiene en el primer bloqueo. No reintenta tras un bloqueo.
 - No guarda contraseñas en configuración, base de datos, registros ni informes.
+- No resuelve, esquiva ni reintenta un desafío CAPTCHA. Se detiene y lo registra.
+- No lee ni muestra el cuerpo de la página en el descubrimiento: solo su estructura de formularios.
+- No registra un objetivo sin la autorización escrita de su propietario.
 
 ## Petición HTTP interactiva (GUI)
 
@@ -450,7 +492,7 @@ Garantías:
 - Los valores sensibles se sustituyen por `[redactado]` en el cuerpo, la ubicación y las cabeceras mostradas.
 - Las cookies y la cabecera `Authorization` no se muestran. El navegador no comparte cookies ni sesiones con el motor.
 - El panel muestra nombres y marcas de los campos, nunca sus valores.
-- La auditoría registra la sesión, el origen, la ruta, el método, el código HTTP, la duración, la confirmación y el
+- La auditoría registra la sesión, el origen, el método, el código HTTP, la duración, la confirmación y el
   motivo de cancelación. Nunca registra valores de campos.
 
 Límites:
@@ -463,6 +505,8 @@ Límites:
 
 Declarado y no resuelto en esta rama:
 
+- **Cabeceras y cookies por intento**: el descubrimiento y los procedimientos de seguridad muestran cabeceras, redirecciones y cookies. Las suites de formulario registran el código, el resultado y el motivo de cada caso, pero no sus cabeceras ni sus cookies.
+- **Marcadores de éxito y fallo**: el descubrimiento no los deduce de la página. Hay que configurarlos a mano.
 - **Campos personalizados en versiones anteriores del motor**: un archivo de versión 2 no puede leerlo una versión anterior del motor. Hay que actualizar todas las copias antes de usarlo.
 - **Validación del editor**: las comprobaciones de la GUI son orientativas. El servidor es quien decide, y un motivo de la GUI puede diferir del del servidor en casos límite.
 - **Campos sin edición en la terminal ni en la CLI**: solo existen en la GUI y en el archivo.
@@ -477,3 +521,5 @@ Declarado y no resuelto en esta rama:
 - **MFA real**: el segundo factor usa un código de prueba configurado en el entorno. No hay generación TOTP ni integración con un proveedor real.
 - **Ámbito por empresa**: las ejecuciones son de la plataforma. No hay aislamiento de objetivos ni de ejecuciones por empresa.
 - **Especificación alternativa**: la especificación `771fc6bf`, también titulada etapa 5, no se ha aplicado.
+- **Detección de secretos en la auditoría**: `core/secretos.py` combina tres reglas: una palabra sensible con valor (`token=…`, `clave: …`, `Bearer …`, `?k=v`), una cadena sin etiqueta de al menos 20 caracteres alfanuméricos con entropía alta, y un segmento de ruta con esa forma. Se aplica a los campos de texto libre del catálogo de auditoría (`pruebas.objetivo_registrado` → autorización; `pruebas.formulario_descubierto` → error; `pruebas.excepcion_publica_autorizada` y `pruebas.interactiva_cancelada` → motivo) y a las rutas. No se aplica a hashes ni identificadores, que tienen esa misma forma (un SHA-256, por ejemplo). Límites: un secreto de menos de 20 caracteres, solo con letras o partido en trozos separados no se detecta; una cadena larga y aleatoria legítima puede rechazarse. No sustituye a no escribir secretos en los campos de texto.
+- **Rutas de formularios en `config/`**: `ruta`, `ruta_login`, `pagina` y `mfa.ruta` de `config/pruebas/formularios.json` se validan con `/[A-Za-z0-9_./-]{0,199}` (sin consulta) y ningún segmento puede tener forma de secreto. En ese caso el archivo no carga y el error no repite el valor: un `formularios.json` existente con una ruta así debe corregirse a mano. Cada guardado válido crea una copia `formularios.json.<fecha>.bak`; un guardado rechazado no crea copia. Las copias no se borran automáticamente: revísalas y bórralas a mano cuando ya no las necesites. La carpeta `config/` está en `.gitignore`.

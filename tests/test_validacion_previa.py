@@ -115,7 +115,12 @@ def test_validar_plan_sin_confirmacion_se_rechaza(plataforma: Kernel) -> None:
 def test_validar_plan_valido_no_abre_ejecucion_ni_envia_solicitudes(plataforma: Kernel) -> None:
     token = _admin(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
 
         resumen = plataforma.pruebas.validar_plan(
             token,
@@ -158,7 +163,12 @@ def test_un_plan_invalido_se_rechaza_sin_abrir_nada(
 ) -> None:
     token = _admin(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         cuentas = argumentos["cuentas"]
         assert isinstance(cuentas, list)
         with pytest.raises(ValidationError, match=mensaje):

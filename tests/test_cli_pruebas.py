@@ -12,6 +12,7 @@ import json
 import signal
 import sys
 import threading
+import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -87,7 +88,15 @@ def _cli(
 
 
 def _registrar(kernel: Kernel, origen: str) -> None:
-    resultado = _cli(kernel, "targets", "add", origen, "--confirmar")
+    resultado = _cli(
+        kernel,
+        "targets",
+        "add",
+        origen,
+        "--confirmar",
+        "--autorizacion",
+        "Laboratorio local: propietario de prueba",
+    )
     assert resultado.codigo == 0, resultado.errores
 
 
@@ -401,3 +410,47 @@ def test_sin_argumentos_se_muestra_la_ayuda(cli_kernel: Kernel) -> None:
     codigo = ejecutar_cli(cli_kernel, [], salida=salida, errores=io.StringIO())
     assert codigo == 2
     assert "grupo" in salida.getvalue()
+
+
+def test_targets_add_sin_autorizacion_se_rechaza_por_uso(cli_kernel: Kernel) -> None:
+    resultado = _cli(cli_kernel, "targets", "add", "http://127.0.0.1:9", "--confirmar")
+    assert resultado.codigo == 2
+    assert "--autorizacion" in resultado.errores
+
+
+def test_forms_discover_por_cli_describe_la_pagina_sin_mostrar_valores(
+    cli_kernel: Kernel,
+) -> None:
+    from natxajo_auditor.pruebas.formulario import campos_ocultos
+
+    with LaboratorioHttp() as lab:
+        _registrar(cli_kernel, lab.origen)
+        valor_oculto = campos_ocultos(
+            urllib.request.urlopen(f"{lab.origen}/login", timeout=5).read().decode()
+        )["csrf_token"]
+        resultado = _cli(
+            cli_kernel, "forms", "discover", "--url", f"{lab.origen}/login", "--confirmar"
+        )
+
+    assert resultado.codigo == 0, resultado.errores
+    assert "POST" in resultado.salida
+    assert "usuario (text; sugerido: identidad)" in resultado.salida
+    assert "clave (password; sugerido: contrasena)" in resultado.salida
+    assert "csrf_token (hidden; oculto, sin valor mostrado; sugerido: csrf)" in resultado.salida
+    assert valor_oculto not in resultado.salida
+
+
+def test_una_ejecucion_detenida_por_desafio_no_devuelve_exito(cli_kernel: Kernel) -> None:
+    # Una página con verificación humana detiene la ejecución: ningún caso se evalúa de verdad,
+    # así que la CLI no puede informar éxito (código 0) en un script o en CI.
+    with LaboratorioHttp(Escenario(desafio=True)) as lab:
+        _registrar(cli_kernel, lab.origen)
+        resultado = _cli(
+            cli_kernel, "forms", "test", "--suite", "validation", "--confirmar", "--json"
+        )
+
+    datos = json.loads(resultado.salida)
+    estados = [r["resultado"] for r in datos["resultados"]]
+    assert estados[0] == "BLOCKED"
+    assert set(estados[1:]) == {"SKIPPED"}
+    assert resultado.codigo == 4, resultado.salida

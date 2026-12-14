@@ -124,7 +124,12 @@ def test_un_destino_publico_no_se_registra_sin_excepcion(
     token = _admin(plataforma)
 
     with pytest.raises(PoliticaDestinoError, match="destino público"):
-        plataforma.pruebas.registrar_objetivo(token, ORIGEN_PUBLICO, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            ORIGEN_PUBLICO,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
 
     assert plataforma.pruebas.objetivos(token) == []
 
@@ -136,7 +141,11 @@ def test_un_destino_publico_se_registra_con_excepcion_y_queda_auditado(
     token = _admin(plataforma)
 
     registro = plataforma.pruebas.registrar_objetivo(
-        token, ORIGEN_PUBLICO, confirmed=True, excepcion_publica=MOTIVO
+        token,
+        ORIGEN_PUBLICO,
+        confirmed=True,
+        autorizacion="Laboratorio local: propietario de prueba",
+        excepcion_publica=MOTIVO,
     )
 
     assert registro["excepcion_publica"] is True
@@ -153,7 +162,11 @@ def test_un_motivo_corto_no_registra_nada(
 
     with pytest.raises(ValidationError, match="entre 10 y 300"):
         plataforma.pruebas.registrar_objetivo(
-            token, ORIGEN_PUBLICO, confirmed=True, excepcion_publica="corto"
+            token,
+            ORIGEN_PUBLICO,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+            excepcion_publica="corto",
         )
     assert plataforma.pruebas.objetivos(token) == []
 
@@ -166,7 +179,12 @@ def test_un_nombre_que_no_resuelve_se_registra_y_la_ejecucion_lo_rechaza(
 
     monkeypatch.setattr(plataforma.pruebas, "_resolver", sin_resolucion)
     token = _admin(plataforma)
-    plataforma.pruebas.registrar_objetivo(token, ORIGEN_PUBLICO, confirmed=True)
+    plataforma.pruebas.registrar_objetivo(
+        token,
+        ORIGEN_PUBLICO,
+        confirmed=True,
+        autorizacion="Laboratorio local: propietario de prueba",
+    )
 
     with pytest.raises(ValidationError, match="no se puede resolver"):
         plataforma.pruebas.ejecutar_suite(
@@ -194,7 +212,12 @@ def test_una_excepcion_se_autoriza_una_sola_vez_y_solo_para_un_objetivo_registra
             token, ORIGEN_PUBLICO, MOTIVO, confirmed=True
         )
 
-    plataforma.pruebas.registrar_objetivo(token, ORIGEN_PUBLICO, confirmed=True)
+    plataforma.pruebas.registrar_objetivo(
+        token,
+        ORIGEN_PUBLICO,
+        confirmed=True,
+        autorizacion="Laboratorio local: propietario de prueba",
+    )
     autorizada = plataforma.pruebas.autorizar_excepcion_publica(
         token, ORIGEN_PUBLICO, MOTIVO, confirmed=True
     )
@@ -210,7 +233,12 @@ def test_autorizar_una_excepcion_exige_confirmacion(
 ) -> None:
     monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("127.0.0.1"))
     token = _admin(plataforma)
-    plataforma.pruebas.registrar_objetivo(token, ORIGEN_PUBLICO, confirmed=True)
+    plataforma.pruebas.registrar_objetivo(
+        token,
+        ORIGEN_PUBLICO,
+        confirmed=True,
+        autorizacion="Laboratorio local: propietario de prueba",
+    )
 
     with pytest.raises(AuthorizationError, match="confirmación"):
         plataforma.pruebas.autorizar_excepcion_publica(
@@ -224,7 +252,12 @@ def test_un_operador_no_autoriza_excepciones(
     monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("127.0.0.1"))
     plataforma.security.accounts.create("operador-prueba", CLAVE_OPERADOR, roles=["operador"])
     token_admin = _admin(plataforma)
-    plataforma.pruebas.registrar_objetivo(token_admin, ORIGEN_PUBLICO, confirmed=True)
+    plataforma.pruebas.registrar_objetivo(
+        token_admin,
+        ORIGEN_PUBLICO,
+        confirmed=True,
+        autorizacion="Laboratorio local: propietario de prueba",
+    )
     token = plataforma.security.login("operador-prueba", CLAVE_OPERADOR)
     plataforma.security.reauthenticate(token, CLAVE_OPERADOR)
 
@@ -240,7 +273,11 @@ def test_las_excepciones_no_se_modifican_ni_se_borran(
     monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("8.8.8.8"))
     token = _admin(plataforma)
     plataforma.pruebas.registrar_objetivo(
-        token, ORIGEN_PUBLICO, confirmed=True, excepcion_publica=MOTIVO
+        token,
+        ORIGEN_PUBLICO,
+        confirmed=True,
+        autorizacion="Laboratorio local: propietario de prueba",
+        excepcion_publica=MOTIVO,
     )
     base = plataforma.services.fetch(DATABASE)
 
@@ -259,7 +296,12 @@ def test_un_destino_publico_sin_excepcion_no_empieza_la_ejecucion(
     monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("127.0.0.1"))
     token = _admin(plataforma)
     with LaboratorioHttp() as lab:
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         # El nombre cambia a una dirección pública antes de empezar la ejecución.
         monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("8.8.8.8"))
         with pytest.raises(PoliticaDestinoError, match="destino público"):
@@ -288,7 +330,12 @@ def test_una_resolucion_posterior_que_anade_una_direccion_publica_detiene_la_eje
 
         monkeypatch.setattr(plataforma.pruebas, "_resolver", resolver)
         token = _admin(plataforma)
-        plataforma.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         with pytest.raises(CambioDnsError, match="política de destinos"):
             plataforma.pruebas.ejecutar_suite(
                 token,
@@ -314,7 +361,11 @@ def test_con_excepcion_autorizada_la_ejecucion_se_completa(
         monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("127.0.0.1", "8.8.8.8"))
         token = _admin(plataforma)
         plataforma.pruebas.registrar_objetivo(
-            token, lab.origen, confirmed=True, excepcion_publica=MOTIVO
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+            excepcion_publica=MOTIVO,
         )
         ejecucion = plataforma.pruebas.ejecutar_suite(
             token,
@@ -351,7 +402,15 @@ def test_la_cli_rechaza_un_destino_publico_y_explica_la_excepcion(
 ) -> None:
     monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("8.8.8.8"))
 
-    codigo, _, errores = _cli(plataforma, "targets", "add", ORIGEN_PUBLICO, "--confirmar")
+    codigo, _, errores = _cli(
+        plataforma,
+        "targets",
+        "add",
+        ORIGEN_PUBLICO,
+        "--confirmar",
+        "--autorizacion",
+        "Laboratorio local: propietario de prueba",
+    )
 
     assert codigo == 2
     assert "destino público" in errores
@@ -364,13 +423,29 @@ def test_la_cli_registra_con_excepcion_y_la_autoriza_despues(
     monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("8.8.8.8"))
 
     codigo, salida, _ = _cli(
-        plataforma, "targets", "add", ORIGEN_PUBLICO, "--confirmar", "--excepcion-publica", MOTIVO
+        plataforma,
+        "targets",
+        "add",
+        ORIGEN_PUBLICO,
+        "--confirmar",
+        "--autorizacion",
+        "Laboratorio local: propietario de prueba",
+        "--excepcion-publica",
+        MOTIVO,
     )
     assert codigo == 0
     assert "excepción autorizada" in salida
 
     # Un objetivo público sin excepción sigue rechazado aunque otro ya tenga la suya.
-    codigo, _, _ = _cli(plataforma, "targets", "add", "https://otro.ejemplo.test", "--confirmar")
+    codigo, _, _ = _cli(
+        plataforma,
+        "targets",
+        "add",
+        "https://otro.ejemplo.test",
+        "--confirmar",
+        "--autorizacion",
+        "Laboratorio local: propietario de prueba",
+    )
     assert codigo == 2
 
 

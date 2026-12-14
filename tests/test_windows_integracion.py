@@ -21,6 +21,8 @@ LAUNCHER = ROOT / "launcher.ps1"
 WRAPPER_CMD = ROOT / "natxajo.cmd"
 WRAPPER_PS1 = ROOT / "natxajo.ps1"
 INSTALLER = ROOT / "scripts" / "instalar-natxajo.ps1"
+HELPER = ROOT / "scripts" / "entorno-usuario.ps1"
+COMUN = ROOT / "scripts" / "nt-comun.ps1"
 WORKFLOW = ROOT / ".github" / "workflows" / "windows.yml"
 BOM = b"\xef\xbb\xbf"
 
@@ -74,30 +76,46 @@ def test_the_launcher_banner_goes_to_stderr_so_json_output_stays_clean() -> None
 def test_the_installer_uses_the_same_interpreter_candidates_as_the_launcher() -> None:
     lanzador = _texto(LAUNCHER)
     instalador = _texto(INSTALLER)
+    comun = _texto(COMUN)
 
-    for fragmento in ('"-3.11"', '"-3"', 'Exe = "python"', 'Exe = "python3"', "WindowsApps"):
-        assert fragmento in lanzador, fragmento
+    # Un solo criterio de interprete: lanzador e instalador usan Find-PythonReal de nt-comun.ps1 y
+    # ninguno de los dos mantiene una lista de candidatos propia.
+    assert "Find-PythonReal" in lanzador
+    assert "Find-PythonReal" in instalador
+    assert "function Find-PythonReal" in comun
     for fragmento in ("'-3.11'", "'-3'", "Exe = 'python'", "Exe = 'python3'", "WindowsApps"):
-        assert fragmento in instalador, fragmento
+        assert fragmento in comun, fragmento
+    for texto in (lanzador, instalador):
+        assert "Exe = 'py'" not in texto
+        assert 'Exe = "py"' not in texto
 
 
 def test_the_installer_never_removes_user_data() -> None:
-    texto = _texto(INSTALLER)
-
-    for linea in texto.splitlines():
-        if "Remove-Item" in linea:
-            assert "env:" in linea, linea
-    assert "-Recurse" not in texto
-    assert "Remove-Item -LiteralPath" not in texto
+    for ruta in (INSTALLER, HELPER):
+        texto = _texto(ruta)
+        for linea in texto.splitlines():
+            if "Remove-Item" in linea:
+                assert "env:" in linea, f"{ruta.name}: {linea}"
+        assert "-Recurse" not in texto, ruta.name
+        assert "Remove-Item -LiteralPath" not in texto, ruta.name
 
 
 def test_the_installer_only_touches_the_natxajo_home_variable_at_user_scope() -> None:
+    helper = _texto(HELPER)
     texto = _texto(INSTALLER)
 
-    assert "$HomeVariable = 'NATXAJO_HOME'" in texto
-    assert "'User'" in texto
-    assert "SetEnvironmentVariable($HomeVariable, $null, 'User')" in texto
+    # Las escrituras van al registro crudo de HKCU\Environment, nunca a HKLM ni a las API de entorno.
+    assert "$HomeVariable = 'NATXAJO_HOME'" in helper
+    assert "$HomeMarca = 'NATXAJO_HOME_INSTALADOR'" in helper
+    assert "OpenSubKey('Environment'" in helper
+    # El comentario de cabecera nombra estas API para explicar que no se usan: se busca la llamada.
+    assert "SetEnvironmentVariable(" not in helper
+    assert "GetEnvironmentVariable(" not in helper
+    assert "'Machine'" not in helper
+    assert "LocalMachine" not in helper
     assert "'Machine'" not in texto
+    assert "Set-UserHome" in texto
+    assert "Remove-UserHome" in texto
 
 
 def test_uninstall_asks_before_acting_unless_confirmed() -> None:

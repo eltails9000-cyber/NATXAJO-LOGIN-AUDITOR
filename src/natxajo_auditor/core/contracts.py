@@ -65,6 +65,11 @@ HTTP_FORM_PERMISSION = "pruebas:nucleo:formulario:administrar"
 HTTP_RUN_PERMISSION = "pruebas:nucleo:ejecucion:ejecutar"
 HTTP_READ_PERMISSION = "pruebas:nucleo:resultado:leer"
 HTTP_EXPORT_PERMISSION = "pruebas:nucleo:informe:escribir"
+# Motivo de los casos que no se evaluaron porque la página exige verificación humana. El motor
+# lo escribe y la CLI lo lee para no informar éxito: por eso vive aquí y no en pruebas/.
+MOTIVO_DETENCION_POR_DESAFIO = (
+    "verificación humana detectada en el objetivo: la ejecución se detiene sin intentar resolverla"
+)
 # Permisos que un trabajo de pruebas necesita durante toda su ejecución. Su credencial solo los lleva a
 # ellos: no puede ejecutar nada más aunque la cuenta tenga otros permisos.
 PERMISOS_DEL_TRABAJO: frozenset[str] = frozenset({HTTP_RUN_PERMISSION})

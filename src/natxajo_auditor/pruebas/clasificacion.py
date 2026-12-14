@@ -13,6 +13,7 @@ from typing import Final
 from urllib.parse import urlsplit
 
 from natxajo_auditor.pruebas.cliente import Respuesta
+from natxajo_auditor.pruebas.desafios import MOTIVO_DESAFIO, hay_desafio
 from natxajo_auditor.pruebas.modelo import Observado, ReglasRespuesta, Resultado
 
 MAX_MOTIVO: Final = 300
@@ -25,6 +26,9 @@ def clasificar(respuesta: Respuesta, reglas: ReglasRespuesta) -> tuple[Observado
         return Observado.ERROR, respuesta.error
     codigo = respuesta.codigo
     cuerpo = respuesta.cuerpo
+    # Un desafío humano se trata como bloqueo, con cualquier código: no se intenta resolverlo.
+    if hay_desafio(cuerpo):
+        return Observado.BLOQUEADA, MOTIVO_DESAFIO
     if codigo in (423, 429) or _contiene(cuerpo, reglas.bloqueo):
         return Observado.BLOQUEADA, f"el servidor limitó la solicitud (HTTP {codigo})"
     if codigo == 404:

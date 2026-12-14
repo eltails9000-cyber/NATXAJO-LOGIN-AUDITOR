@@ -29,6 +29,14 @@ SCRIPTS_PS: Final = (
     "natxajo.ps1",
     "scripts/nt-comun.ps1",
 )
+# Estos dos sí escriben el PATH (instalar, con autorización) o son la validación en Windows. Solo se
+# comprueban su codificación, sintaxis y análisis; las pruebas de PATH y de directorio no los incluyen.
+SCRIPTS_PS_ADICIONALES: Final = (
+    "scripts/instalar-natxajo.ps1",
+    "scripts/entorno-usuario.ps1",
+    "scripts/validacion-windows.ps1",
+)
+TODOS_LOS_PS: Final = SCRIPTS_PS + SCRIPTS_PS_ADICIONALES
 # Sintaxis que solo existe en PowerShell 7: no puede aparecer en ningún script de la instalación.
 SINTAXIS_SOLO_PS7: Final = (
     r"\?\?",
@@ -63,7 +71,7 @@ def _codigo(ruta: str) -> str:
 # ----- Archivos y codificación -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("ruta", SCRIPTS_PS)
+@pytest.mark.parametrize("ruta", TODOS_LOS_PS)
 def test_el_script_existe_y_tiene_bom_si_contiene_texto_no_ascii(ruta: str) -> None:
     datos = _bytes(ruta)
     assert (RAIZ / ruta).is_file()
@@ -73,11 +81,11 @@ def test_el_script_existe_y_tiene_bom_si_contiene_texto_no_ascii(ruta: str) -> N
 
 
 def test_los_scripts_de_la_raiz_no_contienen_bytes_nulos() -> None:
-    for ruta in SCRIPTS_PS:
+    for ruta in TODOS_LOS_PS:
         assert b"\x00" not in _bytes(ruta), f"{ruta} contiene bytes nulos"
 
 
-@pytest.mark.parametrize("ruta", SCRIPTS_PS)
+@pytest.mark.parametrize("ruta", TODOS_LOS_PS)
 def test_no_hay_sintaxis_exclusiva_de_powershell_7(ruta: str) -> None:
     codigo = _codigo(ruta)
     for patron in SINTAXIS_SOLO_PS7:
@@ -272,8 +280,9 @@ def test_los_lanzadores_usan_el_entorno_y_restauran_la_carpeta(ruta: str) -> Non
 
 def test_launcher_usa_el_entorno_antes_que_el_python_del_sistema() -> None:
     codigo = _codigo("launcher.ps1")
-    # El entorno .venv se comprueba antes de recorrer los candidatos del Python del sistema.
-    assert codigo.index(".venv") < codigo.index("foreach ($candidate in $Candidates)")
+    # El entorno .venv se comprueba antes de buscar el Python del sistema, que se delega en nt-comun.ps1.
+    assert "nt-comun.ps1" in codigo
+    assert codigo.index("Get-PythonDelEntorno") < codigo.index("Find-PythonReal")
     assert "Aviso: no hay entorno .venv" in codigo
     assert "Push-Location -LiteralPath $ProjectRoot" in codigo
     assert "$Codigo = $LASTEXITCODE" in codigo
@@ -507,7 +516,7 @@ def test_main_help_lista_los_grupos_de_la_linea_de_comandos() -> None:
 def test_los_scripts_se_analizan_sin_errores_con_powershell(interprete: str) -> None:
     if shutil.which(interprete) is None:
         pytest.skip(f"{interprete} no está disponible en este sistema")
-    for ruta in SCRIPTS_PS:
+    for ruta in TODOS_LOS_PS:
         comando = (
             "$errores = $null; "
             f"[System.Management.Automation.Language.Parser]::ParseFile('{RAIZ / ruta}', [ref]$null, [ref]$errores) | Out-Null; "

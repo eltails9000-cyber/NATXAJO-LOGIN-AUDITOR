@@ -14,9 +14,22 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Final
 
+from natxajo_auditor.core.secretos import tiene_forma_de_secreto
+
 IDENTIFICADOR: Final = re.compile(r"[a-z][a-z0-9-]{0,39}")
 NOMBRE_CAMPO: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_.\-]{0,63}")
 RUTA: Final = re.compile(r"/[A-Za-z0-9_./-]{0,199}")
+
+
+def ruta_admisible(valor: str) -> bool:
+    """Ruta de la forma /a/b, sin consulta ni fragmento, y sin ningún segmento con forma de secreto.
+
+    Un token en la ruta (por ejemplo /sesion/<valor>) pasa el patrón RUTA, así que la comprobación
+    de forma es la que impide guardarlo en formularios.json o enviarlo como destino de una prueba.
+    """
+    return RUTA.fullmatch(valor) is not None and not tiene_forma_de_secreto(valor)
+
+
 USUARIO_SINTETICO: Final = re.compile(r"(?:prueba|sintetica)-[a-z0-9][a-z0-9-]{0,30}")
 CORREO_SINTETICO: Final = re.compile(
     r"[a-z0-9][a-z0-9._-]{0,40}@(?:example\.(?:com|org|net)|[a-z0-9-]+\.(?:invalid|test))"

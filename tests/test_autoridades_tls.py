@@ -93,7 +93,12 @@ def test_sin_autoridad_propia_el_certificado_autofirmado_no_se_acepta(
     kernel = arrancar()
     with LaboratorioHttp(Escenario(certificado=certificado)) as lab:
         token = _admin(kernel)
-        kernel.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        kernel.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         controles = _tls(kernel, token, lab)
 
     assert controles["tls-verificacion"]["resultado"] == "FAIL"
@@ -113,7 +118,12 @@ def test_con_autoridad_propia_el_certificado_se_verifica_contra_ella(
             [{"origen": lab.origen, "archivo": _copiar(certificado[0], carpeta)}],
         )
         token = _admin(kernel)
-        kernel.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        kernel.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         controles = _tls(kernel, token, lab)
 
     assert controles["tls-verificacion"]["resultado"] == "PASS"
@@ -135,7 +145,12 @@ def test_una_autoridad_que_no_firma_el_certificado_no_se_acepta(
             [{"origen": lab.origen, "archivo": _copiar(otra_autoridad, carpeta)}],
         )
         token = _admin(kernel)
-        kernel.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        kernel.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         controles = _tls(kernel, token, lab)
 
     assert controles["tls-verificacion"]["resultado"] == "FAIL"
@@ -155,7 +170,12 @@ def test_la_autoridad_solo_aplica_a_su_origen(
             [{"origen": "https://127.0.0.1:1", "archivo": _copiar(certificado[0], carpeta)}],
         )
         token = _admin(kernel)
-        kernel.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        kernel.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         controles = _tls(kernel, token, lab)
 
     assert controles["tls-verificacion"]["resultado"] == "FAIL"
@@ -198,7 +218,12 @@ def test_una_configuracion_invalida_impide_la_ejecucion(
             entradas = [{"origen": lab.origen, **entrada} for entrada in entradas_o_version]
             _configurar(carpeta, entradas)
         token = _admin(kernel)
-        kernel.pruebas.registrar_objetivo(token, lab.origen, confirmed=True)
+        kernel.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+        )
         with pytest.raises(ValidationError, match=mensaje):
             kernel.pruebas.ejecutar_procedimiento(
                 token,

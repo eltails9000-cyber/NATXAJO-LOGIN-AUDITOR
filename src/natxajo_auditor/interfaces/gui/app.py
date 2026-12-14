@@ -139,7 +139,8 @@ def _identidad_prerelease() -> dict[str, object]:
 
 
 # Campos admitidos en las acciones de pruebas. Cualquier otro se rechaza (ver reject_unknown).
-_CAMPOS_OBJETIVO: Final = frozenset({"origen", "confirmado"})
+_CAMPOS_OBJETIVO: Final = frozenset({"origen", "autorizacion", "confirmado"})
+_CAMPOS_DESCUBRIMIENTO: Final = frozenset({"url", "confirmado"})
 _CAMPOS_EJECUCION: Final = frozenset(
     {"tipo", "nombre", "objetivo", "formulario", "cuentas", "confirmado"}
 )
@@ -296,6 +297,7 @@ class GuiApp:
             ("POST", "/api/acciones/pruebas/recuperar"): Route(self._recover_test_runs),
             ("POST", "/api/acciones/pruebas/formulario/previsualizar"): Route(self._form_preview),
             ("POST", "/api/acciones/pruebas/formulario/guardar"): Route(self._form_save),
+            ("POST", "/api/acciones/pruebas/formulario/descubrir"): Route(self._form_discover),
         }
 
     def handle(self, request: Request) -> Response:
@@ -771,9 +773,20 @@ class GuiApp:
 
     def _target_register(self, ctx: Context) -> dict[str, object]:
         reject_unknown(ctx.params, _CAMPOS_OBJETIVO)
+        # Sin autorización el servicio rechaza el registro: aquí solo se transporta el texto.
+        autorizacion = text_field(ctx.params, "autorizacion", required=False, maximum=300)
         return self._actions.registrar_objetivo(
             ctx.token(),
             text_field(ctx.params, "origen", maximum=200),
+            autorizacion=autorizacion,
+            confirmed=flag_field(ctx.params, "confirmado"),
+        )
+
+    def _form_discover(self, ctx: Context) -> dict[str, object]:
+        reject_unknown(ctx.params, _CAMPOS_DESCUBRIMIENTO)
+        return self._actions.descubrir_formulario(
+            ctx.token(),
+            text_field(ctx.params, "url", maximum=600),
             confirmed=flag_field(ctx.params, "confirmado"),
         )
 
