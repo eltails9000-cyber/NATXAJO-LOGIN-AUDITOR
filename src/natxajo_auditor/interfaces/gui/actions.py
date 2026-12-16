@@ -20,6 +20,7 @@ from natxajo_auditor.core.contracts import (
     MODULE_EXECUTE_PERMISSION,
     PERMISOS_DEL_TRABAJO,
     PLATFORM_COMPANY,
+    DeclaracionAutorizacion,
 )
 from natxajo_auditor.interfaces.gui.trabajos import (
     FASE_CONFIRMACION,
@@ -92,12 +93,65 @@ class Actions:
     # ----- Pruebas HTTP y formularios -------------------------------------------------------
 
     def registrar_objetivo(
-        self, token: str, origen: str, *, autorizacion: str | None, confirmed: bool
+        self,
+        token: str,
+        origen: str,
+        *,
+        autorizacion: str | None,
+        confirmed: bool,
+        declaracion: DeclaracionAutorizacion | None = None,
     ) -> dict[str, object]:
+        """Acepta una URL completa: el origen se registra y la ruta se devuelve aparte, porque la ruta
+        pertenece al endpoint del procedimiento y no al objetivo."""
         pruebas = self._kernel.pruebas
         pruebas.comprobar_objetivo(token, confirmed=confirmed)
-        return pruebas.registrar_objetivo(
-            token, origen, confirmed=confirmed, autorizacion=autorizacion
+        destino = pruebas.separar_destino(token, origen)
+        resultado = pruebas.registrar_objetivo(
+            token,
+            str(destino["origen"]),
+            confirmed=confirmed,
+            autorizacion=autorizacion,
+            declaracion=declaracion,
+        )
+        return {**resultado, "ruta": destino["ruta"]}
+
+    def declarar_autorizacion(
+        self,
+        token: str,
+        origen: str,
+        declaracion: DeclaracionAutorizacion,
+        *,
+        confirmed: bool,
+    ) -> dict[str, object]:
+        return self._kernel.pruebas.declarar_autorizacion(
+            token, origen, declaracion, confirmed=confirmed
+        )
+
+    def revocar_autorizacion(
+        self, token: str, origen: str, motivo: str, *, confirmed: bool
+    ) -> dict[str, object]:
+        return self._kernel.pruebas.revocar_autorizacion(token, origen, motivo, confirmed=confirmed)
+
+    def iniciar_verificacion(
+        self, token: str, origen: str, metodo: str, *, confirmed: bool
+    ) -> dict[str, object]:
+        return self._kernel.pruebas.iniciar_verificacion(token, origen, metodo, confirmed=confirmed)
+
+    def completar_verificacion(
+        self,
+        token: str,
+        origen: str,
+        desafio_id: str,
+        *,
+        confirmed: bool,
+        contacto_confirmado: bool,
+    ) -> dict[str, object]:
+        return self._kernel.pruebas.completar_verificacion(
+            token,
+            origen,
+            desafio_id,
+            confirmed=confirmed,
+            contacto_confirmado=contacto_confirmado,
         )
 
     def descubrir_formulario(self, token: str, url: str, *, confirmed: bool) -> dict[str, object]:

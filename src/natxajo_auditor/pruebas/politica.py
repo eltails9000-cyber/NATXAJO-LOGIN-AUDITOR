@@ -1,9 +1,9 @@
 """Política de destinos: qué direcciones puede contactar el motor HTTP.
 
-Un objetivo solo se prueba si todas sus direcciones son de laboratorio: bucle local o redes privadas
-(RFC 1918 y ULA). Cualquier dirección pública o de espacio compartido (100.64.0.0/10) exige una
-excepción autorizada y registrada. Las direcciones multicast, reservadas, de enlace local y no
-especificadas no se admiten nunca.
+Las direcciones de laboratorio (bucle local o redes privadas, RFC 1918 y ULA) se admiten sin autorización
+adicional. Cualquier dirección pública o de espacio compartido (100.64.0.0/10) solo se contacta si una
+autorización declarada y verificada la cubre (ver autorizaciones.py). Las direcciones multicast,
+reservadas, de enlace local y no especificadas no se admiten nunca.
 
 La política se evalúa dos veces: al registrar el objetivo y antes de cada ejecución, y otra vez en
 cada petición, sobre las direcciones que el nombre resuelve en ese momento. Así un cambio de DNS no
@@ -48,11 +48,16 @@ def clasificar(direccion: str) -> ClaseDireccion:
     return ClaseDireccion.PUBLICA
 
 
-def evaluar(direcciones: Iterable[str], *, excepcion_publica: bool) -> None:
+def evaluar(
+    direcciones: Iterable[str],
+    *,
+    publicas_verificadas: frozenset[str] = frozenset(),
+) -> None:
     """Acepta las direcciones o lanza PoliticaDestinoError con la razón.
 
-    Sin direcciones no hay destino que probar. Una excepción autorizada solo permite las direcciones
-    públicas: las no admitidas siguen rechazadas.
+    Sin direcciones no hay destino que probar. Las direcciones públicas solo se aceptan si están en
+    `publicas_verificadas`, que recoge la verificación técnica vigente del objetivo. Ninguna dirección
+    no admitida se acepta nunca, esté o no verificada.
     """
     clases = {direccion: clasificar(direccion) for direccion in direcciones}
     if not clases:
@@ -63,10 +68,14 @@ def evaluar(direcciones: Iterable[str], *, excepcion_publica: bool) -> None:
             "dirección no admitida (multicast, reservada, enlace local o no especificada): "
             + ", ".join(no_admitidas)
         )
-    publicas = sorted(d for d, clase in clases.items() if clase is ClaseDireccion.PUBLICA)
-    if publicas and not excepcion_publica:
+    sin_verificar = sorted(
+        d
+        for d, clase in clases.items()
+        if clase is ClaseDireccion.PUBLICA and d not in publicas_verificadas
+    )
+    if sin_verificar:
         raise PoliticaDestinoError(
             "destino público: "
-            + ", ".join(publicas)
-            + ". Solo se admite con una excepción autorizada (targets allow-public o --excepcion-publica)"
+            + ", ".join(sin_verificar)
+            + ". Solo se contacta con una autorización declarada y verificada para esas direcciones"
         )

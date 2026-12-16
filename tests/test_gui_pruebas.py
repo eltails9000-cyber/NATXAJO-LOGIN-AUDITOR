@@ -548,7 +548,6 @@ def test_un_trabajo_sigue_tras_caducar_la_sesion_y_se_recupera_al_volver_a_entra
     [
         "ftp://127.0.0.1:21",
         "http://usuario:clave@127.0.0.1:9",
-        "http://127.0.0.1:9/ruta",
         "http://127.0.0.1:9?x=1",
         "no-es-una-url",
         "",
@@ -557,6 +556,14 @@ def test_un_trabajo_sigue_tras_caducar_la_sesion_y_se_recupera_al_volver_a_entra
 def test_origen_invalido_se_rechaza_al_registrar(admin: ClienteGui, origen: str) -> None:
     respuesta = registrar_objetivo(admin, origen)
     assert (respuesta.estado, respuesta.codigo) == (422, "validacion")
+
+
+def test_una_url_con_ruta_registra_su_origen_y_devuelve_la_ruta_aparte(admin: ClienteGui) -> None:
+    # La ruta pertenece al endpoint, no al objetivo: el origen se registra y la ruta se devuelve aparte.
+    respuesta = registrar_objetivo(admin, "http://127.0.0.1:9/ruta")
+    assert respuesta.estado == 200, respuesta.cuerpo
+    assert respuesta.datos["origen"] == "http://127.0.0.1:9"
+    assert respuesta.datos["ruta"] == "/ruta"
 
 
 @pytest.mark.parametrize(

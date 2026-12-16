@@ -1,7 +1,7 @@
 """Dependencias (P-17): los rangos declarados, el bloqueo y la política de ejecución son coherentes.
 
-Estas pruebas no instalan nada. Comprueban que el bloqueo cumple los rangos del proyecto y que el
-proyecto no tiene dependencias de ejecución.
+Estas pruebas no instalan nada. Comprueban que el bloqueo cumple los rangos del proyecto y que la única
+dependencia de ejecución (dnspython) está declarada con rango y fijada en el bloqueo.
 """
 
 import tomllib
@@ -47,8 +47,15 @@ def _lock_pins() -> dict[str, Version]:
     return pins
 
 
-def test_the_project_has_no_runtime_dependencies() -> None:
-    assert _project_table()["dependencies"] == []
+def test_the_only_runtime_dependency_is_dnspython_and_the_lock_pins_it() -> None:
+    dependencias = _project_table()["dependencies"]
+    assert isinstance(dependencias, list)
+    assert dependencias == ["dnspython>=2.9.2,<3"]
+    requisito = Requirement(str(dependencias[0]))
+    assert canonicalize_name(requisito.name) == "dnspython"
+    pins = _lock_pins()
+    assert "dnspython" in pins, "el bloqueo no fija dnspython"
+    assert requisito.specifier.contains(pins["dnspython"])
 
 
 def test_the_minimum_python_is_311() -> None:
@@ -88,7 +95,11 @@ def test_the_gui_extra_is_optional_and_never_a_runtime_dependency() -> None:
     assert [canonicalize_name(requirement.name) for requirement in _gui_requirements()] == [
         "playwright"
     ]
-    assert _project_table()["dependencies"] == []
+    runtime = {
+        canonicalize_name(Requirement(str(value)).name)
+        for value in _project_table()["dependencies"]
+    }
+    assert "playwright" not in runtime
 
 
 def test_the_gui_extra_is_pinned_to_one_exact_version_in_the_lock() -> None:

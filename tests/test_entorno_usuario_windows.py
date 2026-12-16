@@ -8,12 +8,14 @@ HKCU\\Software\\NATXAJO-Pruebas-<guid>, la pasa a las funciones con -Clave y la 
 función abriera HKCU\\Environment por error, la prueba lo detectaría porque el valor no aparecería en la
 clave desechable.
 
-El script se pasa por la entrada estándar de PowerShell (-Command -), sin archivos .ps1 y sin cambiar la
-directiva de ejecución.
+El script se pasa como argumento codificado (-EncodedCommand), sin archivos .ps1 y sin cambiar la
+directiva de ejecución. No se usa la entrada estándar (-Command -), porque Windows PowerShell 5.1
+descarta en silencio los bloques de varias líneas leídos por ahí y sale con código 0 y sin salida.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import shutil
 import subprocess
@@ -59,16 +61,20 @@ finally {{
 $r | ConvertTo-Json -Compress
 """
     assert PS_DISPONIBLE is not None
+    # -EncodedCommand recibe el guion en base64 de UTF-16LE. Es la forma que PowerShell ejecuta
+    # completa; con la entrada estándar, los bloques de varias líneas se pierden sin ningún error.
+    codificado = base64.b64encode(guion.encode("utf-16-le")).decode("ascii")
     resultado = subprocess.run(
-        [PS_DISPONIBLE, "-NoProfile", "-NonInteractive", "-Command", "-"],
-        input=guion,
+        [PS_DISPONIBLE, "-NoProfile", "-NonInteractive", "-EncodedCommand", codificado],
         capture_output=True,
         text=True,
         timeout=120,
         check=False,
     )
     assert resultado.returncode == 0, resultado.stderr
-    return json.loads(resultado.stdout.strip().splitlines()[-1])
+    salida = resultado.stdout.strip()
+    assert salida, f"PowerShell no devolvió salida. stderr: {resultado.stderr[:500]}"
+    return json.loads(salida.splitlines()[-1])
 
 
 # ----- M3: el PATH se escribe como valor crudo y sin reordenar -------------------------------------

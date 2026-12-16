@@ -7,11 +7,14 @@ Una ejecución se cierra una única vez, y los resultados solo se insertan mient
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Final
 
 from natxajo_auditor.core.exceptions import ValidationError
+from natxajo_auditor.pruebas.autorizaciones import Declaracion, Verificacion
 from natxajo_auditor.pruebas.modelo import ResultadoCaso
+from natxajo_auditor.pruebas.verificacion import Desafio
 from natxajo_auditor.storage.database import Database
 
 _RESULTADO_CAMPOS: Final = (
@@ -42,24 +45,177 @@ class RepositorioPruebas:
         """Las cuentas de la plataforma nunca se usan como cuentas sintéticas de prueba."""
         return bool(self._db.fetchall("SELECT 1 FROM accounts WHERE username = ?", (usuario,)))
 
-    def registrar_excepcion_publica(
-        self,
-        conexion: sqlite3.Connection,
-        origen: str,
-        motivo: str,
-        usuario: str,
-        momento: str,
-    ) -> None:
-        """Excepción para un objetivo con direcciones públicas. Solo se inserta una vez por origen."""
-        conexion.execute(
-            "INSERT INTO http_public_exceptions (origin, reason, authorized_by, authorized_at) "
-            "VALUES (?, ?, ?, ?)",
-            (origen, motivo, usuario, momento),
+    def declaracion_mas_reciente(self, origen: str) -> Declaracion | None:
+        """La declaración más reciente del objetivo. Las anteriores quedan como historial."""
+        filas = self._db.fetchall(
+            "SELECT id, origin, reference, reason, declared_by, declared_at, expires_at, "
+            "evidence_sha256 FROM http_authorizations WHERE origin = ? "
+            "ORDER BY declared_at DESC, rowid DESC LIMIT 1",
+            (origen,),
+        )
+        if not filas:
+            return None
+        (id_, origen_, referencia, motivo, usuario, declarada, expira, evidencia) = filas[0]
+        return Declaracion(
+            id=str(id_),
+            origen=str(origen_),
+            referencia=str(referencia),
+            motivo=str(motivo),
+            declarada_por=str(usuario),
+            declarada_en=str(declarada),
+            expira_en=str(expira),
+            evidencia_sha256=None if evidencia is None else str(evidencia),
         )
 
-    def tiene_excepcion_publica(self, origen: str) -> bool:
+    def revocada(self, autorizacion_id: str) -> bool:
         return bool(
-            self._db.fetchall("SELECT 1 FROM http_public_exceptions WHERE origin = ?", (origen,))
+            self._db.fetchall(
+                "SELECT 1 FROM http_authorization_revocations WHERE authorization_id = ?",
+                (autorizacion_id,),
+            )
+        )
+
+    def verificacion_mas_reciente(self, autorizacion_id: str) -> Verificacion | None:
+        """La verificación más reciente de una declaración. Define las direcciones autorizadas."""
+        filas = self._db.fetchall(
+            "SELECT id, method, addresses, verified_by, verified_at FROM http_verifications "
+            "WHERE authorization_id = ? ORDER BY verified_at DESC, rowid DESC LIMIT 1",
+            (autorizacion_id,),
+        )
+        if not filas:
+            return None
+        (id_, metodo, direcciones, usuario, verificada) = filas[0]
+        return Verificacion(
+            id=str(id_),
+            metodo=str(metodo),
+            direcciones=frozenset(json.loads(str(direcciones))),
+            verificada_por=str(usuario),
+            verificada_en=str(verificada),
+        )
+
+    def insertar_declaracion(
+        self,
+        conexion: sqlite3.Connection,
+        *,
+        id_: str,
+        origen: str,
+        referencia: str,
+        motivo: str,
+        declarada_por: str,
+        declarada_en: str,
+        expira_en: str,
+        evidencia_sha256: str | None,
+    ) -> None:
+        conexion.execute(
+            "INSERT INTO http_authorizations (id, origin, reference, reason, declared_by, "
+            "declared_at, expires_at, evidence_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                id_,
+                origen,
+                referencia,
+                motivo,
+                declarada_por,
+                declarada_en,
+                expira_en,
+                evidencia_sha256,
+            ),
+        )
+
+    def insertar_revocacion(
+        self,
+        conexion: sqlite3.Connection,
+        *,
+        autorizacion_id: str,
+        motivo: str,
+        revocada_por: str,
+        revocada_en: str,
+    ) -> None:
+        conexion.execute(
+            "INSERT INTO http_authorization_revocations (authorization_id, reason, revoked_by, "
+            "revoked_at) VALUES (?, ?, ?, ?)",
+            (autorizacion_id, motivo, revocada_por, revocada_en),
+        )
+
+    def insertar_verificacion(
+        self,
+        conexion: sqlite3.Connection,
+        *,
+        id_: str,
+        autorizacion_id: str,
+        metodo: str,
+        direcciones: frozenset[str],
+        verificada_por: str,
+        verificada_en: str,
+    ) -> None:
+        conexion.execute(
+            "INSERT INTO http_verifications (id, authorization_id, method, addresses, verified_by, "
+            "verified_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                id_,
+                autorizacion_id,
+                metodo,
+                json.dumps(sorted(direcciones)),
+                verificada_por,
+                verificada_en,
+            ),
+        )
+
+    def insertar_desafio(
+        self,
+        conexion: sqlite3.Connection,
+        *,
+        id_: str,
+        autorizacion_id: str,
+        metodo: str,
+        huella_token: str,
+        creado_por: str,
+        creado_en: str,
+        expira_en: str,
+    ) -> None:
+        conexion.execute(
+            "INSERT INTO http_verification_challenges (id, authorization_id, method, token_sha256, "
+            "created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (id_, autorizacion_id, metodo, huella_token, creado_por, creado_en, expira_en),
+        )
+
+    def desafio(self, desafio_id: str) -> Desafio | None:
+        filas = self._db.fetchall(
+            "SELECT id, authorization_id, method, token_sha256, created_by, created_at, expires_at "
+            "FROM http_verification_challenges WHERE id = ?",
+            (desafio_id,),
+        )
+        if not filas:
+            return None
+        (id_, autorizacion, metodo, huella, usuario, creado, expira) = filas[0]
+        return Desafio(
+            id=str(id_),
+            autorizacion_id=str(autorizacion),
+            metodo=str(metodo),
+            huella_token=str(huella),
+            creado_por=str(usuario),
+            creado_en=str(creado),
+            expira_en=str(expira),
+        )
+
+    def desafio_consumido(self, desafio_id: str) -> bool:
+        return bool(
+            self._db.fetchall(
+                "SELECT 1 FROM http_verification_results WHERE challenge_id = ?",
+                (desafio_id,),
+            )
+        )
+
+    def insertar_uso_desafio(
+        self,
+        conexion: sqlite3.Connection,
+        *,
+        verificacion_id: str,
+        desafio_id: str,
+    ) -> None:
+        """Consume un desafío. Si ya estaba consumido, UNIQUE lanza IntegrityError en la misma transacción."""
+        conexion.execute(
+            "INSERT INTO http_verification_results (verification_id, challenge_id) VALUES (?, ?)",
+            (verificacion_id, desafio_id),
         )
 
     def registrar_objetivo(

@@ -245,12 +245,46 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     arbol.hoja(
         ("targets", "allow-public"),
-        "autoriza una excepción para un objetivo ya registrado con direcciones públicas",
+        "declara la autorización de un objetivo ya registrado con direcciones públicas",
         c.objetivos_autorizar_publico,
         [comunes],
         critico=True,
         posicional=("origen",),
         motivo=True,
+    )
+    arbol.hoja(
+        ("targets", "estado"),
+        "muestra la autorización y la verificación técnica de un objetivo",
+        c.objetivos_estado,
+        [comunes],
+        posicional=("origen",),
+    )
+    arbol.hoja(
+        ("targets", "revocar"),
+        "revoca la autorización de un objetivo: las peticiones siguientes se detienen",
+        c.objetivos_revocar,
+        [comunes],
+        critico=True,
+        posicional=("origen",),
+        revocacion=True,
+    )
+    arbol.hoja(
+        ("targets", "verificar", "iniciar"),
+        "crea un desafío de verificación técnica; no contacta el objetivo",
+        c.objetivos_verificar_iniciar,
+        [comunes],
+        critico=True,
+        posicional=("origen",),
+        metodo_verificacion=True,
+    )
+    arbol.hoja(
+        ("targets", "verificar", "completar"),
+        "comprueba el desafío; con http_token contacta el objetivo y exige --contacto-confirmado",
+        c.objetivos_verificar_completar,
+        [comunes],
+        critico=True,
+        posicional=("origen",),
+        desafio=True,
     )
     arbol.hoja(
         ("accounts", "list"),
@@ -417,6 +451,9 @@ class _Arbol:
         motivo: bool = False,
         url: bool = False,
         autorizacion: bool = False,
+        revocacion: bool = False,
+        metodo_verificacion: bool = False,
+        desafio: bool = False,
     ) -> None:
         parser = self._nivel(ruta[:-1]).add_parser(ruta[-1], help=ayuda, parents=padres)
         for nombre in posicional:
@@ -446,13 +483,62 @@ class _Arbol:
                 "--excepcion-publica",
                 default=None,
                 metavar="MOTIVO",
-                help="autoriza direcciones públicas para este objetivo (10 a 300 caracteres)",
+                help="declara la autorización para direcciones públicas (10 a 300 caracteres)",
+            )
+        if excepcion or motivo:
+            parser.add_argument(
+                "--referencia",
+                required=motivo,
+                default=None,
+                metavar="TEXTO",
+                help="referencia de la autorización: ticket, contrato o expediente (3 a 120 caracteres)",
+            )
+            parser.add_argument(
+                "--dias",
+                type=int,
+                default=None,
+                metavar="N",
+                help="vigencia de la autorización en días (1 a 90; por defecto, la configuración)",
+            )
+            parser.add_argument(
+                "--evidencia",
+                default=None,
+                metavar="SHA256",
+                help="huella SHA-256 del documento de autorización, si existe",
             )
         if motivo:
             parser.add_argument(
                 "--motivo",
                 required=True,
-                help="motivo de la excepción autorizada (10 a 300 caracteres)",
+                help="motivo de la autorización (10 a 300 caracteres)",
+            )
+        if revocacion:
+            parser.add_argument(
+                "--motivo",
+                required=True,
+                help="motivo de la revocación (10 a 300 caracteres)",
+            )
+        if metodo_verificacion:
+            parser.add_argument(
+                "--metodo",
+                required=True,
+                choices=("dns_txt", "http_token"),
+                help=(
+                    "dns_txt: registro TXT en el DNS del nombre; http_token: el token por HTTPS "
+                    "en /.well-known/natxajo-verificacion.txt"
+                ),
+            )
+        if desafio:
+            parser.add_argument(
+                "--desafio",
+                required=True,
+                metavar="ID",
+                help="identificador del desafío que devolvió «targets verificar iniciar»",
+            )
+            parser.add_argument(
+                "--contacto-confirmado",
+                action="store_true",
+                help="confirma el contacto con el objetivo (obligatorio con http_token)",
             )
         if formato:
             parser.add_argument(

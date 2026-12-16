@@ -2,8 +2,16 @@
 
 ## Ejecución
 
-El proyecto no tiene dependencias de ejecución. Usa solo la biblioteca estándar de Python 3.11 o
-posterior (`requires-python = ">=3.11"`).
+El proyecto tiene una única dependencia de ejecución: `dnspython`. La usa solo la verificación DNS TXT de
+los objetivos (`src/natxajo_auditor/pruebas/verificacion.py`). El resto usa solo la biblioteca estándar de
+Python 3.11 o posterior (`requires-python = ">=3.11"`).
+
+Sin `dnspython` instalado, la verificación DNS falla con un mensaje que lo indica. La verificación HTTP y el
+resto de la aplicación no lo necesitan: el módulo se importa de forma diferida.
+
+| Paquete | Rango declarado | Versión fijada | Comprobación |
+|---|---|---|---|
+| dnspython | `>=2.9.2,<3` | 2.9.2 | Según la página del índice PyPI (consulta de lectura del 2026-12-13), publicada el 2026-11-03. No se ha instalado ni ejecutado en el entorno de desarrollo: no había acceso al índice. |
 
 ## Desarrollo: rangos declarados
 
@@ -14,17 +22,22 @@ Los rangos están en `pyproject.toml`, en `[project.optional-dependencies]`, en 
 | pytest | `>=9.1,<10` | 9.1.1 |
 | ruff | `>=0.16,<0.17` | 0.16.9 |
 | mypy | `>=2.3,<3` | 2.3.1 |
+| pyyaml | `>=6.0.3,<7` | 6.0.3 |
 
 Criterio: el rango incluye solo versiones que se han ejecutado en este repositorio. Los límites
 inferiores anteriores (pytest 8.0, ruff 0.6 y mypy 1.11) se retiraron porque no se han probado. Un
 rango se amplía así: se ejecuta la suite con la nueva versión, se actualiza `requirements-dev.lock`
 y se comprueba `tests/test_dependencias.py`.
 
+`pyyaml` lo importa `tests/test_windows_integracion.py` para leer el workflow de Windows. No es una
+dependencia de ejecución. No se ha comprobado su instalación desde el índice ni su compatibilidad
+con Windows ni con Python 3.11 en este entorno.
+
 ## Bloqueo: `requirements-dev.lock`
 
-El fichero fija la versión exacta de las herramientas y de sus dependencias: quince paquetes de
-Python más `ruff`, que es un binario sin dependencias. Doce son de `dev` y tres son del extra
-opcional `pruebas-gui` (`playwright`, `greenlet` y `pyee`). Se calculó desde los metadatos
+El fichero fija la versión exacta de las herramientas y de sus dependencias: diecisiete paquetes de
+Python más `ruff`, que es un binario sin dependencias. Trece son de `dev`, tres son del extra
+opcional `pruebas-gui` (`playwright`, `greenlet` y `pyee`) y uno, `dnspython`, es de ejecución. Se calculó desde los metadatos
 instalados, con los marcadores evaluados para Python 3.11 en Linux y en Windows. `colorama` solo se
 instala en Windows.
 
@@ -42,7 +55,7 @@ generarlo con acceso al índice de paquetes (`pip-compile --generate-hashes` o `
 de desarrollo no tenía acceso al índice, así que no se pudo generar.
 
 `tests/test_dependencias.py` comprueba que el bloqueo fija cada herramienta dentro de su rango, que
-cada entrada es una versión exacta, que el proyecto no declara dependencias de ejecución y que el
+cada entrada es una versión exacta, que `dnspython` es la única dependencia de ejecución, declarada con rango y fijada en el bloqueo, y que el
 extra `pruebas-gui` está fijado en el bloqueo con sus dependencias.
 
 ## Pruebas GUI (opcional)
@@ -131,6 +144,9 @@ Estado de la última sesión de verificación. Un estado `NOT TESTED` significa 
 | Arranque del núcleo y parada | Python 3.11.18, solo biblioteca estándar (script de comprobación, no pytest) | PASS. Un consumidor registrado después del arranque se rechaza. |
 | `ruff check`, `ruff format --check` | ruff 0.16.9 | PASS |
 | `mypy --strict src` | mypy 2.3.1, `python_version = "3.11"` | PASS |
+| Suite completa tras la fase 2 de autorizaciones | Python 3.13.18, Linux | PASS: 1966 pasadas, 16 omitidas (solo Windows o PowerShell), 0 fallidas. |
+| Verificación HTTP y DNS de objetivos (`tests/test_verificacion_autorizaciones.py`) | Python 3.13.18, Linux | PASS, 35 pruebas. El HTTP usa el laboratorio HTTPS local; el DNS usa un resolutor TXT inyectado. Ningún host público se contacta. |
+| Verificación DNS con `dnspython` real | Linux, dnspython 2.9.2 | NOT TESTED. No está instalado y no hay acceso al índice. |
 
 Las cifras de versiones anteriores de este documento (302 casos y 61 archivos) no corresponden al
 estado actual del repositorio. Una fila anterior de Python 3.11 usaba paquetes del entorno 3.13, así

@@ -48,7 +48,10 @@ def normalizar_origen(texto: str) -> Origen:
     if "@" in partes.netloc or partes.username is not None or partes.password is not None:
         raise ValidationError("el origen no admite usuario ni contraseña en la URL")
     if partes.path not in ("", "/") or partes.query or partes.fragment:
-        raise ValidationError("el origen no admite ruta, consulta ni fragmento")
+        raise ValidationError(
+            "el origen solo admite esquema, host y puerto, por ejemplo https://example.com:8443; "
+            "no admite ruta, consulta ni fragmento. La ruta se indica aparte, en el endpoint"
+        )
     host = (partes.hostname or "").lower()
     if not host or not (_HOST.fullmatch(host) or _HOST_IPV6.fullmatch(host)):
         raise ValidationError("el host del origen no es válido")

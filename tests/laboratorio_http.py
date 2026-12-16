@@ -92,6 +92,10 @@ class Escenario:
     # Si es True, la página de acceso fija una cookie de preferencias con un valor secreto: el
     # descubrimiento debe describir sus atributos y nunca mostrar ese valor.
     cookie_en_login: bool = False
+    # Cuerpo de /.well-known/natxajo-verificacion.txt. None: la ruta responde 404.
+    verificacion: str | None = None
+    # Si es True, la ruta de verificación redirige en vez de responder directamente.
+    redirige_verificacion: bool = False
 
 
 class LaboratorioHttp:
@@ -187,6 +191,8 @@ class LaboratorioHttp:
             _enviar(manejador, 200, "Eco disponible.")
         elif metodo == "POST" and ruta == "/eco":
             self._eco(manejador)
+        elif metodo == "GET" and ruta == "/.well-known/natxajo-verificacion.txt":
+            self._verificacion(manejador)
         else:
             _enviar(manejador, 404, "Página no encontrada.")
 
@@ -355,6 +361,19 @@ class LaboratorioHttp:
         _enviar(manejador, 200, crudo, [("Content-Type", "text/plain; charset=utf-8")])
 
     # ----- Estado ---------------------------------------------------------------------------
+
+    def _verificacion(self, manejador: BaseHTTPRequestHandler) -> None:
+        if self.escenario.redirige_verificacion:
+            _enviar(manejador, 302, "", [("Location", "/inicio")])
+        elif self.escenario.verificacion is None:
+            _enviar(manejador, 404, "Página no encontrada.")
+        else:
+            _enviar(
+                manejador,
+                200,
+                self.escenario.verificacion,
+                [("Content-Type", "text/plain; charset=utf-8")],
+            )
 
     def _csrf_aceptable(self, campos: Mapping[str, str]) -> bool:
         token = campos.get("csrf_token")

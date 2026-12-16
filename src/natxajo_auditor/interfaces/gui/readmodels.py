@@ -408,6 +408,7 @@ class ReadModels:
             "formularios": pruebas.formularios(token),
             "cuentas": pruebas.cuentas(token),
             "objetivos": pruebas.objetivos(token),
+            "autorizaciones": pruebas.estados_autorizacion(token),
             "historial": pruebas.historial(token, PRUEBAS_HISTORIAL),
             "catalogo": pruebas.catalogo(token),
         }
