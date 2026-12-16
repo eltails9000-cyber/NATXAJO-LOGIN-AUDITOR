@@ -20,7 +20,7 @@ import ssl
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Final
 
@@ -31,6 +31,7 @@ from natxajo_auditor.core.contracts import (
     HTTP_RUN_PERMISSION,
     HTTP_TARGET_PERMISSION,
     PLATFORM_COMPANY,
+    DeclaracionAutorizacion,
     OperationGate,
 )
 from natxajo_auditor.core.credenciales import Autoridad, CredencialTrabajo
@@ -39,6 +40,16 @@ from natxajo_auditor.core.secretos import tiene_forma_de_secreto
 from natxajo_auditor.core.utilities import Clock, atomic_write_bytes, sha256_bytes, to_iso
 from natxajo_auditor.pruebas import editor
 from natxajo_auditor.pruebas.autoridades import cargar_autoridades, contexto_para
+from natxajo_auditor.pruebas.autorizaciones import (
+    CADUCIDAD_POR_DEFECTO_DIAS,
+    ESTADO_VIGENTE,
+    EstadoAutorizacion,
+    direcciones_publicas,
+    evaluar_estado,
+    validar_caducidad,
+    validar_evidencia,
+    validar_referencia,
+)
 from natxajo_auditor.pruebas.cliente import (
     CambioDnsError,
     ClienteHttp,
@@ -78,9 +89,26 @@ from natxajo_auditor.pruebas.modelo import (
 )
 from natxajo_auditor.pruebas.motor import Contexto, Presupuesto, ejecutar_casos
 from natxajo_auditor.pruebas.objetivos import Origen, esta_permitido, normalizar_origen
-from natxajo_auditor.pruebas.politica import evaluar
+from natxajo_auditor.pruebas.politica import PoliticaDestinoError, evaluar
 from natxajo_auditor.pruebas.procedimientos import PROCEDIMIENTOS
 from natxajo_auditor.pruebas.repositorio import RepositorioPruebas
+from natxajo_auditor.pruebas.verificacion import (
+    CADUCIDAD_DESAFIO,
+    METODO_DNS,
+    METODO_HTTP,
+    RUTA_VERIFICACION,
+    ConsultaTxt,
+    Desafio,
+    VerificacionFallida,
+    coincide_cuerpo,
+    coincide_txt,
+    consultar_txt_del_sistema,
+    huella,
+    instrucciones,
+    nombre_dns,
+    nuevo_token,
+    validar_metodo,
+)
 from natxajo_auditor.storage.audit import AuditLog
 from natxajo_auditor.storage.database import Database
 
@@ -228,6 +256,11 @@ def _resultado_no_registrado(caso: Caso, motivo: str) -> ResultadoCaso:
     )
 
 
+# Estados en los que se puede crear o completar una verificación: la declaración existe, no está
+# revocada ni caducada. Una verificación nueva sobre una declaración vigente renueva las direcciones.
+_ESTADOS_VERIFICABLES: Final = frozenset({"sin_verificacion", ESTADO_VIGENTE})
+
+
 class PruebasService:
     def __init__(
         self,
@@ -242,6 +275,8 @@ class PruebasService:
         entorno: Mapping[str, str] | None = None,
         resolver: Resolver = resolver_del_sistema,
         contexto_tls: ssl.SSLContext | None = None,
+        caducidad_por_defecto: Callable[[], int] | None = None,
+        consultar_txt: ConsultaTxt | None = None,
     ) -> None:
         self._db = database
         self._audit = audit
@@ -256,6 +291,11 @@ class PruebasService:
         # `contexto_tls` solo lo usan las pruebas, para confiar en una autoridad de laboratorio.
         self._resolver = resolver
         self._contexto_tls = contexto_tls
+        self._caducidad_por_defecto: Callable[[], int] = caducidad_por_defecto or (
+            lambda: CADUCIDAD_POR_DEFECTO_DIAS
+        )
+        # Consulta TXT del DNS. Las pruebas la sustituyen: no se consulta DNS real en ellas.
+        self._consultar_txt: ConsultaTxt = consultar_txt or consultar_txt_del_sistema
         self._cerrojo = threading.Lock()
         # Ejecuciones vivas en este proceso. La recuperación no las toca.
 
@@ -268,82 +308,435 @@ class PruebasService:
         *,
         confirmed: bool,
         autorizacion: str | None = None,
-        excepcion_publica: str | None = None,
+        declaracion: DeclaracionAutorizacion | None = None,
     ) -> dict[str, object]:
-        """Registra un origen como objetivo. Exige la autorización de su propietario y, si el destino
-        tiene direcciones públicas, una excepción con motivo. La autorización queda en la auditoría."""
+        """Registra un origen como objetivo. Exige la autorización de su propietario. Si el nombre resuelve
+        a direcciones públicas, exige además una declaración de autorización con referencia y motivo. La
+        verificación técnica no se hace aquí: cada ejecución la exige (ver `verificar_autorizacion`)."""
 
         def operacion() -> dict[str, object]:
             usuario = self._gate.username_for(token)
             origen_normalizado = normalizar_origen(origen)
             normalizado = origen_normalizado.texto
             texto_autorizacion = _autorizacion(autorizacion)
-            motivo = None if excepcion_publica is None else _motivo_excepcion(excepcion_publica)
+            datos = None if declaracion is None else self._validar_declaracion(declaracion)
             direcciones = self._resolver_objetivo(origen_normalizado)
             if direcciones is not None:
-                # Si el nombre no resuelve todavía, el registro se acepta: la política se aplica antes de
-                # cada ejecución, cuando la resolución es la que de verdad se usa.
-                evaluar(direcciones, excepcion_publica=motivo is not None)
-            momento = to_iso(self._clock())
+                publicas = direcciones_publicas(direcciones)
+                if publicas and datos is None:
+                    raise PoliticaDestinoError(
+                        "destino público: "
+                        + ", ".join(sorted(publicas))
+                        + ". Declare la autorización del objetivo: referencia y motivo"
+                    )
+                # En el registro solo se comprueba que las direcciones son admisibles. Las públicas se
+                # verifican en cada ejecución, cuando la resolución es la que de verdad se usa.
+                evaluar(direcciones, publicas_verificadas=publicas)
+            ahora = self._clock()
             with self._db.transaction() as conexion:
-                self._repo.registrar_objetivo(conexion, normalizado, usuario, momento)
+                self._repo.registrar_objetivo(conexion, normalizado, usuario, to_iso(ahora))
                 self._audit.record(
                     "pruebas.objetivo_registrado",
                     {"origen": normalizado, "autorizacion": texto_autorizacion},
                     conexion,
                     actor=usuario,
                 )
-                if motivo is not None:
-                    self._repo.registrar_excepcion_publica(
-                        conexion, normalizado, motivo, usuario, momento
-                    )
-                    self._audit.record(
-                        "pruebas.excepcion_publica_autorizada",
-                        {"origen": normalizado, "motivo": motivo},
-                        conexion,
-                        actor=usuario,
-                    )
+                if datos is not None:
+                    self._declarar(conexion, normalizado, datos, usuario, ahora)
             return {
                 "origen": normalizado,
-                "registrado_en": momento,
+                "registrado_en": to_iso(ahora),
                 "registrado_por": usuario,
-                "excepcion_publica": motivo is not None,
+                "autorizacion_declarada": datos is not None,
             }
 
         return self._gate.run(token, HTTP_TARGET_PERMISSION, operacion, confirmed=confirmed)
 
-    def autorizar_excepcion_publica(
-        self, token: str, origen: str, motivo: str, *, confirmed: bool
+    def declarar_autorizacion(
+        self,
+        token: str,
+        origen: str,
+        declaracion: DeclaracionAutorizacion,
+        *,
+        confirmed: bool,
     ) -> dict[str, object]:
-        """Autoriza una excepción para un objetivo ya registrado que apunta a direcciones públicas."""
+        """Declara una autorización para un objetivo ya registrado. Cada declaración nueva necesita su propia
+        verificación técnica: la anterior no se traslada, aunque siga vigente en el tiempo."""
 
         def operacion() -> dict[str, object]:
             usuario = self._gate.username_for(token)
             normalizado = normalizar_origen(origen).texto
             if normalizado not in self._repo.objetivos_registrados():
                 raise ValidationError("el objetivo no está registrado")
-            if self._repo.tiene_excepcion_publica(normalizado):
-                raise ValidationError("el objetivo ya tiene una excepción autorizada")
-            texto = _motivo_excepcion(motivo)
-            momento = to_iso(self._clock())
+            datos = self._validar_declaracion(declaracion)
             with self._db.transaction() as conexion:
-                self._repo.registrar_excepcion_publica(
-                    conexion, normalizado, texto, usuario, momento
+                registro = self._declarar(conexion, normalizado, datos, usuario, self._clock())
+            return registro
+
+        return self._gate.run(token, HTTP_TARGET_PERMISSION, operacion, confirmed=confirmed)
+
+    def revocar_autorizacion(
+        self,
+        token: str,
+        origen: str,
+        motivo: str,
+        *,
+        confirmed: bool,
+    ) -> dict[str, object]:
+        """Revoca la declaración vigente del objetivo. La política se comprueba en cada petición, así que las
+        siguientes peticiones de una ejecución en curso se detienen. Una declaración nueva necesita verificación."""
+
+        def operacion() -> dict[str, object]:
+            usuario = self._gate.username_for(token)
+            normalizado = normalizar_origen(origen).texto
+            if normalizado not in self._repo.objetivos_registrados():
+                raise ValidationError("el objetivo no está registrado")
+            texto = _motivo_autorizacion(motivo)
+            declaracion = self._repo.declaracion_mas_reciente(normalizado)
+            if declaracion is None:
+                raise ValidationError("el objetivo no tiene autorización que revocar")
+            if self._repo.revocada(declaracion.id):
+                raise ValidationError("la autorización ya está revocada")
+            ahora = to_iso(self._clock())
+            with self._db.transaction() as conexion:
+                self._repo.insertar_revocacion(
+                    conexion,
+                    autorizacion_id=declaracion.id,
+                    motivo=texto,
+                    revocada_por=usuario,
+                    revocada_en=ahora,
                 )
                 self._audit.record(
-                    "pruebas.excepcion_publica_autorizada",
-                    {"origen": normalizado, "motivo": texto},
+                    "pruebas.autorizacion_revocada",
+                    {"origen": normalizado, "autorizacion_id": declaracion.id, "motivo": texto},
                     conexion,
                     actor=usuario,
                 )
             return {
                 "origen": normalizado,
-                "motivo": texto,
-                "autorizado_por": usuario,
-                "autorizado_en": momento,
+                "autorizacion_id": declaracion.id,
+                "revocada_por": usuario,
+                "revocada_en": ahora,
             }
 
         return self._gate.run(token, HTTP_TARGET_PERMISSION, operacion, confirmed=confirmed)
+
+    def estado_autorizacion(self, token: str, origen: str) -> dict[str, object]:
+        """Estado actual de la autorización de un objetivo: declaración, revocación y verificación."""
+
+        def operacion() -> dict[str, object]:
+            normalizado = normalizar_origen(origen).texto
+            if normalizado not in self._repo.objetivos_registrados():
+                raise ValidationError("el objetivo no está registrado")
+            return _describir_estado(normalizado, self._estado_autorizacion_de(normalizado))
+
+        return self._gate.run(token, HTTP_READ_PERMISSION, operacion)
+
+    def estados_autorizacion(self, token: str) -> list[dict[str, object]]:
+        """Estado de la autorización de cada objetivo registrado, para la vista de objetivos."""
+
+        def operacion() -> list[dict[str, object]]:
+            return [
+                _describir_estado(origen, self._estado_autorizacion_de(origen))
+                for origen in sorted(self._repo.objetivos_registrados())
+            ]
+
+        return self._gate.run(token, HTTP_READ_PERMISSION, operacion)
+
+    def separar_destino(self, token: str, texto: str) -> dict[str, object]:
+        """Separa una URL completa en el origen que se registra y en la ruta, que se indica aparte.
+        Solo analiza el texto: no resuelve ni contacta nada."""
+
+        def operacion() -> dict[str, object]:
+            origen, ruta = separar_url(texto)
+            return {"origen": origen.texto, "ruta": ruta}
+
+        return self._gate.run(token, HTTP_READ_PERMISSION, operacion)
+
+    def iniciar_verificacion(
+        self,
+        token: str,
+        origen: str,
+        metodo: str,
+        *,
+        confirmed: bool,
+    ) -> dict[str, object]:
+        """Crea un desafío para la declaración vigente y devuelve sus instrucciones. No contacta el objetivo.
+        El token se devuelve solo en esta respuesta: el sistema guarda su huella. Caduca en 24 horas."""
+
+        def operacion() -> dict[str, object]:
+            usuario = self._gate.username_for(token)
+            origen_normalizado = normalizar_origen(origen)
+            normalizado = origen_normalizado.texto
+            if normalizado not in self._repo.objetivos_registrados():
+                raise ValidationError("el objetivo no está registrado")
+            validar_metodo(metodo, origen_normalizado)
+            estado = self._estado_autorizacion_de(normalizado)
+            declaracion = estado.declaracion
+            if declaracion is None or estado.estado not in _ESTADOS_VERIFICABLES:
+                raise ValidationError("no se puede verificar: " + estado.motivo)
+            secreto = nuevo_token()
+            ahora = self._clock()
+            desafio_id = str(uuid.uuid4())
+            expira = to_iso(ahora + CADUCIDAD_DESAFIO)
+            with self._db.transaction() as conexion:
+                self._repo.insertar_desafio(
+                    conexion,
+                    id_=desafio_id,
+                    autorizacion_id=declaracion.id,
+                    metodo=metodo,
+                    huella_token=huella(secreto),
+                    creado_por=usuario,
+                    creado_en=to_iso(ahora),
+                    expira_en=expira,
+                )
+                self._audit.record(
+                    "pruebas.verificacion_iniciada",
+                    {
+                        "origen": normalizado,
+                        "desafio_id": desafio_id,
+                        "metodo": metodo,
+                        "expira_en": expira,
+                    },
+                    conexion,
+                    actor=usuario,
+                )
+            return {
+                "origen": normalizado,
+                "desafio_id": desafio_id,
+                "metodo": metodo,
+                "expira_en": expira,
+                "instrucciones": instrucciones(metodo, origen_normalizado, secreto),
+            }
+
+        return self._gate.run(token, HTTP_TARGET_PERMISSION, operacion, confirmed=confirmed)
+
+    def completar_verificacion(
+        self,
+        token: str,
+        origen: str,
+        desafio_id: str,
+        *,
+        confirmed: bool,
+        contacto_confirmado: bool = False,
+    ) -> dict[str, object]:
+        """Comprueba el desafío y, si se cumple, registra la verificación. Un desafío se consume con su primera
+        verificación correcta. Un intento fallido queda auditado y no lo consume. La verificación por HTTP
+        contacta el objetivo: sin `contacto_confirmado` no se abre ninguna conexión."""
+
+        def operacion() -> dict[str, object]:
+            usuario = self._gate.username_for(token)
+            origen_normalizado = normalizar_origen(origen)
+            normalizado = origen_normalizado.texto
+            if normalizado not in self._repo.objetivos_registrados():
+                raise ValidationError("el objetivo no está registrado")
+            desafio = self._repo.desafio(desafio_id)
+            if desafio is None:
+                raise ValidationError("el desafío de verificación no existe")
+            if desafio.expira_en <= to_iso(self._clock()):
+                raise ValidationError(
+                    "el desafío de verificación caducó: inicie una verificación nueva"
+                )
+            if self._repo.desafio_consumido(desafio.id):
+                raise ValidationError("el desafío de verificación ya se usó")
+            estado = self._estado_autorizacion_de(normalizado)
+            declaracion = estado.declaracion
+            if declaracion is None or estado.estado not in _ESTADOS_VERIFICABLES:
+                raise ValidationError("no se puede verificar: " + estado.motivo)
+            if declaracion.id != desafio.autorizacion_id:
+                raise ValidationError(
+                    "el desafío no corresponde a la declaración vigente: inicie una verificación nueva"
+                )
+            if desafio.metodo == METODO_HTTP and not contacto_confirmado:
+                raise ValidationError(
+                    "la verificación por HTTP contacta el objetivo: confirme el contacto para continuar"
+                )
+            try:
+                if desafio.metodo == METODO_DNS:
+                    direcciones = self._comprobar_dns(origen_normalizado, desafio)
+                else:
+                    direcciones = self._comprobar_http(origen_normalizado, desafio)
+            except VerificacionFallida as exc:
+                self._registrar_fallo_verificacion(normalizado, desafio, usuario, str(exc))
+                raise
+            verificacion_id = str(uuid.uuid4())
+            ahora = to_iso(self._clock())
+            try:
+                with self._db.transaction() as conexion:
+                    self._repo.insertar_verificacion(
+                        conexion,
+                        id_=verificacion_id,
+                        autorizacion_id=declaracion.id,
+                        metodo=desafio.metodo,
+                        direcciones=direcciones,
+                        verificada_por=usuario,
+                        verificada_en=ahora,
+                    )
+                    self._repo.insertar_uso_desafio(
+                        conexion, verificacion_id=verificacion_id, desafio_id=desafio.id
+                    )
+                    self._audit.record(
+                        "pruebas.autorizacion_verificada",
+                        {
+                            "origen": normalizado,
+                            "autorizacion_id": declaracion.id,
+                            "desafio_id": desafio.id,
+                            "metodo": desafio.metodo,
+                            "direcciones": ",".join(sorted(direcciones)),
+                        },
+                        conexion,
+                        actor=usuario,
+                    )
+            except sqlite3.IntegrityError as exc:
+                # Otra petición consumió el mismo desafío entre la comprobación y la escritura.
+                raise ValidationError("el desafío de verificación ya se usó") from exc
+            return {
+                "origen": normalizado,
+                "autorizacion_id": declaracion.id,
+                "desafio_id": desafio.id,
+                "metodo": desafio.metodo,
+                "direcciones": sorted(direcciones),
+                "verificada_por": usuario,
+                "verificada_en": ahora,
+            }
+
+        return self._gate.run(token, HTTP_TARGET_PERMISSION, operacion, confirmed=confirmed)
+
+    def _direcciones_verificables(self, origen: Origen) -> frozenset[str]:
+        """Direcciones admisibles del nombre en este momento. La política de destinos (sin excepciones) se aplica
+        aquí: una dirección no admisible detiene la verificación antes de cualquier contacto."""
+        try:
+            direcciones = self._resolver(origen.host, origen.puerto)
+        except OSError:
+            raise VerificacionFallida("el objetivo no resuelve en este momento") from None
+        # Las direcciones públicas se aceptan solo porque el contacto ya está confirmado. Sin verificación
+        # previa, ninguna ejecución las usa: la verificación queda registrada aparte.
+        evaluar(direcciones, publicas_verificadas=direcciones_publicas(direcciones))
+        return direcciones
+
+    def _comprobar_dns(self, origen: Origen, desafio: Desafio) -> frozenset[str]:
+        """Control del nombre: consulta TXT al DNS. No contacta el objetivo."""
+        direcciones = self._direcciones_verificables(origen)
+        if not coincide_txt(self._consultar_txt(nombre_dns(origen.host)), desafio.huella_token):
+            raise VerificacionFallida("no se encontró el registro TXT de verificación en el DNS")
+        return direcciones
+
+    def _comprobar_http(self, origen: Origen, desafio: Desafio) -> frozenset[str]:
+        """Control del objetivo: cada dirección admisible del nombre sirve el token por HTTPS. Sin redirecciones."""
+        direcciones = self._direcciones_verificables(origen)
+        limites = cargar_limites(self._config_dir)
+        autoridad = contexto_para(origen.texto, cargar_autoridades(self._config_dir))
+        contexto = autoridad if autoridad is not None else self._contexto_tls
+        for direccion in sorted(direcciones):
+            # Cada dirección se contacta fijada a sí misma: el cliente no puede elegir otra.
+            cliente = ClienteHttp(
+                origen, limites.timeout_s, resolver=_fijada(direccion), contexto_tls=contexto
+            )
+            cliente.fijar_direcciones()
+            respuesta = cliente.enviar("GET", RUTA_VERIFICACION, None, Sesion())
+            if respuesta.error is not None:
+                raise VerificacionFallida(
+                    f"el objetivo no respondió en {direccion}: {respuesta.error}"
+                )
+            if 300 <= respuesta.codigo < 400:
+                raise VerificacionFallida(
+                    "la ruta de verificación redirige: debe responder directamente, sin redirección"
+                )
+            if respuesta.codigo != 200:
+                raise VerificacionFallida(
+                    f"la ruta de verificación respondió {respuesta.codigo}, no 200"
+                )
+            if not coincide_cuerpo(respuesta.cuerpo, desafio.huella_token):
+                raise VerificacionFallida(
+                    "el contenido de la ruta de verificación no coincide con el desafío"
+                )
+        # Si el nombre cambió de dirección durante la comprobación, lo comprobado ya no describe el objetivo.
+        try:
+            actuales = self._resolver(origen.host, origen.puerto)
+        except OSError:
+            raise VerificacionFallida(
+                "el objetivo dejó de resolver durante la verificación"
+            ) from None
+        if actuales != direcciones:
+            raise VerificacionFallida(
+                "el nombre cambió de dirección durante la verificación: repita la verificación"
+            )
+        return direcciones
+
+    def _registrar_fallo_verificacion(
+        self, origen: str, desafio: Desafio, usuario: str, motivo: str
+    ) -> None:
+        with self._db.transaction() as conexion:
+            self._audit.record(
+                "pruebas.verificacion_fallida",
+                {
+                    "origen": origen,
+                    "desafio_id": desafio.id,
+                    "metodo": desafio.metodo,
+                    "motivo": motivo,
+                },
+                conexion,
+                actor=usuario,
+            )
+
+    def _validar_declaracion(self, declaracion: DeclaracionAutorizacion) -> _DatosDeclaracion:
+        return _DatosDeclaracion(
+            referencia=validar_referencia(declaracion.referencia),
+            motivo=_motivo_autorizacion(declaracion.motivo),
+            dias=validar_caducidad(declaracion.dias, por_defecto=self._caducidad_por_defecto()),
+            evidencia_sha256=validar_evidencia(declaracion.evidencia_sha256),
+        )
+
+    def _declarar(
+        self,
+        conexion: sqlite3.Connection,
+        origen: str,
+        datos: _DatosDeclaracion,
+        usuario: str,
+        ahora: datetime,
+    ) -> dict[str, object]:
+        id_ = str(uuid.uuid4())
+        declarada = to_iso(ahora)
+        expira = to_iso(ahora + timedelta(days=datos.dias))
+        self._repo.insertar_declaracion(
+            conexion,
+            id_=id_,
+            origen=origen,
+            referencia=datos.referencia,
+            motivo=datos.motivo,
+            declarada_por=usuario,
+            declarada_en=declarada,
+            expira_en=expira,
+            evidencia_sha256=datos.evidencia_sha256,
+        )
+        evento: dict[str, object] = {
+            "origen": origen,
+            "autorizacion_id": id_,
+            "expira_en": expira,
+            "referencia": datos.referencia,
+            "motivo": datos.motivo,
+        }
+        if datos.evidencia_sha256 is not None:
+            evento["evidencia_sha256"] = datos.evidencia_sha256
+        self._audit.record("pruebas.autorizacion_declarada", evento, conexion, actor=usuario)
+        return {
+            "origen": origen,
+            "autorizacion_id": id_,
+            "declarada_por": usuario,
+            "declarada_en": declarada,
+            "expira_en": expira,
+            "referencia": datos.referencia,
+            "evidencia_sha256": datos.evidencia_sha256,
+        }
+
+    def _estado_autorizacion_de(self, origen: str) -> EstadoAutorizacion:
+        ahora = to_iso(self._clock())
+        declaracion = self._repo.declaracion_mas_reciente(origen)
+        if declaracion is None:
+            return evaluar_estado(None, False, None, ahora)
+        revocada = self._repo.revocada(declaracion.id)
+        verificacion = self._repo.verificacion_mas_reciente(declaracion.id)
+        return evaluar_estado(declaracion, revocada, verificacion, ahora)
 
     def _resolver_objetivo(self, origen: Origen) -> frozenset[str] | None:
         """Direcciones del origen en este momento, o None si el nombre no resuelve."""
@@ -974,6 +1367,11 @@ class PruebasService:
             cliente = self._cliente(origen, limites)
             cliente.fijar_direcciones()
 
+            publicas_en_ejecucion = direcciones_publicas(cliente.direcciones)
+            estado_al_abrir = self._estado_autorizacion_de(origen.texto)
+            autorizacion_vigente = (
+                estado_al_abrir.declaracion if estado_al_abrir.estado == ESTADO_VIGENTE else None
+            )
             run_id = str(uuid.uuid4())
             iniciado = to_iso(self._clock())
             planificados = len(casos)
@@ -1002,6 +1400,18 @@ class PruebasService:
                     conexion,
                     actor=usuario,
                 )
+                if publicas_en_ejecucion and autorizacion_vigente is not None:
+                    self._audit.record(
+                        "pruebas.ejecucion_con_destino_publico",
+                        {
+                            "run_id": run_id,
+                            "origen": origen.texto,
+                            "autorizacion_id": autorizacion_vigente.id,
+                            "direcciones": ",".join(sorted(publicas_en_ejecucion)),
+                        },
+                        conexion,
+                        actor=usuario,
+                    )
             with _CERROJO_VIVAS:
                 _EJECUCIONES_VIVAS.add(run_id)
             if al_abrir is not None:
@@ -1073,10 +1483,20 @@ class PruebasService:
         )
 
     def _politica_de(self, origen: Origen) -> Callable[[frozenset[str]], None]:
-        excepcion = self._repo.tiene_excepcion_publica(origen.texto)
+        """Política de una ejecución. Se evalúa en cada petición, con la autorización vigente en ese momento:
+        una revocación o una caducidad detienen las siguientes peticiones sin esperar al final."""
 
         def politica(direcciones: frozenset[str]) -> None:
-            evaluar(direcciones, excepcion_publica=excepcion)
+            publicas = direcciones_publicas(direcciones)
+            if not publicas:
+                evaluar(direcciones)
+                return
+            estado = self._estado_autorizacion_de(origen.texto)
+            if estado.estado != ESTADO_VIGENTE:
+                raise PoliticaDestinoError(
+                    "destino público: " + ", ".join(sorted(publicas)) + ". " + estado.motivo
+                )
+            evaluar(direcciones, publicas_verificadas=estado.direcciones)
 
         return politica
 
@@ -1245,6 +1665,12 @@ def _formulario_hallado(formulario: FormularioHallado) -> dict[str, object]:
     }
 
 
+def _fijada(direccion: str) -> Resolver:
+    """Resolutor que devuelve siempre una sola dirección: la que se va a contactar."""
+    conjunto = frozenset({direccion})
+    return lambda host, puerto: conjunto
+
+
 def _autorizacion(texto: str | None) -> str:
     """Autorización del propietario: obligatoria, entre 10 y 300 caracteres, sin saltos de línea."""
     if texto is None:
@@ -1262,13 +1688,44 @@ def _autorizacion(texto: str | None) -> str:
     return limpio
 
 
-def _motivo_excepcion(texto: str) -> str:
-    """Motivo de una excepción pública: obligatorio, entre 10 y 300 caracteres, sin saltos de línea."""
+@dataclasses.dataclass(frozen=True)
+class _DatosDeclaracion:
+    referencia: str
+    motivo: str
+    dias: int
+    evidencia_sha256: str | None
+
+
+def _motivo_autorizacion(texto: str) -> str:
+    """Motivo de una autorización o de su revocación: entre 10 y 300 caracteres, sin saltos de línea."""
     limpio = texto.strip()
     if not 10 <= len(limpio) <= 300 or any(ord(ch) < 32 for ch in limpio):
-        raise ValidationError("el motivo de la excepción debe tener entre 10 y 300 caracteres")
+        raise ValidationError("el motivo debe tener entre 10 y 300 caracteres")
     if tiene_forma_de_secreto(limpio):
         raise ValidationError(
-            "el motivo de la excepción no puede contener credenciales: describalo sin valores secretos"
+            "el motivo no puede contener credenciales: describalo sin valores secretos"
         )
     return limpio
+
+
+def _describir_estado(origen: str, estado: EstadoAutorizacion) -> dict[str, object]:
+    declaracion = estado.declaracion
+    verificacion = estado.verificacion
+    return {
+        "origen": origen,
+        "estado": estado.estado,
+        "motivo": estado.motivo,
+        "autorizacion_id": None if declaracion is None else declaracion.id,
+        "referencia": None if declaracion is None else declaracion.referencia,
+        "declarada_por": None if declaracion is None else declaracion.declarada_por,
+        "declarada_en": None if declaracion is None else declaracion.declarada_en,
+        "expira_en": None if declaracion is None else declaracion.expira_en,
+        "verificacion": None
+        if verificacion is None
+        else {
+            "metodo": verificacion.metodo,
+            "direcciones": sorted(verificacion.direcciones),
+            "verificada_por": verificacion.verificada_por,
+            "verificada_en": verificacion.verificada_en,
+        },
+    }

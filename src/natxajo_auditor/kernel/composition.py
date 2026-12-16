@@ -226,6 +226,7 @@ def compose(
         ),
     )
     # Etapa 5: pruebas HTTP. Usa el mismo guardián, la misma auditoría y el mismo almacén.
+    gestor_configuracion = services.fetch(CONFIGURATION)
     services.put(
         PRUEBAS,
         PruebasService(
@@ -236,6 +237,9 @@ def compose(
             config_dir=context.config_dir,
             reports_dir=context.reports_dir,
             platform_version=kernel_version,
+            caducidad_por_defecto=lambda: int(
+                gestor_configuracion.get("authorizations", "validity_days")
+            ),
         ),
     )
     services.put(

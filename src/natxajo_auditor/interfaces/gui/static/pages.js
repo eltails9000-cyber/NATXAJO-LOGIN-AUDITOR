@@ -1587,40 +1587,184 @@
       resultado);
   }
 
+  function etiquetaAutorizacion(estado) {
+    const etiquetas = {
+      sin_declaracion: "Sin declaración",
+      sin_verificacion: "Declarada; sin verificación técnica",
+      vigente: "Declarada y verificada técnicamente",
+      caducada: "Declaración caducada",
+      revocada: "Revocada",
+    };
+    return etiquetas[estado] || String(estado);
+  }
+
+  function lineasInstrucciones(instrucciones) {
+    if (instrucciones.tipo === "TXT") {
+      return [`Registro TXT en ${instrucciones.nombre}`, `Valor: ${instrucciones.valor}`];
+    }
+    return [`Publique este contenido en ${instrucciones.url}`, `Contenido: ${instrucciones.cuerpo}`];
+  }
+
   function vistaObjetivos(ctx, datos) {
-    const origen = N.el("input", { id: "objetivo-origen", type: "url", placeholder: "http://127.0.0.1:8080", maxlength: "200", autocomplete: "off" });
+    const porOrigen = new Map((datos.autorizaciones || []).map((a) => [a.origen, a]));
+    const filas = datos.objetivos.map((o) => {
+      const a = porOrigen.get(o.origen) || {};
+      const verificacion = a.verificacion || null;
+      return {
+        ...o,
+        estado: a.estado || "sin_declaracion",
+        expira_en: a.expira_en || null,
+        metodo_verificacion: verificacion ? verificacion.metodo : "no hay",
+        verificada_en: verificacion ? verificacion.verificada_en : null,
+      };
+    });
+
+    // Alta de un objetivo. La URL completa se separa en el servidor: el origen se registra y la ruta se indica aparte.
+    const origen = N.el("input", { id: "objetivo-origen", type: "url", placeholder: "https://app.ejemplo.com/login", maxlength: "600", autocomplete: "off" });
     const autorizacion = N.el("input", { id: "objetivo-autorizacion", type: "text", maxlength: "300", autocomplete: "off", placeholder: "Propietario, contrato o referencia de la autorización" });
+
+    // Declaración: quién autoriza, para qué y hasta cuándo. Es un registro, no una prueba de control del destino.
+    const referencia = N.el("input", { id: "objetivo-referencia", type: "text", maxlength: "120", autocomplete: "off", placeholder: "Ticket, contrato o acuerdo" });
+    const motivo = N.el("input", { id: "objetivo-motivo", type: "text", maxlength: "300", autocomplete: "off", placeholder: "Para qué se prueba y en qué alcance" });
+    const dias = N.el("input", { id: "objetivo-dias", type: "number", min: "1", max: "90", step: "1", autocomplete: "off", placeholder: "30 por defecto" });
+    const evidencia = N.el("input", { id: "objetivo-evidencia", type: "text", maxlength: "64", autocomplete: "off", placeholder: "SHA-256 del documento (opcional)" });
+    const declaracion = () => ({
+      referencia: referencia.value.trim(),
+      motivo: motivo.value.trim(),
+      dias: dias.value.trim(),
+      evidencia: evidencia.value.trim(),
+    });
+
+    // Acciones sobre un objetivo ya registrado.
+    const objetivo = N.el("select", { id: "objetivo-gestion" }, datos.objetivos.length
+      ? datos.objetivos.map((o) => opcion(o.origen, o.origen))
+      : [N.el("option", { value: "", text: "Registre un objetivo primero", disabled: true })]);
+    const metodo = N.el("select", { id: "objetivo-metodo" },
+      opcion("dns_txt", "DNS TXT (no contacta el destino)"),
+      opcion("http_token", "HTTP por HTTPS (contacta el destino)"));
+    const desafioId = N.el("input", { id: "objetivo-desafio", type: "text", maxlength: "36", autocomplete: "off", placeholder: "Se rellena al crear el desafío" });
+    const revocacion = N.el("input", { id: "objetivo-revocacion", type: "text", maxlength: "300", autocomplete: "off", placeholder: "Motivo de la revocación" });
+    const instrucciones = N.el("div", { id: "objetivo-instrucciones", class: "ayuda", role: "status" });
+
+    // Ejecuta una acción crítica sobre el objetivo elegido y trata su resultado. Cancelar no hace nada.
+    const accion = (ruta, { titulo, texto, etiqueta, casilla = null, datosExtra = () => ({}), alResultado }) =>
+      N.accionCritica((confirmado) => N.api("POST", ruta, { cuerpo: { origen: objetivo.value, ...datosExtra(), confirmado } }), { titulo, texto, etiqueta, casilla })
+        .then((resultado) => {
+          if (resultado) alResultado(resultado);
+        })
+        .catch((fallo) => {
+          if (!esSesionCaducada(fallo)) N.aviso("error", `No se pudo completar: ${titulo.toLowerCase()}`, fallo.message);
+        });
+
     const registrar = () => {
       const valor = origen.value.trim();
-      const textoAutorizacion = autorizacion.value.trim();
-      N.accionCritica((confirmado) => N.api("POST", "/api/acciones/pruebas/objetivo", { cuerpo: { origen: valor, autorizacion: textoAutorizacion, confirmado } }), {
+      const cuerpo = { origen: valor, autorizacion: autorizacion.value.trim(), ...declaracion() };
+      N.accionCritica((confirmado) => N.api("POST", "/api/acciones/pruebas/objetivo", { cuerpo: { ...cuerpo, confirmado } }), {
         titulo: "Registrar objetivo autorizado",
-        texto: `Solo registre un origen sobre el que tenga autorización por escrito del propietario. Se resolverá su dirección y quedará fijada: un cambio posterior de DNS detiene las pruebas.`,
+        texto: "Registre solo un origen sobre el que tenga autorización por escrito del propietario. Una declaración no demuestra que usted controle el destino ni que la autorización sea válida. Un destino público solo se prueba después de completar su verificación técnica. Se fija la dirección resuelta: un cambio posterior de DNS detiene las pruebas.",
         etiqueta: "Registrar",
       }).then((resultado) => {
         if (!resultado) return;
         N.aviso("ok", "Objetivo registrado", resultado.origen || valor);
+        if (resultado.ruta && resultado.ruta !== "/") N.aviso("ok", "Ruta indicada aparte", `${resultado.ruta} es el endpoint del procedimiento, no parte del objetivo`);
         ctx.refrescar();
       }).catch((fallo) => {
         if (!esSesionCaducada(fallo)) N.aviso("error", "No se pudo registrar el objetivo", fallo.message);
       });
     };
+
+    const declarar = () => accion("/api/acciones/pruebas/objetivo/declarar", {
+      titulo: "Declarar autorización",
+      texto: "Registra quién autoriza, para qué y hasta cuándo. Es una declaración: no sustituye la verificación técnica, y cada declaración nueva necesita su propio desafío.",
+      etiqueta: "Declarar",
+      datosExtra: declaracion,
+      alResultado: (resultado) => {
+        N.aviso("ok", "Autorización declarada", `${resultado.origen}: falta su verificación técnica`);
+        ctx.refrescar();
+      },
+    });
+
+    const iniciarVerificacion = () => accion("/api/acciones/pruebas/objetivo/verificacion/iniciar", {
+      titulo: "Crear desafío de verificación",
+      texto: "Crea un desafío y un token que solo se muestran ahora. No se contacta el destino en este paso.",
+      etiqueta: "Crear desafío",
+      datosExtra: () => ({ metodo: metodo.value }),
+      alResultado: (resultado) => {
+        desafioId.value = resultado.desafio_id;
+        N.pintar(instrucciones, [
+          N.el("strong", { text: "El token solo se muestra ahora. Publíquelo en el objetivo antes de completar la verificación." }),
+          ...lineasInstrucciones(resultado.instrucciones).map((linea) => N.el("div", { text: linea })),
+          N.el("span", { text: `Desafío ${resultado.desafio_id}, válido hasta ${N.fecha(resultado.expira_en)}. No se ha contactado el objetivo.` }),
+        ]);
+        N.aviso("ok", "Desafío creado", "Publique el valor indicado y después complete la verificación.");
+      },
+    });
+
+    const completarVerificacion = () => {
+      const http = metodo.value === "http_token";
+      accion("/api/acciones/pruebas/objetivo/verificacion/completar", {
+        titulo: "Completar verificación técnica",
+        texto: http
+          ? "Se contactará la ruta de verificación por HTTPS en la dirección que el nombre resuelva ahora. Confirme que tiene autorización para contactar este destino. Use el mismo método con el que creó el desafío."
+          : "Se consultará el registro TXT publicado. No se contacta el destino. Use el mismo método con el que creó el desafío.",
+        etiqueta: "Verificar",
+        casilla: http ? "Confirmo que tengo autorización para contactar este destino por HTTPS" : null,
+        datosExtra: () => ({ desafio: desafioId.value.trim(), contacto_confirmado: http }),
+        alResultado: (resultado) => {
+          N.aviso("ok", "Control técnico verificado", `${resultado.origen}: ${resultado.direcciones.join(", ")}`);
+          ctx.refrescar();
+        },
+      });
+    };
+
+    const revocar = () => accion("/api/acciones/pruebas/objetivo/revocar", {
+      titulo: "Revocar autorización",
+      texto: `Las peticiones siguientes a ${objetivo.value} se detienen. Una declaración nueva necesita verificación técnica.`,
+      etiqueta: "Revocar",
+      datosExtra: () => ({ motivo: revocacion.value.trim() }),
+      alResultado: () => {
+        N.aviso("ok", "Autorización revocada", objetivo.value);
+        ctx.refrescar();
+      },
+    });
+
     return N.el("div", { class: "columna" },
       N.tabla({
         id: "pruebas-objetivos",
         buscar: false,
         columnas: [
           { clave: "origen", titulo: "Origen", envolver: true },
-          { clave: "registrado_en", titulo: "Registrado", render: (o) => N.fecha(o.registrado_en) },
+          { clave: "estado", titulo: "Autorización", render: (f) => etiquetaAutorizacion(f.estado) + (f.expira_en ? ` · vence ${N.fecha(f.expira_en)}` : "") },
+          { clave: "metodo_verificacion", titulo: "Verificación técnica", render: (f) => (f.verificada_en ? `${f.metodo_verificacion} · ${N.fecha(f.verificada_en)}` : f.metodo_verificacion) },
+          { clave: "registrado_en", titulo: "Registrado", render: (f) => N.fecha(f.registrado_en) },
           { clave: "registrado_por", titulo: "Por" },
         ],
-        filas: datos.objetivos,
+        filas,
         vacio: "Aún no hay objetivos registrados.",
       }),
+      N.el("p", { class: "ayuda", text: "Una declaración registra quién autoriza, para qué y hasta cuándo. La verificación técnica demuestra el control del nombre o de la dirección. Ninguna sustituye a la otra: un destino público se prueba solo con ambas." }),
       N.el("div", { class: "filtros" },
-        N.el("div", { class: "campo" }, N.el("label", { for: "objetivo-origen", text: "Nuevo objetivo" }), origen),
+        N.el("div", { class: "campo" }, N.el("label", { for: "objetivo-origen", text: "URL del objetivo" }), origen, N.el("span", { class: "ayuda", text: "Puede pegar una URL completa: se registra el origen (esquema, host y puerto) y la ruta se indica aparte, como endpoint." })),
         N.el("div", { class: "campo" }, N.el("label", { for: "objetivo-autorizacion", text: "Autorización del propietario" }), autorizacion),
-        N.el("button", { class: "btn btn-peligro", type: "button", text: "Registrar (crítica)", onclick: registrar })));
+        N.el("button", { class: "btn btn-peligro", type: "button", text: "Registrar (crítica)", onclick: registrar })),
+      N.el("div", { class: "filtros" },
+        N.el("div", { class: "campo" }, N.el("label", { for: "objetivo-referencia", text: "Referencia de la autorización" }), referencia),
+        N.el("div", { class: "campo" }, N.el("label", { for: "objetivo-motivo", text: "Motivo" }), motivo),
+        N.el("div", { class: "campo" }, N.el("label", { for: "objetivo-dias", text: "Días de validez" }), dias, N.el("span", { class: "ayuda", text: "Entre 1 y 90. Vacío usa la configuración del sistema." })),
+        N.el("div", { class: "campo" }, N.el("label", { for: "objetivo-evidencia", text: "SHA-256 de la evidencia" }), evidencia, N.el("span", { class: "ayuda", text: "Opcional: huella del documento de autorización." }))),
+      N.el("div", { class: "filtros" },
+        N.el("div", { class: "campo" }, N.el("label", { for: "objetivo-gestion", text: "Objetivo a declarar, verificar o revocar" }), objetivo),
+        N.el("button", { class: "btn btn-peligro", type: "button", text: "Declarar autorización (crítica)", onclick: declarar })),
+      N.el("div", { class: "filtros" },
+        N.el("div", { class: "campo" }, N.el("label", { for: "objetivo-metodo", text: "Método de verificación" }), metodo, N.el("span", { class: "ayuda", text: "DNS TXT no contacta el destino. HTTP contacta su ruta por HTTPS y exige confirmación expresa." })),
+        N.el("button", { class: "btn", type: "button", text: "Crear desafío", onclick: iniciarVerificacion })),
+      instrucciones,
+      N.el("div", { class: "filtros" },
+        N.el("div", { class: "campo" }, N.el("label", { for: "objetivo-desafio", text: "Identificador del desafío" }), desafioId),
+        N.el("button", { class: "btn", type: "button", text: "Completar verificación (crítica)", onclick: completarVerificacion })),
+      N.el("div", { class: "filtros" },
+        N.el("div", { class: "campo" }, N.el("label", { for: "objetivo-revocacion", text: "Motivo de la revocación" }), revocacion),
+        N.el("button", { class: "btn btn-peligro", type: "button", text: "Revocar autorización (crítica)", onclick: revocar })));
   }
 
   function vistaEjecutar(ctx, datos, progreso) {

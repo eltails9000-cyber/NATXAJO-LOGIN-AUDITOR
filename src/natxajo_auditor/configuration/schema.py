@@ -19,9 +19,14 @@ DEFAULTS: Config = {
     "general": {"locale": "es", "theme": "dark", "level": "basic"},
     "auditing": {"enabled": False, "require_authorization": True, "max_requests": 5},
     "logging": {"level": "INFO", "structured": True},
+    # Vigencia por defecto de una autorización de objetivo público. Los límites son los de
+    # pruebas/autorizaciones.py; un test comprueba que coinciden.
+    "authorizations": {"validity_days": 30},
 }
 
 MAX_REQUESTS_LIMIT = 20
+VALIDITY_DAYS_MIN = 1
+VALIDITY_DAYS_MAX = 90
 
 _ENUMS: dict[tuple[str, str], frozenset[str]] = {
     ("general", "locale"): frozenset({"es", "en"}),
@@ -82,6 +87,12 @@ def _check_value(section: str, key: str, value: object) -> str | None:
             return f"{path} debe ser booleano"
         if path == "auditing.require_authorization" and value is not True:
             return "auditing.require_authorization no puede desactivarse"
+        return None
+    if (section, key) == ("authorizations", "validity_days"):
+        if isinstance(value, bool) or not isinstance(value, int):
+            return f"{path} debe ser un entero"
+        if not VALIDITY_DAYS_MIN <= value <= VALIDITY_DAYS_MAX:
+            return f"{path} debe estar entre {VALIDITY_DAYS_MIN} y {VALIDITY_DAYS_MAX}"
         return None
     if (section, key) == ("auditing", "max_requests"):
         if isinstance(value, bool) or not isinstance(value, int):

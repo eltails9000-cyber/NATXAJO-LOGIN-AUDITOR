@@ -22,7 +22,7 @@ from natxajo_auditor.pruebas.descubrimiento import separar_url
 from natxajo_auditor.pruebas.esquema import formularios_desde_datos
 from natxajo_auditor.pruebas.interactivo import TIPO_FORMULARIO, validar_peticion
 from natxajo_auditor.pruebas.modelo import ruta_admisible
-from natxajo_auditor.pruebas.servicio import _motivo_excepcion
+from natxajo_auditor.pruebas.servicio import _motivo_autorizacion
 from tests.laboratorio_http import FORMULARIOS_PRUEBA, LaboratorioHttp
 from tests.test_editor_formularios import (
     _admin,
@@ -273,9 +273,9 @@ def test_una_autorizacion_con_secreto_sin_etiqueta_no_registra_el_objetivo(
 
 def test_el_motivo_de_una_excepcion_publica_no_admite_credenciales() -> None:
     with pytest.raises(ValidationError) as info:
-        _motivo_excepcion(f"Excepción aprobada con la credencial {SIN_ETIQUETA}")
+        _motivo_autorizacion(f"Excepción aprobada con la credencial {SIN_ETIQUETA}")
     assert SIN_ETIQUETA not in str(info.value)
-    assert _motivo_excepcion("Excepción aprobada por el responsable de red") == (
+    assert _motivo_autorizacion("Excepción aprobada por el responsable de red") == (
         "Excepción aprobada por el responsable de red"
     )
 

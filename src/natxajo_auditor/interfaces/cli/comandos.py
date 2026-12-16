@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, cast
 
-from natxajo_auditor.core.contracts import MOTIVO_DETENCION_POR_DESAFIO
+from natxajo_auditor.core.contracts import MOTIVO_DETENCION_POR_DESAFIO, DeclaracionAutorizacion
 from natxajo_auditor.core.exceptions import ValidationError
 from natxajo_auditor.interfaces.cli import salida
 from natxajo_auditor.kernel.kernel import Kernel
@@ -338,26 +338,125 @@ def objetivos_listar(ctx: Contexto, args: argparse.Namespace) -> Salida:
 
 
 def objetivos_registrar(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    declaracion = None
+    if args.excepcion_publica is not None:
+        declaracion = _declaracion(args, args.excepcion_publica)
+    # Una URL completa se separa: se registra su origen y la ruta se indica aparte.
+    destino = ctx.kernel.pruebas.separar_destino(ctx.token, args.origen)
     datos = ctx.kernel.pruebas.registrar_objetivo(
         ctx.token,
-        args.origen,
+        str(destino["origen"]),
         confirmed=bool(args.confirmar),
-        excepcion_publica=args.excepcion_publica,
         autorizacion=args.autorizacion,
+        declaracion=declaracion,
     )
+    ruta = str(destino["ruta"])
+    datos = {**datos, "ruta": ruta}
     aviso = (
-        " (con excepción autorizada para direcciones públicas)"
-        if datos["excepcion_publica"]
+        " (autorización declarada: falta su verificación técnica)"
+        if datos["autorizacion_declarada"]
         else ""
     )
-    return Salida(datos, f"Objetivo registrado: {datos['origen']}{aviso}")
+    nota = f"; la ruta {ruta} se indica aparte, en el endpoint" if ruta not in ("", "/") else ""
+    return Salida(datos, f"Objetivo registrado: {datos['origen']}{aviso}{nota}")
+
+
+def objetivos_estado(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    datos = ctx.kernel.pruebas.estado_autorizacion(ctx.token, args.origen)
+    return Salida(datos, _texto_estado(datos))
+
+
+def objetivos_revocar(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    datos = ctx.kernel.pruebas.revocar_autorizacion(
+        ctx.token, args.origen, args.motivo, confirmed=bool(args.confirmar)
+    )
+    return Salida(
+        datos,
+        f"Autorización revocada para {args.origen}. Las peticiones siguientes se detienen.",
+    )
+
+
+def objetivos_verificar_iniciar(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    datos = ctx.kernel.pruebas.iniciar_verificacion(
+        ctx.token, args.origen, args.metodo, confirmed=bool(args.confirmar)
+    )
+    cabecera = (
+        f"Desafío {datos['desafio_id']} para {datos['origen']} ({datos['metodo']}), "
+        f"válido hasta {datos['expira_en']}."
+    )
+    lineas = [cabecera, "Publique este valor en el objetivo. El token solo se muestra ahora:"]
+    instrucciones = datos["instrucciones"]
+    if isinstance(instrucciones, dict):
+        lineas += [f"  {clave}: {valor}" for clave, valor in instrucciones.items()]
+    lineas.append(
+        "No se ha contactado el objetivo. Complete la verificación cuando lo haya publicado."
+    )
+    return Salida(datos, "\n".join(lineas))
+
+
+def objetivos_verificar_completar(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    datos = ctx.kernel.pruebas.completar_verificacion(
+        ctx.token,
+        args.origen,
+        args.desafio,
+        confirmed=bool(args.confirmar),
+        contacto_confirmado=bool(args.contacto_confirmado),
+    )
+    return Salida(
+        datos,
+        f"Control técnico verificado para {datos['origen']} ({datos['metodo']}): "
+        f"{_lista(datos['direcciones'])}. Esto prueba el control del destino, no el permiso "
+        "para auditarlo: la declaración de autorización sigue siendo necesaria.",
+    )
+
+
+def _texto_estado(datos: dict[str, object]) -> str:
+    """La declaración y la verificación técnica se muestran por separado: son cosas distintas."""
+    lineas = [f"{datos['origen']}: {datos['estado']}. {datos['motivo']}"]
+    if datos["autorizacion_id"] is not None:
+        lineas.append(
+            f"  declaración: referencia {datos['referencia']}, válida hasta {datos['expira_en']}"
+        )
+    verificacion = datos["verificacion"]
+    if isinstance(verificacion, dict):
+        lineas.append(
+            f"  verificación técnica: {verificacion['metodo']}, "
+            f"direcciones {_lista(verificacion['direcciones'])}"
+        )
+    else:
+        lineas.append("  verificación técnica: no hay")
+    return "\n".join(lineas)
+
+
+def _lista(valor: object) -> str:
+    if isinstance(valor, list):
+        return ", ".join(str(item) for item in valor) or "ninguna"
+    return str(valor)
 
 
 def objetivos_autorizar_publico(ctx: Contexto, args: argparse.Namespace) -> Salida:
-    datos = ctx.kernel.pruebas.autorizar_excepcion_publica(
-        ctx.token, args.origen, args.motivo, confirmed=bool(args.confirmar)
+    datos = ctx.kernel.pruebas.declarar_autorizacion(
+        ctx.token,
+        args.origen,
+        _declaracion(args, args.motivo),
+        confirmed=bool(args.confirmar),
     )
-    return Salida(datos, f"Excepción autorizada para {datos['origen']}: {datos['motivo']}")
+    return Salida(
+        datos,
+        f"Autorización declarada para {datos['origen']} (referencia {datos['referencia']}), "
+        f"válida hasta {datos['expira_en']}. Falta su verificación técnica.",
+    )
+
+
+def _declaracion(args: argparse.Namespace, motivo: str) -> DeclaracionAutorizacion:
+    if not args.referencia:
+        raise ValidationError("declarar una autorización exige --referencia")
+    return DeclaracionAutorizacion(
+        referencia=args.referencia,
+        motivo=motivo,
+        dias=args.dias,
+        evidencia_sha256=args.evidencia,
+    )
 
 
 def cuentas_listar(ctx: Contexto, args: argparse.Namespace) -> Salida:

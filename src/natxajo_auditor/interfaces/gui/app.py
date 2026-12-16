@@ -39,11 +39,13 @@ from natxajo_auditor.core.contracts import (
     REPORT_READ_PERMISSION,
     SCOPE_DENIED,
     SESSION_READ_PERMISSION,
+    DeclaracionAutorizacion,
 )
 from natxajo_auditor.core.exceptions import (
     AuthorizationError,
     NatxajoError,
     SessionError,
+    ValidationError,
 )
 from natxajo_auditor.core.limites import (
     AMBITO_ANONIMO,
@@ -139,7 +141,17 @@ def _identidad_prerelease() -> dict[str, object]:
 
 
 # Campos admitidos en las acciones de pruebas. Cualquier otro se rechaza (ver reject_unknown).
-_CAMPOS_OBJETIVO: Final = frozenset({"origen", "autorizacion", "confirmado"})
+_CAMPOS_OBJETIVO: Final = frozenset(
+    {"origen", "autorizacion", "referencia", "motivo", "dias", "evidencia", "confirmado"}
+)
+_CAMPOS_DECLARACION: Final = frozenset(
+    {"origen", "referencia", "motivo", "dias", "evidencia", "confirmado"}
+)
+_CAMPOS_REVOCACION: Final = frozenset({"origen", "motivo", "confirmado"})
+_CAMPOS_VERIFICACION_INICIO: Final = frozenset({"origen", "metodo", "confirmado"})
+_CAMPOS_VERIFICACION_COMPLETAR: Final = frozenset(
+    {"origen", "desafio", "contacto_confirmado", "confirmado"}
+)
 _CAMPOS_DESCUBRIMIENTO: Final = frozenset({"url", "confirmado"})
 _CAMPOS_EJECUCION: Final = frozenset(
     {"tipo", "nombre", "objetivo", "formulario", "cuentas", "confirmado"}
@@ -291,6 +303,14 @@ class GuiApp:
             ("POST", "/api/pruebas/trabajo/decidir"): Route(self._job_decide),
             ("POST", "/api/acciones/pruebas/interactiva/iniciar"): Route(self._interactive_start),
             ("POST", "/api/acciones/pruebas/objetivo"): Route(self._target_register),
+            ("POST", "/api/acciones/pruebas/objetivo/declarar"): Route(self._target_declare),
+            ("POST", "/api/acciones/pruebas/objetivo/revocar"): Route(self._target_revoke),
+            ("POST", "/api/acciones/pruebas/objetivo/verificacion/iniciar"): Route(
+                self._target_verify_start
+            ),
+            ("POST", "/api/acciones/pruebas/objetivo/verificacion/completar"): Route(
+                self._target_verify_complete
+            ),
             ("POST", "/api/acciones/pruebas/ejecutar"): Route(self._run_start),
             ("POST", "/api/acciones/pruebas/exportar"): Route(self._export_test_report),
             ("POST", "/api/acciones/pruebas/verificar"): Route(self._verify_test_reports),
@@ -777,9 +797,50 @@ class GuiApp:
         autorizacion = text_field(ctx.params, "autorizacion", required=False, maximum=300)
         return self._actions.registrar_objetivo(
             ctx.token(),
-            text_field(ctx.params, "origen", maximum=200),
+            text_field(ctx.params, "origen", maximum=600),
             autorizacion=autorizacion,
             confirmed=flag_field(ctx.params, "confirmado"),
+            declaracion=_declaracion_de(ctx.params),
+        )
+
+    def _target_declare(self, ctx: Context) -> dict[str, object]:
+        reject_unknown(ctx.params, _CAMPOS_DECLARACION)
+        declaracion = _declaracion_de(ctx.params)
+        if declaracion is None:
+            raise ValidationError("declarar una autorización exige referencia y motivo")
+        return self._actions.declarar_autorizacion(
+            ctx.token(),
+            text_field(ctx.params, "origen", maximum=200),
+            declaracion,
+            confirmed=flag_field(ctx.params, "confirmado"),
+        )
+
+    def _target_revoke(self, ctx: Context) -> dict[str, object]:
+        reject_unknown(ctx.params, _CAMPOS_REVOCACION)
+        return self._actions.revocar_autorizacion(
+            ctx.token(),
+            text_field(ctx.params, "origen", maximum=200),
+            text_field(ctx.params, "motivo", maximum=300),
+            confirmed=flag_field(ctx.params, "confirmado"),
+        )
+
+    def _target_verify_start(self, ctx: Context) -> dict[str, object]:
+        reject_unknown(ctx.params, _CAMPOS_VERIFICACION_INICIO)
+        return self._actions.iniciar_verificacion(
+            ctx.token(),
+            text_field(ctx.params, "origen", maximum=200),
+            _choice(ctx.params, "metodo", ("dns_txt", "http_token")),
+            confirmed=flag_field(ctx.params, "confirmado"),
+        )
+
+    def _target_verify_complete(self, ctx: Context) -> dict[str, object]:
+        reject_unknown(ctx.params, _CAMPOS_VERIFICACION_COMPLETAR)
+        return self._actions.completar_verificacion(
+            ctx.token(),
+            text_field(ctx.params, "origen", maximum=200),
+            text_field(ctx.params, "desafio", maximum=36),
+            confirmed=flag_field(ctx.params, "confirmado"),
+            contacto_confirmado=flag_field(ctx.params, "contacto_confirmado"),
         )
 
     def _form_discover(self, ctx: Context) -> dict[str, object]:
@@ -915,6 +976,25 @@ def _lista_textos(params: dict[str, object], key: str, *, maximo: int, longitud:
 
 
 _CAMPOS_FORMULARIO_GUARDAR = frozenset({"formulario", "modo", "confirmado"})
+
+
+def _declaracion_de(params: dict[str, object]) -> DeclaracionAutorizacion | None:
+    """Declaración de autorización del formulario, o None si no se rellenó ningún campo de ella.
+    La validación de contenido (longitudes, referencia, caducidad) la hace el servicio."""
+    referencia = text_field(params, "referencia", required=False, maximum=120)
+    motivo = text_field(params, "motivo", required=False, maximum=300)
+    dias = text_field(params, "dias", required=False, maximum=3)
+    evidencia = text_field(params, "evidencia", required=False, maximum=64)
+    if not (referencia or motivo or dias or evidencia):
+        return None
+    if dias and not dias.isdigit():
+        raise ValidationError("los días de caducidad deben ser un número entero")
+    return DeclaracionAutorizacion(
+        referencia=referencia,
+        motivo=motivo,
+        dias=int(dias) if dias else None,
+        evidencia_sha256=evidencia or None,
+    )
 
 
 def _choice(params: dict[str, object], key: str, allowed: tuple[str, ...]) -> str:

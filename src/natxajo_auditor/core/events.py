@@ -112,6 +112,26 @@ CATALOG: Mapping[str, EventSpec] = {
         _SEC, "origen codigo formularios desafios", "error", free_text="error"
     ),
     "pruebas.excepcion_publica_autorizada": _spec(_SEC, "origen motivo", free_text="motivo"),
+    "pruebas.autorizacion_declarada": _spec(
+        _SEC,
+        "origen autorizacion_id expira_en referencia motivo",
+        "evidencia_sha256",
+        free_text="referencia motivo",
+    ),
+    "pruebas.autorizacion_revocada": _spec(
+        _SEC, "origen autorizacion_id motivo", free_text="motivo"
+    ),
+    "pruebas.autorizacion_verificada": _spec(
+        _SEC, "origen autorizacion_id desafio_id metodo direcciones"
+    ),
+    # El token del desafío nunca se registra: ni en estos eventos ni en ningún otro.
+    "pruebas.verificacion_iniciada": _spec(_SEC, "origen desafio_id metodo expira_en"),
+    "pruebas.verificacion_fallida": _spec(
+        _SEC, "origen desafio_id metodo motivo", free_text="motivo"
+    ),
+    "pruebas.ejecucion_con_destino_publico": _spec(
+        _SEC, "run_id origen autorizacion_id direcciones"
+    ),
     "pruebas.formulario_guardado": _spec(
         _SEC, "formulario accion respaldo huella_anterior huella_nueva"
     ),

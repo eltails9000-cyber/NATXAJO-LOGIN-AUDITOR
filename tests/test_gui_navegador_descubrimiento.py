@@ -57,12 +57,22 @@ class Sesion:
         self.excepciones: list[str] = []
         self.consola: list[str] = []
         self.respuestas: list[int] = []
+        self.peticiones_fallidas: list[str] = []
         self.pagina.on("pageerror", lambda error: self.excepciones.append(str(error)))
         self.pagina.on("console", self._consola)
-        self.pagina.on(
-            "response", lambda r: self.respuestas.append(r.status) if r.status >= 400 else None
-        )
+        self.pagina.on("response", self._respuesta)
         self.url = url
+
+    def _respuesta(self, respuesta: sync_api.Response) -> None:
+        if respuesta.status >= 400:
+            self.respuestas.append(respuesta.status)
+            try:
+                cuerpo = respuesta.text()[:300]
+            except sync_api.Error:
+                cuerpo = ""
+            self.peticiones_fallidas.append(
+                f"{respuesta.request.method} {respuesta.url} -> {respuesta.status} {cuerpo}"
+            )
 
     def _consola(self, mensaje: sync_api.ConsoleMessage) -> None:
         if mensaje.type != "error":
@@ -108,7 +118,9 @@ def interfaz(tmp_path: Path) -> Callable[..., object]:
     return lambda: interfaz_en_hilo(raiz)
 
 
-def _registrar_desde_la_interfaz(sesion: Sesion, origen: str, autorizacion: str) -> None:
+def _registrar_desde_la_interfaz(
+    sesion: Sesion, origen: str, autorizacion: str, *, esperar_lista: bool = False
+) -> None:
     pagina = sesion.pagina
     pagina.locator("#objetivo-origen").fill(origen)
     pagina.locator("#objetivo-autorizacion").fill(autorizacion)
@@ -117,6 +129,21 @@ def _registrar_desde_la_interfaz(sesion: Sesion, origen: str, autorizacion: str)
         pagina.get_by_role("button", name="Registrar (crítica)", exact=True),
         "Registrar",
     )
+    if not esperar_lista:
+        return
+    # Un registro correcto vuelve a pintar la página, y el pintado sustituye los campos escritos
+    # (p. ej. el de descubrimiento). Se espera a que el objetivo aparezca en el formulario de gestión.
+    try:
+        pagina.locator("#objetivo-gestion option", has_text=origen).wait_for(
+            state="attached", timeout=15_000
+        )
+    except sync_api.TimeoutError as error:
+        raise AssertionError(
+            "el objetivo no aparece en la lista después de registrarlo; "
+            f"avisos: {pagina.locator('#avisos').inner_text()!r}; "
+            f"excepciones: {sesion.excepciones}; consola: {sesion.consola}; "
+            f"peticiones fallidas: {sesion.peticiones_fallidas}"
+        ) from error
 
 
 def test_la_pagina_carga_sin_errores_y_registra_un_objetivo_autorizado(
@@ -185,7 +212,7 @@ def test_el_panel_describe_el_formulario_sin_mostrar_valores_ni_secretos(
             sesion = Sesion(navegador, url, PANTALLAS["escritorio"])
             sesion.entrar()
             pagina = sesion.pagina
-            _registrar_desde_la_interfaz(sesion, lab.origen, AUTORIZACION)
+            _registrar_desde_la_interfaz(sesion, lab.origen, AUTORIZACION, esperar_lista=True)
             pagina.get_by_text("Objetivo registrado").wait_for(timeout=15_000)
 
             pagina.locator("#descubrir-url").fill(f"{lab.origen}/login")
@@ -261,7 +288,7 @@ def test_el_panel_explica_los_errores_y_los_desafios_sin_enviar_nada(
 
             # Objetivo registrado y página con widget de verificación: el panel lo informa y no
             # se envía ninguna credencial.
-            _registrar_desde_la_interfaz(sesion, lab.origen, AUTORIZACION)
+            _registrar_desde_la_interfaz(sesion, lab.origen, AUTORIZACION, esperar_lista=True)
             pagina.get_by_text("Objetivo registrado").wait_for(timeout=15_000)
             pagina.locator("#descubrir-url").fill(f"{lab.origen}/login")
             _accion_critica(

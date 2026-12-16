@@ -262,8 +262,13 @@ o cambian la lista de objetivos: exigen `--confirmar` y reautenticación con la 
 | `reports verify` | Compara cada informe exportado con su huella registrada | |
 | `test suites list` | Suites y procedimientos | |
 | `test suites run <suite>` | Ejecuta cualquier suite (por ejemplo, `login-validation`) | sí |
-| `targets list` / `targets add <origen> --autorizacion TEXTO [--excepcion-publica MOTIVO]` | Objetivos permitidos. `add` exige la autorización del propietario (10 a 300 caracteres), que queda en la auditoría, y confirmación; con `--excepcion-publica` autoriza además direcciones públicas | `add` sí |
-| `targets allow-public <origen> --motivo MOTIVO` | Autoriza direcciones públicas para un objetivo ya registrado | sí |
+| `targets list` | Objetivos registrados | |
+| `targets add <URL> --autorizacion TEXTO [--excepcion-publica MOTIVO --referencia REF --dias N --evidencia SHA256]` | Registra el origen de una URL completa; la ruta se indica aparte, como endpoint. `--autorizacion` es la autorización del propietario (10 a 300 caracteres), que queda en la auditoría. Un destino público exige además la declaración: `--excepcion-publica` es su motivo y `--referencia` es obligatoria | `add` sí |
+| `targets estado <origen>` | Muestra la declaración y la verificación técnica por separado | |
+| `targets allow-public <origen> --motivo MOTIVO --referencia REF` | Declara la autorización de un objetivo ya registrado | sí |
+| `targets revocar <origen> --motivo MOTIVO` | Revoca la declaración vigente: las peticiones siguientes se detienen | sí |
+| `targets verificar iniciar <origen> --metodo dns_txt` o `http_token` | Crea un desafío y muestra su token una sola vez. No contacta el destino | sí |
+| `targets verificar completar <origen> --desafio ID` | Comprueba el desafío. Con `http_token` contacta el destino y exige `--contacto-confirmado` | sí |
 | `accounts list` | Cuentas sintéticas y si sus variables están definidas | |
 
 Opciones comunes: `--formulario <id>` (por defecto `login`, o `mfa` en `auth mfa test`),
@@ -346,31 +351,58 @@ exigido o permisivo, bloqueo tras varios fallos, mensajes que revelan si una cue
 500, latencia y cookies con o sin HttpOnly. Las pruebas de integración lo usan
 para comprobar que el motor clasifica cada comportamiento como debe.
 
-## Política de destinos y excepciones
+## Política de destinos y autorización
 
 Un objetivo solo se prueba si sus direcciones están dentro de la política:
 
 | Clase de dirección | Tratamiento |
 |---|---|
 | Bucle local (`127.0.0.0/8`, `::1`) y redes privadas (RFC 1918, ULA) | Admitidas sin excepción. |
-| Públicas y espacio compartido (`100.64.0.0/10`) | Requieren excepción autorizada. |
+| Públicas y espacio compartido (`100.64.0.0/10`) | Requieren declaración de autorización y verificación técnica. |
 | Multicast, reservadas, enlace local y no especificadas | No se admiten nunca. |
 
 La política se evalúa al registrar el objetivo (si el nombre ya resuelve), antes de cada ejecución y en cada
 petición, sobre la resolución de ese momento. Si el nombre pasa a apuntar a una dirección que la política no
 admite, la ejecución se detiene aunque comparta alguna dirección con las fijadas al inicio.
 
-Una excepción autoriza direcciones públicas para un objetivo concreto. Las direcciones no admitidas siguen rechazadas.
+Las direcciones públicas exigen dos cosas distintas, que el sistema registra por separado:
+
+1. **Declaración de autorización**: quién autoriza el objetivo, para qué (motivo), con qué referencia (ticket, contrato o expediente) y hasta cuándo. Es un registro de quien declara. No prueba que exista permiso legal para auditar la aplicación.
+2. **Verificación técnica**: prueba que quien opera el sistema controla el nombre o la dirección del objetivo. No prueba que exista autorización para auditarlo.
+
+Superar la verificación no equivale a una autorización, y una declaración sin verificación no permite ejecutar nada contra un destino público. Hacen falta las dos.
 
 ```text
-natxajo targets add https://ejemplo.example --excepcion-publica "Laboratorio contratado, ticket 1234" --confirmar
-natxajo targets allow-public https://ejemplo.example --motivo "Laboratorio contratado, ticket 1234" --confirmar
+natxajo targets add https://ejemplo.example --autorizacion "Propietario: equipo de QA del ejemplo" --excepcion-publica "Laboratorio contratado, ticket 1234" --referencia "Ticket 1234" --confirmar
+natxajo targets verificar iniciar https://ejemplo.example --metodo dns_txt --confirmar
+natxajo targets verificar completar https://ejemplo.example --desafio ID --confirmar
+natxajo targets estado https://ejemplo.example
+natxajo targets revocar https://ejemplo.example --motivo "Revocada tras finalizar el laboratorio" --confirmar
 ```
 
-- El motivo es obligatorio: entre 10 y 300 caracteres, sin saltos de línea.
-- Se registra una sola vez por objetivo, con quién la autorizó y cuándo, en `http_public_exceptions`. Esa tabla es inmutable: no se modifica ni se borra.
-- Deja el evento `pruebas.excepcion_publica_autorizada`.
-- La terminal y la GUI todavía no ofrecen las excepciones; solo la CLI.
+Reglas de la declaración:
+
+- Motivo de 10 a 300 caracteres, sin saltos de línea ni valores secretos. Referencia de 3 a 120 caracteres.
+- Vigencia de 30 días por defecto (`authorizations.validity_days` en la configuración), entre 1 y 90 días. Al vencer, el estado pasa a `caducada` y deja de servir.
+- La evidencia es opcional y se guarda solo como huella SHA-256 (64 caracteres hexadecimales). El documento no se guarda.
+- Cada declaración nueva necesita su propia verificación. La anterior no se traslada, ni la autorización se extiende a otros orígenes o direcciones.
+- Se registra en `http_authorizations`, tabla inmutable, con quién declaró y cuándo, y deja el evento `pruebas.autorizacion_declarada`.
+
+Reglas de la verificación:
+
+- **DNS TXT** (`dns_txt`): debe publicarse un registro TXT en `_natxajo-verificacion.<host>` con el valor que muestra el sistema. No contacta el destino. Un nombre que es una dirección IP no admite este método.
+- **HTTP** (`http_token`): debe servirse el mismo valor en `/.well-known/natxajo-verificacion.txt` por HTTPS. Solo se admite HTTPS, para que el token no viaje sin cifrar. Se contacta el objetivo en las direcciones que el nombre resuelve en ese momento, sin seguir redirecciones y con el certificado comprobado contra el host. Exige confirmación expresa de contacto y comprueba que el nombre no cambió de dirección durante la comprobación.
+- El desafío caduca a las 24 horas y solo puede usarse una vez. El token se muestra una sola vez: el sistema guarda únicamente su huella SHA-256.
+- Cada intento fallido deja el evento `pruebas.verificacion_fallida`, sin el token.
+
+Revocar detiene las peticiones siguientes: la política se comprueba en cada petición, también dentro de una ejecución en curso. Las direcciones de bucle local y privadas no cambian: se admiten sin declaración.
+
+Migración: las excepciones públicas de la versión anterior (`http_public_exceptions`) no autorizan nada. Para ejecutar contra esos destinos hay que declararlos de nuevo y verificarlos.
+
+Limitaciones de esta parte:
+
+- La terminal no pide la declaración: un destino público no se registra desde ella. Use la CLI o la GUI.
+- El adaptador DNS real (`dnspython`, versión 2.9.2 fijada en el lock) no se ha ejecutado en el entorno de desarrollo, que no tenía la dependencia instalada. Las pruebas usan un resolutor TXT inyectado.
 
 ## Editor de formularios (GUI)
 
@@ -515,9 +547,9 @@ Declarado y no resuelto en esta rama:
 - **Validación en Windows**: la CI (`.github/workflows/windows.yml`) ejecuta la suite en `windows-latest` con PowerShell 5.1, PowerShell 7 y CMD. No se ha ejecutado desde este entorno, así que la compatibilidad con Windows no está verificada. Riesgos conocidos: pruebas que dependen de permisos POSIX (modo 0600 de la clave de firma, `tests/test_informes.py`) y de enlaces simbólicos (`tests/test_mantenimiento.py`, `tests/test_auditoria_motor.py`, `tests/test_plugin_package.py`).
 - **PATH en Windows**: la lógica de PATH del instalador no se ha ejecutado en Windows. Hay que comprobar que el valor del PATH del usuario conserva su tipo y que `natxajo` funciona en una ventana nueva tras instalar y tras desinstalar.
 - **Windows Terminal y la terminal de VS Code**: no se han probado.
-- **Excepciones en la terminal y en la GUI**: solo existen en la CLI.
+- **Declaración en la terminal**: no existe. Un destino público no se registra desde la terminal; use la CLI o la GUI.
 - **Progreso en la GUI**: la página consulta el estado del trabajo por sondeo. No hay flujo continuo. La CLI y la terminal muestran el resultado al terminar.
-- **Dirección pública sin excepción en la GUI**: el editor no valida la política de destinos; la política se aplica al registrar y al ejecutar.
+- **Dirección pública en el editor de formularios**: el editor no valida la política de destinos; la política se aplica al registrar, al verificar y al ejecutar.
 - **MFA real**: el segundo factor usa un código de prueba configurado en el entorno. No hay generación TOTP ni integración con un proveedor real.
 - **Ámbito por empresa**: las ejecuciones son de la plataforma. No hay aislamiento de objetivos ni de ejecuciones por empresa.
 - **Especificación alternativa**: la especificación `771fc6bf`, también titulada etapa 5, no se ha aplicado.

@@ -10,6 +10,7 @@ una sola vez y cada subsistema las importa.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Protocol, TypeVar
 
 from natxajo_auditor.core.credenciales import Autoridad, CredencialTrabajo
@@ -114,3 +115,16 @@ class OperationGate(Protocol):
     def revalidar(self, credencial: CredencialTrabajo, permission: str) -> None:
         """Revalida antes de cada petición una credencial de trabajo. Lanza si ya no vale."""
         ...
+
+
+@dataclass(frozen=True)
+class DeclaracionAutorizacion:
+    """Declaración de autorización de un objetivo público, tal como la introduce quien la hace.
+
+    Los valores aún no están validados. Es una afirmación del administrador: registrarla no prueba
+    que la autorización sea cierta ni que el control del objetivo sea del declarante."""
+
+    referencia: str
+    motivo: str
+    dias: int | None = None
+    evidencia_sha256: str | None = None

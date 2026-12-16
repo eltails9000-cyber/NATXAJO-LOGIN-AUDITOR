@@ -734,6 +734,138 @@ MIGRATIONS: tuple[Migration, ...] = (
             "DROP TABLE http_public_exceptions",
         ),
     ),
+    Migration(
+        version=18,
+        name="pruebas_autorizaciones",
+        # Autorización de un objetivo con direcciones públicas. Tres registros distintos, todos de solo
+        # añadir: la declaración del administrador (quién, referencia, motivo, caducidad), la verificación
+        # técnica de control (método y direcciones que recogió) y la revocación. Una verificación o una
+        # revocación nunca modifica la declaración: se añade otra fila. Las excepciones anteriores
+        # (http_public_exceptions) no se convierten: no tienen verificación y no autorizan nada.
+        statements=(
+            (
+                "CREATE TABLE http_authorizations ("
+                "id TEXT PRIMARY KEY CHECK (length(id) = 36), "
+                "origin TEXT NOT NULL REFERENCES http_targets(origin), "
+                "reference TEXT NOT NULL CHECK (length(reference) BETWEEN 3 AND 120), "
+                "reason TEXT NOT NULL CHECK (length(reason) BETWEEN 10 AND 300), "
+                "declared_by TEXT NOT NULL CHECK (length(declared_by) BETWEEN 3 AND 40), "
+                "declared_at TEXT NOT NULL, "
+                "expires_at TEXT NOT NULL, "
+                "evidence_sha256 TEXT CHECK (evidence_sha256 IS NULL OR length(evidence_sha256) = 64))"
+            ),
+            (
+                "CREATE TRIGGER http_authorizations_are_immutable "
+                "BEFORE UPDATE ON http_authorizations "
+                "BEGIN SELECT RAISE(ABORT, 'las declaraciones de autorización no se modifican'); END"
+            ),
+            (
+                "CREATE TRIGGER http_authorizations_are_not_deleted "
+                "BEFORE DELETE ON http_authorizations "
+                "BEGIN SELECT RAISE(ABORT, 'las declaraciones de autorización no se borran'); END"
+            ),
+            (
+                "CREATE TABLE http_authorization_revocations ("
+                "authorization_id TEXT PRIMARY KEY REFERENCES http_authorizations(id), "
+                "reason TEXT NOT NULL CHECK (length(reason) BETWEEN 10 AND 300), "
+                "revoked_by TEXT NOT NULL CHECK (length(revoked_by) BETWEEN 3 AND 40), "
+                "revoked_at TEXT NOT NULL)"
+            ),
+            (
+                "CREATE TRIGGER http_authorization_revocations_are_immutable "
+                "BEFORE UPDATE ON http_authorization_revocations "
+                "BEGIN SELECT RAISE(ABORT, 'las revocaciones no se modifican'); END"
+            ),
+            (
+                "CREATE TRIGGER http_authorization_revocations_are_not_deleted "
+                "BEFORE DELETE ON http_authorization_revocations "
+                "BEGIN SELECT RAISE(ABORT, 'las revocaciones no se borran'); END"
+            ),
+            (
+                "CREATE TABLE http_verifications ("
+                "id TEXT PRIMARY KEY CHECK (length(id) = 36), "
+                "authorization_id TEXT NOT NULL REFERENCES http_authorizations(id), "
+                "method TEXT NOT NULL CHECK (method IN ('dns_txt', 'http_token')), "
+                "addresses TEXT NOT NULL CHECK (length(addresses) BETWEEN 2 AND 4000), "
+                "verified_by TEXT NOT NULL CHECK (length(verified_by) BETWEEN 3 AND 40), "
+                "verified_at TEXT NOT NULL)"
+            ),
+            (
+                "CREATE TRIGGER http_verifications_are_immutable "
+                "BEFORE UPDATE ON http_verifications "
+                "BEGIN SELECT RAISE(ABORT, 'las verificaciones no se modifican'); END"
+            ),
+            (
+                "CREATE TRIGGER http_verifications_are_not_deleted "
+                "BEFORE DELETE ON http_verifications "
+                "BEGIN SELECT RAISE(ABORT, 'las verificaciones no se borran'); END"
+            ),
+        ),
+        down=(
+            "DROP TRIGGER http_verifications_are_not_deleted",
+            "DROP TRIGGER http_verifications_are_immutable",
+            "DROP TABLE http_verifications",
+            "DROP TRIGGER http_authorization_revocations_are_not_deleted",
+            "DROP TRIGGER http_authorization_revocations_are_immutable",
+            "DROP TABLE http_authorization_revocations",
+            "DROP TRIGGER http_authorizations_are_not_deleted",
+            "DROP TRIGGER http_authorizations_are_immutable",
+            "DROP TABLE http_authorizations",
+        ),
+    ),
+    Migration(
+        version=19,
+        name="verificacion_autorizaciones",
+        # Desafíos de verificación técnica. Solo se guarda la huella SHA-256 del token: el token se muestra
+        # una vez al administrador y no se puede recuperar. Un desafío pertenece a una declaración concreta.
+        # Cuando una verificación se completa, se añade una fila de uso que lo consume: la unicidad de
+        # challenge_id impide reutilizar un desafío aunque dos peticiones lleguen a la vez.
+        statements=(
+            (
+                "CREATE TABLE http_verification_challenges ("
+                "id TEXT PRIMARY KEY CHECK (length(id) = 36), "
+                "authorization_id TEXT NOT NULL REFERENCES http_authorizations(id), "
+                "method TEXT NOT NULL CHECK (method IN ('dns_txt', 'http_token')), "
+                "token_sha256 TEXT NOT NULL CHECK (length(token_sha256) = 64), "
+                "created_by TEXT NOT NULL CHECK (length(created_by) BETWEEN 3 AND 40), "
+                "created_at TEXT NOT NULL, "
+                "expires_at TEXT NOT NULL)"
+            ),
+            (
+                "CREATE TRIGGER http_verification_challenges_are_immutable "
+                "BEFORE UPDATE ON http_verification_challenges "
+                "BEGIN SELECT RAISE(ABORT, 'los desafíos de verificación no se modifican'); END"
+            ),
+            (
+                "CREATE TRIGGER http_verification_challenges_are_not_deleted "
+                "BEFORE DELETE ON http_verification_challenges "
+                "BEGIN SELECT RAISE(ABORT, 'los desafíos de verificación no se borran'); END"
+            ),
+            (
+                "CREATE TABLE http_verification_results ("
+                "verification_id TEXT PRIMARY KEY REFERENCES http_verifications(id), "
+                "challenge_id TEXT NOT NULL UNIQUE REFERENCES http_verification_challenges(id))"
+            ),
+            (
+                "CREATE TRIGGER http_verification_results_are_immutable "
+                "BEFORE UPDATE ON http_verification_results "
+                "BEGIN SELECT RAISE(ABORT, 'los usos de desafíos no se modifican'); END"
+            ),
+            (
+                "CREATE TRIGGER http_verification_results_are_not_deleted "
+                "BEFORE DELETE ON http_verification_results "
+                "BEGIN SELECT RAISE(ABORT, 'los usos de desafíos no se borran'); END"
+            ),
+        ),
+        down=(
+            "DROP TRIGGER http_verification_results_are_not_deleted",
+            "DROP TRIGGER http_verification_results_are_immutable",
+            "DROP TABLE http_verification_results",
+            "DROP TRIGGER http_verification_challenges_are_not_deleted",
+            "DROP TRIGGER http_verification_challenges_are_immutable",
+            "DROP TABLE http_verification_challenges",
+        ),
+    ),
 )
 
 # Tablas cuyas filas se pierden al revertir una migración. Con filas dentro, la reversión se niega
@@ -741,6 +873,8 @@ MIGRATIONS: tuple[Migration, ...] = (
 PROTECTED_BY_MIGRATION: dict[int, tuple[str, ...]] = {
     10: ("audit_runs", "audit_findings", "report_exports"),
     17: ("http_public_exceptions",),
+    18: ("http_authorizations", "http_authorization_revocations", "http_verifications"),
+    19: ("http_verification_challenges", "http_verification_results"),
     11: ("plugin_quarantine", "plugin_history"),
     12: ("plugin_reviews",),
     14: ("http_targets", "http_runs", "http_results", "http_exports"),

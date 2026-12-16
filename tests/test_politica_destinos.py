@@ -10,11 +10,15 @@ from __future__ import annotations
 import io
 import socket
 import sqlite3
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
 
 import pytest
 
+from natxajo_auditor.core.contracts import DeclaracionAutorizacion
 from natxajo_auditor.core.exceptions import AuthorizationError, ValidationError
+from natxajo_auditor.core.utilities import to_iso
 from natxajo_auditor.interfaces.cli.app import ejecutar_cli
 from natxajo_auditor.kernel.composition import DATABASE
 from natxajo_auditor.kernel.kernel import Kernel
@@ -25,12 +29,14 @@ from natxajo_auditor.pruebas.politica import (
     clasificar,
     evaluar,
 )
+from natxajo_auditor.pruebas.repositorio import RepositorioPruebas
 from tests.conftest import ADMIN_PASSWORD, ADMIN_USER
 from tests.laboratorio_http import LaboratorioHttp
 
 CLAVE_OPERADOR = "contraseña-de-operador-2"
 MOTIVO = "Laboratorio aprobado por el responsable de seguridad"
 ORIGEN_PUBLICO = "https://app.ejemplo.test"
+REFERENCIA = "Ticket LAB-1234"
 
 
 def _admin(kernel: Kernel) -> str:
@@ -42,6 +48,29 @@ def _admin(kernel: Kernel) -> str:
 def _fijo(*direcciones: str) -> Callable[[str, int], frozenset[str]]:
     conjunto = frozenset(direcciones)
     return lambda host, puerto: conjunto
+
+
+def _declaracion(motivo: str = MOTIVO, dias: int | None = None) -> DeclaracionAutorizacion:
+    return DeclaracionAutorizacion(referencia=REFERENCIA, motivo=motivo, dias=dias)
+
+
+def _verificar_en_pruebas(
+    kernel: Kernel, token: str, origen: str, direcciones: Iterable[str]
+) -> None:
+    """Deja completada una verificación técnica para la declaración vigente. La verificación real se
+    prueba en test_verificacion_autorizaciones.py; aquí solo se prepara el estado que estas pruebas usan."""
+    autorizacion_id = kernel.pruebas.estado_autorizacion(token, origen)["autorizacion_id"]
+    base = kernel.services.fetch(DATABASE)
+    with base.transaction() as conexion:
+        RepositorioPruebas(base).insertar_verificacion(
+            conexion,
+            id_=str(uuid.uuid4()),
+            autorizacion_id=str(autorizacion_id),
+            metodo="dns_txt",
+            direcciones=frozenset(direcciones),
+            verificada_por=ADMIN_USER,
+            verificada_en=to_iso(datetime.now(UTC)),
+        )
 
 
 # ----- Clasificación ---------------------------------------------------------------------------
@@ -76,33 +105,38 @@ def test_cada_direccion_recibe_su_clase(direccion: str, clase: ClaseDireccion) -
     assert clasificar(direccion) is clase
 
 
-def test_los_destinos_de_laboratorio_se_aceptan_sin_excepcion() -> None:
-    evaluar({"127.0.0.1", "10.0.0.7"}, excepcion_publica=False)
+def test_los_destinos_de_laboratorio_se_aceptan_sin_verificacion() -> None:
+    evaluar({"127.0.0.1", "10.0.0.7"})
 
 
-def test_un_destino_publico_se_rechaza_sin_excepcion_y_nombra_la_direccion() -> None:
+def test_un_destino_publico_se_rechaza_sin_verificacion_y_nombra_la_direccion() -> None:
     with pytest.raises(PoliticaDestinoError, match="8.8.8.8"):
-        evaluar({"8.8.8.8"}, excepcion_publica=False)
+        evaluar({"8.8.8.8"})
 
 
-def test_una_mezcla_de_laboratorio_y_publica_se_rechaza_sin_excepcion() -> None:
+def test_una_mezcla_de_laboratorio_y_publica_se_rechaza_sin_verificacion() -> None:
     with pytest.raises(PoliticaDestinoError, match="destino público"):
-        evaluar({"127.0.0.1", "8.8.8.8"}, excepcion_publica=False)
+        evaluar({"127.0.0.1", "8.8.8.8"})
 
 
-def test_una_excepcion_admite_las_direcciones_publicas() -> None:
-    evaluar({"8.8.8.8", "127.0.0.1"}, excepcion_publica=True)
+def test_una_verificacion_admite_sus_direcciones_publicas() -> None:
+    evaluar({"8.8.8.8", "127.0.0.1"}, publicas_verificadas=frozenset({"8.8.8.8"}))
+
+
+def test_una_direccion_publica_no_verificada_se_rechaza_aunque_otra_lo_este() -> None:
+    with pytest.raises(PoliticaDestinoError, match="1.1.1.1"):
+        evaluar({"8.8.8.8", "1.1.1.1"}, publicas_verificadas=frozenset({"8.8.8.8"}))
 
 
 @pytest.mark.parametrize("direccion", ["0.0.0.0", "224.0.0.1", "169.254.1.1"])
-def test_una_excepcion_nunca_admite_direcciones_no_admitidas(direccion: str) -> None:
+def test_una_verificacion_nunca_admite_direcciones_no_admitidas(direccion: str) -> None:
     with pytest.raises(PoliticaDestinoError, match="no admitida"):
-        evaluar({direccion, "8.8.8.8"}, excepcion_publica=True)
+        evaluar({direccion, "8.8.8.8"}, publicas_verificadas=frozenset({"8.8.8.8"}))
 
 
 def test_un_nombre_sin_direcciones_se_rechaza() -> None:
     with pytest.raises(PoliticaDestinoError, match="no resuelve"):
-        evaluar(set(), excepcion_publica=True)
+        evaluar(set(), publicas_verificadas=frozenset({"8.8.8.8"}))
 
 
 def test_la_politica_es_un_error_de_validacion() -> None:
@@ -134,7 +168,7 @@ def test_un_destino_publico_no_se_registra_sin_excepcion(
     assert plataforma.pruebas.objetivos(token) == []
 
 
-def test_un_destino_publico_se_registra_con_excepcion_y_queda_auditado(
+def test_un_destino_publico_se_registra_con_declaracion_y_queda_auditado(
     plataforma: Kernel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("8.8.8.8"))
@@ -145,12 +179,18 @@ def test_un_destino_publico_se_registra_con_excepcion_y_queda_auditado(
         ORIGEN_PUBLICO,
         confirmed=True,
         autorizacion="Laboratorio local: propietario de prueba",
-        excepcion_publica=MOTIVO,
+        declaracion=_declaracion(),
     )
 
-    assert registro["excepcion_publica"] is True
-    eventos = plataforma.audit.events_of_type("pruebas.excepcion_publica_autorizada")
-    assert eventos[0]["payload"] == {"origen": "https://app.ejemplo.test:443", "motivo": MOTIVO}
+    assert registro["autorizacion_declarada"] is True
+    assert [o["origen"] for o in plataforma.pruebas.objetivos(token)] == [
+        "https://app.ejemplo.test:443"
+    ]
+    eventos = plataforma.audit.events_of_type("pruebas.autorizacion_declarada")
+    assert len(eventos) == 1
+    assert eventos[0]["payload"]["origen"] == "https://app.ejemplo.test:443"
+    assert eventos[0]["payload"]["referencia"] == REFERENCIA
+    assert eventos[0]["payload"]["motivo"] == MOTIVO
     assert eventos[0]["actor"] == ADMIN_USER
 
 
@@ -166,7 +206,24 @@ def test_un_motivo_corto_no_registra_nada(
             ORIGEN_PUBLICO,
             confirmed=True,
             autorizacion="Laboratorio local: propietario de prueba",
-            excepcion_publica="corto",
+            declaracion=_declaracion(motivo="corto"),
+        )
+    assert plataforma.pruebas.objetivos(token) == []
+
+
+def test_una_referencia_no_valida_no_registra_nada(
+    plataforma: Kernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("8.8.8.8"))
+    token = _admin(plataforma)
+
+    with pytest.raises(ValidationError, match="referencia"):
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            ORIGEN_PUBLICO,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+            declaracion=DeclaracionAutorizacion(referencia="x", motivo=MOTIVO),
         )
     assert plataforma.pruebas.objetivos(token) == []
 
@@ -198,18 +255,18 @@ def test_un_nombre_que_no_resuelve_se_registra_y_la_ejecucion_lo_rechaza(
     assert plataforma.pruebas.historial(token) == []
 
 
-# ----- Excepciones para objetivos ya registrados -------------------------------------------------
+# ----- Declaraciones para objetivos ya registrados -----------------------------------------------
 
 
-def test_una_excepcion_se_autoriza_una_sola_vez_y_solo_para_un_objetivo_registrado(
+def test_una_declaracion_exige_un_objetivo_registrado(
     plataforma: Kernel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("127.0.0.1"))
     token = _admin(plataforma)
 
     with pytest.raises(ValidationError, match="no está registrado"):
-        plataforma.pruebas.autorizar_excepcion_publica(
-            token, ORIGEN_PUBLICO, MOTIVO, confirmed=True
+        plataforma.pruebas.declarar_autorizacion(
+            token, ORIGEN_PUBLICO, _declaracion(), confirmed=True
         )
 
     plataforma.pruebas.registrar_objetivo(
@@ -218,19 +275,36 @@ def test_una_excepcion_se_autoriza_una_sola_vez_y_solo_para_un_objetivo_registra
         confirmed=True,
         autorizacion="Laboratorio local: propietario de prueba",
     )
-    autorizada = plataforma.pruebas.autorizar_excepcion_publica(
-        token, ORIGEN_PUBLICO, MOTIVO, confirmed=True
+    declarada = plataforma.pruebas.declarar_autorizacion(
+        token, ORIGEN_PUBLICO, _declaracion(), confirmed=True
     )
-    assert autorizada["motivo"] == MOTIVO
-    with pytest.raises(ValidationError, match="ya tiene una excepción"):
-        plataforma.pruebas.autorizar_excepcion_publica(
-            token, ORIGEN_PUBLICO, MOTIVO, confirmed=True
-        )
+    assert declarada["referencia"] == REFERENCIA
+    assert declarada["expira_en"] > declarada["declarada_en"]
 
 
-def test_autorizar_una_excepcion_exige_confirmacion(
+def test_cada_declaracion_queda_como_historial_y_la_vigente_es_la_ultima(
     plataforma: Kernel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("127.0.0.1"))
+    token = _admin(plataforma)
+    plataforma.pruebas.registrar_objetivo(
+        token,
+        ORIGEN_PUBLICO,
+        confirmed=True,
+        autorizacion="Laboratorio local: propietario de prueba",
+    )
+    plataforma.pruebas.declarar_autorizacion(token, ORIGEN_PUBLICO, _declaracion(), confirmed=True)
+    segunda = plataforma.pruebas.declarar_autorizacion(
+        token, ORIGEN_PUBLICO, _declaracion(), confirmed=True
+    )
+
+    estado = plataforma.pruebas.estado_autorizacion(token, ORIGEN_PUBLICO)
+    assert estado["autorizacion_id"] == segunda["autorizacion_id"]
+    base = plataforma.services.fetch(DATABASE)
+    assert base.fetchall("SELECT COUNT(*) FROM http_authorizations") == [(2,)]
+
+
+def test_declarar_exige_confirmacion(plataforma: Kernel, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("127.0.0.1"))
     token = _admin(plataforma)
     plataforma.pruebas.registrar_objetivo(
@@ -241,12 +315,12 @@ def test_autorizar_una_excepcion_exige_confirmacion(
     )
 
     with pytest.raises(AuthorizationError, match="confirmación"):
-        plataforma.pruebas.autorizar_excepcion_publica(
-            token, ORIGEN_PUBLICO, MOTIVO, confirmed=False
+        plataforma.pruebas.declarar_autorizacion(
+            token, ORIGEN_PUBLICO, _declaracion(), confirmed=False
         )
 
 
-def test_un_operador_no_autoriza_excepciones(
+def test_un_operador_no_declara_autorizaciones(
     plataforma: Kernel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("127.0.0.1"))
@@ -262,12 +336,12 @@ def test_un_operador_no_autoriza_excepciones(
     plataforma.security.reauthenticate(token, CLAVE_OPERADOR)
 
     with pytest.raises(AuthorizationError):
-        plataforma.pruebas.autorizar_excepcion_publica(
-            token, ORIGEN_PUBLICO, MOTIVO, confirmed=True
+        plataforma.pruebas.declarar_autorizacion(
+            token, ORIGEN_PUBLICO, _declaracion(), confirmed=True
         )
 
 
-def test_las_excepciones_no_se_modifican_ni_se_borran(
+def test_las_declaraciones_no_se_modifican_ni_se_borran(
     plataforma: Kernel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("8.8.8.8"))
@@ -277,14 +351,14 @@ def test_las_excepciones_no_se_modifican_ni_se_borran(
         ORIGEN_PUBLICO,
         confirmed=True,
         autorizacion="Laboratorio local: propietario de prueba",
-        excepcion_publica=MOTIVO,
+        declaracion=_declaracion(),
     )
     base = plataforma.services.fetch(DATABASE)
 
     with pytest.raises(sqlite3.DatabaseError), base.transaction() as conexion:
-        conexion.execute("UPDATE http_public_exceptions SET reason = 'otro motivo de prueba'")
+        conexion.execute("UPDATE http_authorizations SET reason = 'otro motivo de prueba'")
     with pytest.raises(sqlite3.DatabaseError), base.transaction() as conexion:
-        conexion.execute("DELETE FROM http_public_exceptions")
+        conexion.execute("DELETE FROM http_authorizations")
 
 
 # ----- Comprobación durante la ejecución --------------------------------------------------------
@@ -354,7 +428,7 @@ def test_una_resolucion_posterior_que_anade_una_direccion_publica_detiene_la_eje
     assert estados[1:] == ["SKIPPED"] * (len(estados) - 1)
 
 
-def test_con_excepcion_autorizada_la_ejecucion_se_completa(
+def test_con_declaracion_y_verificacion_la_ejecucion_se_completa(
     plataforma: Kernel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with LaboratorioHttp() as lab:
@@ -365,8 +439,9 @@ def test_con_excepcion_autorizada_la_ejecucion_se_completa(
             lab.origen,
             confirmed=True,
             autorizacion="Laboratorio local: propietario de prueba",
-            excepcion_publica=MOTIVO,
+            declaracion=_declaracion(),
         )
+        _verificar_en_pruebas(plataforma, token, lab.origen, {"127.0.0.1", "8.8.8.8"})
         ejecucion = plataforma.pruebas.ejecutar_suite(
             token,
             suite="validation",
@@ -378,6 +453,59 @@ def test_con_excepcion_autorizada_la_ejecucion_se_completa(
 
     assert ejecucion["estado"] == "completada"
     assert {r["resultado"] for r in ejecucion["resultados"]} == {"PASS"}
+
+
+def test_una_declaracion_sin_verificacion_no_ejecuta_destinos_publicos(
+    plataforma: Kernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with LaboratorioHttp() as lab:
+        monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("127.0.0.1", "8.8.8.8"))
+        token = _admin(plataforma)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+            declaracion=_declaracion(),
+        )
+        with pytest.raises(PoliticaDestinoError, match="verificación técnica"):
+            plataforma.pruebas.ejecutar_suite(
+                token,
+                suite="validation",
+                objetivo=lab.origen,
+                formulario_id="login",
+                cuentas=["a"],
+                confirmed=True,
+            )
+        assert plataforma.pruebas.historial(token) == []
+
+
+def test_la_verificacion_no_cubre_una_direccion_publica_que_no_se_verifico(
+    plataforma: Kernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with LaboratorioHttp() as lab:
+        monkeypatch.setattr(
+            plataforma.pruebas, "_resolver", _fijo("127.0.0.1", "8.8.8.8", "1.1.1.1")
+        )
+        token = _admin(plataforma)
+        plataforma.pruebas.registrar_objetivo(
+            token,
+            lab.origen,
+            confirmed=True,
+            autorizacion="Laboratorio local: propietario de prueba",
+            declaracion=_declaracion(),
+        )
+        _verificar_en_pruebas(plataforma, token, lab.origen, {"127.0.0.1", "8.8.8.8"})
+        with pytest.raises(PoliticaDestinoError, match="1.1.1.1"):
+            plataforma.pruebas.ejecutar_suite(
+                token,
+                suite="validation",
+                objetivo=lab.origen,
+                formulario_id="login",
+                cuentas=["a"],
+                confirmed=True,
+            )
+        assert plataforma.pruebas.historial(token) == []
 
 
 # ----- Interfaz de línea de comandos -----------------------------------------------------------
@@ -414,10 +542,10 @@ def test_la_cli_rechaza_un_destino_publico_y_explica_la_excepcion(
 
     assert codigo == 2
     assert "destino público" in errores
-    assert "excepción" in errores
+    assert "Declare la autorización" in errores
 
 
-def test_la_cli_registra_con_excepcion_y_la_autoriza_despues(
+def test_la_cli_registra_con_declaracion_y_la_autoriza_despues(
     plataforma: Kernel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(plataforma.pruebas, "_resolver", _fijo("8.8.8.8"))
@@ -432,11 +560,13 @@ def test_la_cli_registra_con_excepcion_y_la_autoriza_despues(
         "Laboratorio local: propietario de prueba",
         "--excepcion-publica",
         MOTIVO,
+        "--referencia",
+        REFERENCIA,
     )
     assert codigo == 0
-    assert "excepción autorizada" in salida
+    assert "autorización declarada" in salida
 
-    # Un objetivo público sin excepción sigue rechazado aunque otro ya tenga la suya.
+    # Un objetivo público sin declaración sigue rechazado aunque otro ya la tenga.
     codigo, _, _ = _cli(
         plataforma,
         "targets",
@@ -455,7 +585,14 @@ def test_allow_public_exige_motivo_y_confirmacion(plataforma: Kernel) -> None:
     assert "--motivo" in errores
 
     codigo, _, errores = _cli(
-        plataforma, "targets", "allow-public", ORIGEN_PUBLICO, "--motivo", MOTIVO
+        plataforma,
+        "targets",
+        "allow-public",
+        ORIGEN_PUBLICO,
+        "--motivo",
+        MOTIVO,
+        "--referencia",
+        REFERENCIA,
     )
     assert codigo == 2
     assert "--confirmar" in errores
