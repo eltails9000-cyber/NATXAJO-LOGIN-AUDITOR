@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 
@@ -785,3 +786,52 @@ def test_el_administrador_exige_autorizacion_y_lee_un_formulario_por_la_gui(
         "usuario",
         "clave",
     }
+
+
+# ----- Consulta de la autorización de un objetivo por su origen -------------------------------
+
+ORIGEN_CONSULTADO = "http://127.0.0.1:8080"
+
+
+def consultar_autorizacion(cliente: ClienteGui, origen: str) -> Respuesta:
+    return cliente.pedir("GET", "/api/pruebas/autorizacion?" + urlencode({"origen": origen}))
+
+
+def test_la_gui_consulta_un_objetivo_registrado_por_su_origen(admin: ClienteGui) -> None:
+    assert registrar_objetivo(admin, ORIGEN_CONSULTADO).estado == 200
+
+    respuesta = consultar_autorizacion(admin, ORIGEN_CONSULTADO)
+
+    assert respuesta.estado == 200
+    assert respuesta.datos["origen"] == ORIGEN_CONSULTADO
+    assert respuesta.datos["estado"] == "sin_declaracion"
+
+
+def test_la_gui_rechaza_un_origen_no_registrado_con_el_texto_del_servicio(
+    admin: ClienteGui,
+) -> None:
+    respuesta = consultar_autorizacion(admin, "http://127.0.0.1:9999")
+
+    assert respuesta.estado != 200
+    assert respuesta.mensaje == "el objetivo no está registrado"
+
+
+def test_la_consulta_exige_el_origen_y_no_admite_otros_campos(admin: ClienteGui) -> None:
+    sin_origen = admin.pedir("GET", "/api/pruebas/autorizacion")
+    con_campo_extra = admin.pedir(
+        "GET",
+        "/api/pruebas/autorizacion?" + urlencode({"origen": ORIGEN_CONSULTADO, "cuenta": "x"}),
+    )
+
+    assert sin_origen.estado == 422
+    assert con_campo_extra.estado == 422
+
+
+def test_la_consulta_de_autorizacion_exige_sesion(app: GuiApp) -> None:
+    anonimo = ClienteGui(app)
+    anonimo.pedir("GET", "/api/sesion")
+
+    respuesta = consultar_autorizacion(anonimo, ORIGEN_CONSULTADO)
+
+    assert respuesta.estado >= 400
+    assert "estado" not in (respuesta.datos or {})

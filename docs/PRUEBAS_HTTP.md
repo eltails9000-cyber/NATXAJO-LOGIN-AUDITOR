@@ -423,10 +423,18 @@ En la terminal, las opciones de autorización están en el submenú de pruebas H
 Diferencias que se mantienen a propósito:
 
 - La opción `13` pide un origen opcional: con origen muestra ese objetivo, como `targets estado`; vacío lista todos.
-  La GUI muestra la lista completa y resalta el objetivo elegido; no tiene una consulta por origen separada.
+  La GUI muestra la lista completa de objetivos con su estado. Su consulta por origen,
+  `GET /api/pruebas/autorizacion?origen=…`, usa el mismo servicio que `targets estado`: un origen no registrado se
+  rechaza con el mismo texto en las tres interfaces.
 - En la terminal, el permiso de contacto HTTP es una pregunta propia antes de la confirmación general. En la CLI
   es `--contacto-confirmado` y en la GUI una casilla. Sin ese permiso no se abre ninguna conexión.
-- La CLI conserva el nombre `--excepcion-publica` para la declaración. Renombrarlo está pendiente.
+- La CLI conserva el nombre `--excepcion-publica` para la declaración. Renombrarlo cambiaría un comando ya existente:
+  queda pendiente de decisión.
+
+Los días de vigencia se validan igual en las tres interfaces. Un texto que no es un entero con signo opcional
+(`30.5`, `abc`, `+5`) da «los días de caducidad deben ser un número entero». Un valor fuera de 1 a 90, también un
+negativo, da «la caducidad debe estar entre 1 y 90 días». La CLI aceptaba `+5` y mostraba el texto de uso de
+argparse ante un valor no numérico; ahora sigue las mismas reglas que la GUI y la terminal.
 
 Limitaciones de esta parte:
 

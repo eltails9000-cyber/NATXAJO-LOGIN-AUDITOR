@@ -413,6 +413,12 @@ class ReadModels:
             "catalogo": pruebas.catalogo(token),
         }
 
+    def pruebas_autorizacion(self, token: str, origen: str) -> dict[str, object]:
+        """Estado de la autorización de un objetivo, como «targets estado» en la CLI. Un origen no
+        registrado se rechaza con el mismo texto del servicio, no con un filtro de la lista."""
+        _require_platform(self.viewer(token))
+        return self._kernel.pruebas.estado_autorizacion(token, origen)
+
     def pruebas_validacion(self, token: str, formulario: str) -> dict[str, object]:
         """Controles de configuración de un formulario, sin enviar ninguna petición."""
         _require_platform(self.viewer(token))

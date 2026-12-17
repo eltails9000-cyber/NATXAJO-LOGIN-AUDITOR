@@ -40,14 +40,24 @@ class Origen:
 def normalizar_origen(texto: str) -> Origen:
     """Origen canónico a partir de una URL base. Rechaza todo lo que no sea esquema, host y puerto."""
     valor = texto.strip()
-    if not valor or len(valor) > MAX_ORIGEN_LEN:
-        raise ValidationError("el origen está vacío o es demasiado largo")
+    if not valor:
+        raise ValidationError("el origen está vacío")
+    if len(valor) > MAX_ORIGEN_LEN:
+        raise ValidationError(f"el origen supera los {MAX_ORIGEN_LEN} caracteres")
     partes = urllib.parse.urlsplit(valor)
+    if not partes.scheme:
+        raise ValidationError("falta el esquema: el origen debe empezar por http:// o https://")
     if partes.scheme not in PUERTOS_POR_DEFECTO:
         raise ValidationError("el origen debe empezar por http:// o https://")
     if "@" in partes.netloc or partes.username is not None or partes.password is not None:
         raise ValidationError("el origen no admite usuario ni contraseña en la URL")
-    if partes.path not in ("", "/") or partes.query or partes.fragment:
+    if (
+        partes.path not in ("", "/")
+        or partes.query
+        or partes.fragment
+        or "?" in valor
+        or "#" in valor
+    ):
         raise ValidationError(
             "el origen solo admite esquema, host y puerto, por ejemplo https://example.com:8443; "
             "no admite ruta, consulta ni fragmento. La ruta se indica aparte, en el endpoint"

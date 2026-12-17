@@ -477,3 +477,30 @@ def test_estados_autorizacion_lista_cada_objetivo_con_su_estado(
     assert estados["https://app.ejemplo.test:443"]["estado"] == "sin_verificacion"
     assert estados["https://127.0.0.1:8443"]["estado"] == "sin_declaracion"
     assert estados["https://127.0.0.1:8443"]["autorizacion_id"] is None
+
+
+@pytest.mark.parametrize("texto", ["+5", "-", "1e2", " 5", "30.5", "٣"])
+def test_declaracion_desde_campos_rechaza_lo_que_no_es_un_entero_ascii(texto: str) -> None:
+    with pytest.raises(ValidationError, match="número entero"):
+        declaracion_desde_campos("REF-1234", "Motivo de prueba suficiente", texto, "")
+
+
+def test_un_negativo_o_un_numero_enorme_llega_al_servicio_fuera_de_rango() -> None:
+    # El servicio los rechaza con el mensaje de rango. Un número de más de nueve cifras no se convierte:
+    # se sustituye por ±10^9, que queda fuera de rango, así que nunca falla la conversión.
+    negativo = declaracion_desde_campos("REF-1234", "Motivo de prueba suficiente", "-1", "")
+    enorme = declaracion_desde_campos("REF-1234", "Motivo de prueba suficiente", "9" * 40, "")
+    assert negativo.dias == -1
+    assert enorme.dias == 10**9
+
+
+def test_los_ceros_a_la_izquierda_no_cuentan_como_cifras_del_numero() -> None:
+    # Más de nueve caracteres, pero solo 30 días: no debe tratarse como número enorme.
+    assert (
+        declaracion_desde_campos("REF-1234", "Motivo de prueba suficiente", "0000000030", "").dias
+        == 30
+    )
+    assert (
+        declaracion_desde_campos("REF-1234", "Motivo de prueba suficiente", "-0000000030", "").dias
+        == -30
+    )

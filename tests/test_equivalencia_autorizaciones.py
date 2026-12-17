@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Final, cast
+from urllib.parse import urlencode
 
 import pytest
 
@@ -273,7 +274,7 @@ class _Interfaz:
         self,
         origen: str,
         *,
-        dias: int | None = None,
+        dias: int | str | None = None,
         evidencia: str | None = None,
         confirmado: bool = True,
     ) -> dict[str, object]:
@@ -360,17 +361,15 @@ class _Interfaz:
                 expira=declaracion.group(3) if declaracion else None,
                 evidencia=evidencia.group(1) if evidencia else None,
             )
-        filas = cast(list[dict[str, Any]], self._gui("GET", "/api/pruebas")["autorizaciones"])
-        fila = next((f for f in filas if f["origen"] == origen), None)
-        if fila is None:
-            raise _Rechazado("el objetivo no está registrado")
+        # La GUI consulta un objetivo por su origen, como la CLI: el rechazo lo decide el servicio.
+        datos = self._gui("GET", "/api/pruebas/autorizacion?" + urlencode({"origen": origen}))
         return _estado(
-            fila["estado"],
-            fila["referencia"],
-            fila["verificacion"],
-            declarada=fila["declarada_en"],
-            expira=fila["expira_en"],
-            evidencia=fila["evidencia_sha256"],
+            datos["estado"],
+            datos["referencia"],
+            datos["verificacion"],
+            declarada=datos["declarada_en"],
+            expira=datos["expira_en"],
+            evidencia=datos["evidencia_sha256"],
         )
 
     def iniciar(self, origen: str, metodo: str, *, confirmado: bool = True) -> _Inicio:
@@ -636,8 +635,7 @@ def test_consultar_un_origen_no_registrado_se_rechaza_igual(tmp_path: Path, ento
             admin.alta(ORIGEN_PRIVADO)
             rechazos[nombre] = _rechazo(admin.estado, OTRO_ORIGEN_PRIVADO)
 
-    # CLI y terminal lo rechazan con el texto del servicio. La GUI no tiene consulta por origen: filtra
-    # su lista, así que su rechazo lo decide el arnés; por eso aquí se compara con el mismo texto.
+    # Las tres lo rechazan con el texto del servicio: la GUI consulta el mismo origen por su endpoint.
     assert (
         rechazos["cli"]
         == rechazos["terminal"]
@@ -806,3 +804,21 @@ def test_sin_confirmacion_no_cambia_nada_en_ninguna(tmp_path: Path, entorno: Non
         assert alta and revocacion, nombre
         assert sin_registro == "el objetivo no está registrado", nombre
         assert estado == SIN_VERIFICACION, nombre
+
+
+@pytest.mark.parametrize("dias", ["0", "91", "abc", "30.5", "-1", "+5", "9" * 20])
+def test_una_caducidad_invalida_se_rechaza_igual_y_no_cambia_el_estado(
+    tmp_path: Path, entorno: None, dias: str
+) -> None:
+    resultados: dict[str, tuple[str, dict[str, object]]] = {}
+    for nombre in INTERFACES:
+        with _plataforma_de(nombre, tmp_path / nombre, direcciones=["127.0.0.1"]) as abrir:
+            admin = abrir()
+            admin.alta(ORIGEN_PRIVADO)
+            rechazo = _rechazo(admin.declarar, ORIGEN_PRIVADO, dias=dias)
+            resultados[nombre] = (rechazo, admin.estado(ORIGEN_PRIVADO))
+
+    assert resultados["cli"] == resultados["terminal"] == resultados["gui"], resultados
+    rechazo, estado = resultados["gui"]
+    assert "caducidad" in rechazo or "días" in rechazo, rechazo
+    assert estado == SIN_DECLARACION

@@ -493,9 +493,11 @@ class _Arbol:
                 metavar="TEXTO",
                 help="referencia de la autorización: ticket, contrato o expediente (3 a 120 caracteres)",
             )
+            # Texto, no entero: la validación la hace declaracion_desde_campos, la misma que usan la GUI y
+            # la terminal. Así un valor inválido da el mismo mensaje en las tres interfaces.
             parser.add_argument(
                 "--dias",
-                type=int,
+                type=str,
                 default=None,
                 metavar="N",
                 help="vigencia de la autorización en días (1 a 90; por defecto, la configuración)",

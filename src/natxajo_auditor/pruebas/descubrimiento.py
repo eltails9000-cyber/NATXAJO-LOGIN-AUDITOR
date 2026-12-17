@@ -105,16 +105,22 @@ def _tipo_de(etiqueta: str, datos: dict[str, str]) -> str:
 def separar_url(texto: str) -> tuple[Origen, str]:
     """Origen y ruta de la URL de una página. Rechaza consulta, fragmento y credenciales."""
     valor = texto.strip()
-    if not valor or len(valor) > MAX_URL_LEN:
-        raise ValidationError("la URL está vacía o es demasiado larga")
+    if not valor:
+        raise ValidationError("la URL está vacía")
+    if len(valor) > MAX_URL_LEN:
+        raise ValidationError(f"la URL supera los {MAX_URL_LEN} caracteres")
     try:
         partes = urlsplit(valor)
     except ValueError as exc:
         raise ValidationError("la URL no es válida") from exc
-    if partes.query or partes.fragment:
+    # Un «?» o un «#» sin nada detrás no cambia la página, pero el texto no es el que el usuario cree
+    # haber escrito: se rechaza en lugar de descartarlo en silencio.
+    if partes.query or partes.fragment or "?" in valor or "#" in valor:
         raise ValidationError(
             "indique la página sin consulta ni fragmento; los parámetros se configuran"
         )
+    if not partes.scheme:
+        raise ValidationError("falta el esquema: escriba la URL con http:// o https://")
     origen = normalizar_origen(f"{partes.scheme}://{partes.netloc}")
     ruta = partes.path or "/"
     if RUTA.fullmatch(ruta) is None:
