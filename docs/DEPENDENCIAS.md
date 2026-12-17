@@ -11,7 +11,7 @@ resto de la aplicación no lo necesitan: el módulo se importa de forma diferida
 
 | Paquete | Rango declarado | Versión fijada | Comprobación |
 |---|---|---|---|
-| dnspython | `>=2.9.2,<3` | 2.9.2 | Según la página del índice PyPI (consulta de lectura del 2026-12-13), publicada el 2026-11-03. No se ha instalado ni ejecutado en el entorno de desarrollo: no había acceso al índice. |
+| dnspython | `>=2.9.2,<3` | 2.9.2 | Según la página del índice PyPI (consulta de lectura del 2026-12-13), publicada el 2026-11-03. Instalada y usada en el entorno de validación (Linux, Python 3.13.18) con un servidor DNS local. La resolución DNS pública real no se ha probado: no se consulta ningún dominio externo. |
 
 ## Desarrollo: rangos declarados
 
@@ -146,7 +146,8 @@ Estado de la última sesión de verificación. Un estado `NOT TESTED` significa 
 | `mypy --strict src` | mypy 2.3.1, `python_version = "3.11"` | PASS |
 | Suite completa tras la fase 2 de autorizaciones | Python 3.13.18, Linux | PASS: 1966 pasadas, 16 omitidas (solo Windows o PowerShell), 0 fallidas. |
 | Verificación HTTP y DNS de objetivos (`tests/test_verificacion_autorizaciones.py`) | Python 3.13.18, Linux | PASS, 35 pruebas. El HTTP usa el laboratorio HTTPS local; el DNS usa un resolutor TXT inyectado. Ningún host público se contacta. |
-| Verificación DNS con `dnspython` real | Linux, dnspython 2.9.2 | NOT TESTED. No está instalado y no hay acceso al índice. |
+| Suite completa tras la validación final de la autorización | Python 3.13.18, Linux, venv con dnspython 2.9.2 y Playwright | PASS: 2012 pasadas, 16 omitidas (solo Windows o PowerShell), 0 fallidas, 0 con error (2028 recogidas). |
+| Verificación DNS con `dnspython` real (`tests/test_dns_adaptador_real.py`) | Linux, Python 3.13.18, dnspython 2.9.2, servidor DNS local en 127.0.0.1 | PASS, 8 pruebas. Cubren la consulta del nombre exacto, la búsqueda por sufijos desactivada, los errores de red y el flujo de verificación completo. Resolución DNS pública real: NOT TESTED, a propósito, sin contactar dominios externos. |
 
 Las cifras de versiones anteriores de este documento (302 casos y 61 archivos) no corresponden al
 estado actual del repositorio. Una fila anterior de Python 3.11 usaba paquetes del entorno 3.13, así
