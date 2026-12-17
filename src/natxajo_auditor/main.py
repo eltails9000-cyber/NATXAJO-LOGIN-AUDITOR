@@ -116,7 +116,12 @@ def main(argv: Sequence[str] | None = None, project_root: Path | None = None) ->
     try:
         if args.gui:
             return run_gui(kernel, open_browser=not args.sin_navegador)
-        return run_terminal(kernel)
+        try:
+            return run_terminal(kernel)
+        except KeyboardInterrupt:
+            # Ctrl+C en el login o en la instalación: sale sin traza. Una sesión abierta ya se cierra
+            # dentro de la terminal; la instalación, si no se completó, queda pendiente.
+            return 130
     finally:
         kernel.stop()
 

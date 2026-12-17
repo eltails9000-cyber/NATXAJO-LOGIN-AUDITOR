@@ -17,7 +17,7 @@ from urllib.parse import urljoin, urlsplit
 
 from natxajo_auditor.core.exceptions import ValidationError
 from natxajo_auditor.pruebas.desafios import desafios_en
-from natxajo_auditor.pruebas.modelo import ruta_admisible
+from natxajo_auditor.pruebas.modelo import RUTA, ruta_admisible
 from natxajo_auditor.pruebas.objetivos import Origen, normalizar_origen
 
 MAX_URL_LEN: Final = 600
@@ -117,6 +117,11 @@ def separar_url(texto: str) -> tuple[Origen, str]:
         )
     origen = normalizar_origen(f"{partes.scheme}://{partes.netloc}")
     ruta = partes.path or "/"
+    if RUTA.fullmatch(ruta) is None:
+        raise ValidationError(
+            "la ruta solo admite letras, números y los signos / . _ -, sin espacios ni caracteres "
+            "codificados, y con 200 caracteres como máximo"
+        )
     if not ruta_admisible(ruta):
         raise ValidationError(
             "la ruta de la página no es admisible: no puede llevar un segmento con forma de secreto"

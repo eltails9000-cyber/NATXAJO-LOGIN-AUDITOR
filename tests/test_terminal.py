@@ -1,7 +1,11 @@
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+import pytest
+
+import natxajo_auditor.main as principal
 from natxajo_auditor.interfaces.terminal.app import run_terminal
+from natxajo_auditor.kernel.composition import DATABASE
 from natxajo_auditor.kernel.kernel import SERVICE_VERSIONS, Kernel
 from tests.conftest import ADMIN_PASSWORD, ADMIN_USER
 
@@ -165,3 +169,81 @@ def test_auditor_menu_hides_options_it_cannot_use(kernel: Kernel, admin: tuple[s
     assert "Estado del sistema" in menu
     assert "Cargar una versión" not in menu
     assert "Opción no disponible para su cuenta" in lines
+
+
+def _interrumpido_tras(answers: Iterable[str]) -> Callable[[str], str]:
+    """Lector que simula Ctrl+C cuando se agotan las respuestas, como haría una persona."""
+    iterator = iter(answers)
+
+    def read(prompt: str) -> str:
+        try:
+            return next(iterator)
+        except StopIteration:
+            raise KeyboardInterrupt from None
+
+    return read
+
+
+def _sesiones_cerradas(kernel: Kernel) -> int:
+    filas = kernel.services.fetch(DATABASE).fetchall(
+        "SELECT id FROM audit_events WHERE event_type = 'session.closed'"
+    )
+    return len(filas)
+
+
+def test_una_entrada_cerrada_dentro_de_un_submenu_cierra_la_sesion(
+    kernel: Kernel, admin: tuple[str, str]
+) -> None:
+    antes = _sesiones_cerradas(kernel)
+    # «34» abre el submenú de pruebas HTTP; el fin de entrada llega dentro de él.
+    code = run_terminal(
+        kernel,
+        read=_scripted([ADMIN_USER, "34"]),
+        write=lambda _line: None,
+        read_secret=_scripted([ADMIN_PASSWORD]),
+    )
+    assert code == 0
+    assert _sesiones_cerradas(kernel) == antes + 1
+
+
+def test_una_interrupcion_dentro_de_un_submenu_cierra_la_sesion(
+    kernel: Kernel, admin: tuple[str, str]
+) -> None:
+    antes = _sesiones_cerradas(kernel)
+    code = run_terminal(
+        kernel,
+        read=_interrumpido_tras([ADMIN_USER, "34"]),
+        write=lambda _line: None,
+        read_secret=_scripted([ADMIN_PASSWORD]),
+    )
+    assert code == 0
+    assert _sesiones_cerradas(kernel) == antes + 1
+
+
+def test_una_interrupcion_en_el_login_sale_con_130_sin_traza(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # main() convierte la interrupción en un código de salida. run_terminal la propaga: la instalación
+    # interrumpida queda pendiente y lo prueba test_primer_admin_verificacion.
+    paradas: list[bool] = []
+
+    class Plataforma:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def start(self) -> None:
+            pass
+
+        def stop(self) -> None:
+            paradas.append(True)
+
+    def interrumpida(_kernel: object) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(principal, "resolver_raiz", lambda _raiz: tmp_path)
+    monkeypatch.setattr(principal, "Kernel", Plataforma)
+    monkeypatch.setattr(principal, "RuntimeContext", lambda **_kwargs: None)
+    monkeypatch.setattr(principal, "run_terminal", interrumpida)
+
+    assert principal.main([], project_root=tmp_path) == 130
+    assert paradas == [True]

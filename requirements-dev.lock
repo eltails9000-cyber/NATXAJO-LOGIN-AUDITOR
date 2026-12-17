@@ -3,8 +3,8 @@
 # Versiones probadas en Linux (Python 3.13.18): pytest 9.1.1, ruff 0.16.9, mypy 2.3.1, pyyaml 6.0.3.
 # Para las pruebas GUI, playwright 1.63.0. La verificación con Python 3.11 queda pendiente (ver
 # docs/DEPENDENCIAS.md).
-# dnspython 2.9.2 es la única dependencia de ejecución. No se ha instalado ni ejecutado en el entorno
-# de desarrollo: no había acceso al índice de paquetes. Ver docs/DEPENDENCIAS.md.
+# dnspython 2.9.2 es la única dependencia de ejecución. Instalada y probada en Linux con un servidor DNS
+# local; la resolución pública real no se ha probado. Ver docs/DEPENDENCIAS.md.
 # Este fichero fija versiones; no fija hashes de los artefactos. Ver docs/DEPENDENCIAS.md.
 #
 # Uso (incluye la dependencia de ejecución dnspython, fijada aquí como restricción):

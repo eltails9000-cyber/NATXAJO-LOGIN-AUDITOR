@@ -129,7 +129,9 @@ def consultar_txt_del_sistema(nombre: str) -> list[str]:
     except ImportError as exc:
         raise ValidationError("la verificación por DNS necesita la dependencia dnspython") from exc
     try:
-        respuesta = dns_resolver.resolve(nombre, "TXT", lifetime=PLAZO_DNS_S)
+        # search=False: el registro debe estar en el nombre exacto del objetivo, no en un sufijo de búsqueda
+        # del sistema. Así no depende del valor por defecto de dnspython.
+        respuesta = dns_resolver.resolve(nombre, "TXT", lifetime=PLAZO_DNS_S, search=False)
     except (dns_resolver.NXDOMAIN, dns_resolver.NoAnswer):
         return []
     except (dns_exception.DNSException, OSError) as exc:

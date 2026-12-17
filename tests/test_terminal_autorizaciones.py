@@ -172,6 +172,7 @@ def test_registrar_con_declaracion_lo_indica_y_falta_la_verificacion(
 
 def test_el_estado_sin_objetivos_lo_dice(arrancar: Callable[..., Kernel]) -> None:
     kernel = arrancar()
-    texto = _terminal(kernel, [ADMIN_USER, "34", "13", FIN], [ADMIN_PASSWORD]).texto
+    # La opción 13 pide un origen opcional: vacío, lista todos.
+    texto = _terminal(kernel, [ADMIN_USER, "34", "13", "", FIN], [ADMIN_PASSWORD]).texto
 
     assert "No hay objetivos registrados." in texto

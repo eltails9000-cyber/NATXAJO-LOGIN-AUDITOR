@@ -143,7 +143,8 @@ def declaracion_desde_campos(
 ) -> DeclaracionAutorizacion:
     """Convierte los campos de texto de un formulario en una declaración. Los campos vacíos llegan como
     cadenas vacías; la validación de contenido (longitudes, referencia, caducidad) la hace el servicio."""
-    if dias and not dias.isdecimal():
+    # Solo dígitos ASCII: str.isdecimal() acepta otros dígitos Unicode que int() también convierte.
+    if dias and not (dias.isascii() and dias.isdecimal()):
         raise ValidationError("los días de caducidad deben ser un número entero")
     return DeclaracionAutorizacion(
         referencia=referencia,

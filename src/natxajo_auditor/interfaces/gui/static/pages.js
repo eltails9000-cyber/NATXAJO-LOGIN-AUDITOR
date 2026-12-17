@@ -1614,6 +1614,7 @@
         ...o,
         estado: a.estado || "sin_declaracion",
         expira_en: a.expira_en || null,
+        evidencia_sha256: a.evidencia_sha256 || null,
         metodo_verificacion: verificacion ? verificacion.metodo : "no hay",
         verificada_en: verificacion ? verificacion.verificada_en : null,
       };
@@ -1735,6 +1736,7 @@
         columnas: [
           { clave: "origen", titulo: "Origen", envolver: true },
           { clave: "estado", titulo: "Autorización", render: (f) => etiquetaAutorizacion(f.estado) + (f.expira_en ? ` · vence ${N.fecha(f.expira_en)}` : "") },
+          { clave: "evidencia_sha256", titulo: "Evidencia (SHA-256)", envolver: true, render: (f) => f.evidencia_sha256 || "no registrada" },
           { clave: "metodo_verificacion", titulo: "Verificación técnica", render: (f) => (f.verificada_en ? `${f.metodo_verificacion} · ${N.fecha(f.verificada_en)}` : f.metodo_verificacion) },
           { clave: "registrado_en", titulo: "Registrado", render: (f) => N.fecha(f.registrado_en) },
           { clave: "registrado_por", titulo: "Por" },

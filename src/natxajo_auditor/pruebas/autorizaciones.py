@@ -91,7 +91,15 @@ def validar_referencia(texto: str) -> str:
 
 
 def validar_caducidad(dias: int | None, *, por_defecto: int) -> int:
-    """Días de vigencia. Sin valor se usa el de configuración. Fuera de 1 a 90 se rechaza."""
+    """Días de vigencia. Sin valor se usa el de configuración. Fuera de 1 a 90 se rechaza, también el
+    valor por defecto: la configuración ya lo limita, pero esta función no debe confiar en ello."""
+    if isinstance(por_defecto, bool) or not isinstance(por_defecto, int):
+        raise ValidationError("la caducidad por defecto debe ser un número entero de días")
+    if not CADUCIDAD_MINIMA_DIAS <= por_defecto <= CADUCIDAD_MAXIMA_DIAS:
+        raise ValidationError(
+            f"la caducidad por defecto debe estar entre {CADUCIDAD_MINIMA_DIAS} y "
+            f"{CADUCIDAD_MAXIMA_DIAS} días"
+        )
     if dias is None:
         return por_defecto
     if isinstance(dias, bool) or not isinstance(dias, int):
