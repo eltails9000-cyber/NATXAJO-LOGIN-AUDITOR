@@ -11,9 +11,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol, TypeVar
+from typing import Final, Protocol, TypeVar
 
 from natxajo_auditor.core.credenciales import Autoridad, CredencialTrabajo
+from natxajo_auditor.core.exceptions import ValidationError
 
 PLATFORM_COMPANY = "plataforma"
 SCOPE_DENIED = "la operación pertenece a otra empresa"
@@ -117,6 +118,13 @@ class OperationGate(Protocol):
         ...
 
 
+# Métodos de verificación técnica. Los usan el servicio, la CLI, la terminal y la GUI; la terminal no
+# puede importar pruebas/, así que los valores viven aquí.
+METODO_VERIFICACION_DNS: Final = "dns_txt"
+METODO_VERIFICACION_HTTP: Final = "http_token"
+METODOS_VERIFICACION: Final = (METODO_VERIFICACION_DNS, METODO_VERIFICACION_HTTP)
+
+
 @dataclass(frozen=True)
 class DeclaracionAutorizacion:
     """Declaración de autorización de un objetivo público, tal como la introduce quien la hace.
@@ -128,3 +136,18 @@ class DeclaracionAutorizacion:
     motivo: str
     dias: int | None = None
     evidencia_sha256: str | None = None
+
+
+def declaracion_desde_campos(
+    referencia: str, motivo: str, dias: str, evidencia: str
+) -> DeclaracionAutorizacion:
+    """Convierte los campos de texto de un formulario en una declaración. Los campos vacíos llegan como
+    cadenas vacías; la validación de contenido (longitudes, referencia, caducidad) la hace el servicio."""
+    if dias and not dias.isdecimal():
+        raise ValidationError("los días de caducidad deben ser un número entero")
+    return DeclaracionAutorizacion(
+        referencia=referencia,
+        motivo=motivo,
+        dias=int(dias) if dias else None,
+        evidencia_sha256=evidencia or None,
+    )

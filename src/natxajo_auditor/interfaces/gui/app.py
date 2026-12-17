@@ -40,6 +40,7 @@ from natxajo_auditor.core.contracts import (
     SCOPE_DENIED,
     SESSION_READ_PERMISSION,
     DeclaracionAutorizacion,
+    declaracion_desde_campos,
 )
 from natxajo_auditor.core.exceptions import (
     AuthorizationError,
@@ -987,14 +988,7 @@ def _declaracion_de(params: dict[str, object]) -> DeclaracionAutorizacion | None
     evidencia = text_field(params, "evidencia", required=False, maximum=64)
     if not (referencia or motivo or dias or evidencia):
         return None
-    if dias and not dias.isdigit():
-        raise ValidationError("los días de caducidad deben ser un número entero")
-    return DeclaracionAutorizacion(
-        referencia=referencia,
-        motivo=motivo,
-        dias=int(dias) if dias else None,
-        evidencia_sha256=evidencia or None,
-    )
+    return declaracion_desde_campos(referencia, motivo, dias, evidencia)
 
 
 def _choice(params: dict[str, object], key: str, allowed: tuple[str, ...]) -> str:

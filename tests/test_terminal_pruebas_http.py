@@ -102,7 +102,7 @@ def test_registrar_un_objetivo_se_cancela_sin_confirmacion(arrancar: Callable[..
     with LaboratorioHttp() as lab:
         lineas = _terminal(
             kernel,
-            [ADMIN_USER, "34", "5", lab.origen, AUTORIZACION_PRUEBA, "no", FIN],
+            [ADMIN_USER, "34", "5", lab.origen, AUTORIZACION_PRUEBA, "", "no", FIN],
             [ADMIN_PASSWORD],
         )
         token = _admin(kernel)
@@ -119,7 +119,7 @@ def test_registrar_un_objetivo_con_confirmacion_lo_autoriza(
     with LaboratorioHttp() as lab:
         lineas = _terminal(
             kernel,
-            [ADMIN_USER, "34", "5", lab.origen, AUTORIZACION_PRUEBA, "sí", FIN],
+            [ADMIN_USER, "34", "5", lab.origen, AUTORIZACION_PRUEBA, "", "sí", FIN],
             [ADMIN_PASSWORD, ADMIN_PASSWORD],
         )
         token = _admin(kernel)
