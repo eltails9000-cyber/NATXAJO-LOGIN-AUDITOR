@@ -399,9 +399,35 @@ Revocar detiene las peticiones siguientes: la política se comprueba en cada pet
 
 Migración: las excepciones públicas de la versión anterior (`http_public_exceptions`) no autorizan nada. Para ejecutar contra esos destinos hay que declararlos de nuevo y verificarlos.
 
+### Equivalencia entre la CLI, la terminal y la GUI
+
+Las tres interfaces hacen lo mismo con el mismo servicio: registrar una URL completa, declarar la autorización,
+consultar el estado, iniciar y completar la verificación DNS TXT o HTTP, y revocar. Los permisos, las
+confirmaciones, la reautenticación, la auditoría y las restricciones de contacto son los mismos. Las pruebas de
+equivalencia (`tests/test_equivalencia_autorizaciones.py`) hacen cada flujo por las tres interfaces y comparan el
+estado del servicio, las direcciones verificadas, las peticiones al laboratorio y los tipos de evento de auditoría.
+
+En la terminal, las opciones de autorización están en el submenú de pruebas HTTP (opción `34` del menú principal):
+
+| Opción | Qué hace | Permiso | Confirma |
+|---|---|---|---|
+| `5` | Registra una URL completa: separa la ruta, pide la autorización del propietario y, si se indica, la declaración | objetivo | sí |
+| `13` | Estado de la autorización de cada objetivo, con la declaración y la verificación por separado | lectura | |
+| `14` | Declara la autorización de un objetivo ya registrado | objetivo | sí |
+| `15` | Inicia la verificación DNS TXT o HTTP y muestra el token una sola vez. No contacta el objetivo | objetivo | sí |
+| `16` | Completa la verificación. Con HTTP pide además un permiso de contacto aparte | objetivo | sí |
+| `17` | Revoca la autorización: las peticiones siguientes se detienen | objetivo | sí |
+
+Diferencias que se mantienen a propósito:
+
+- La opción `13` lista todos los objetivos registrados. La CLI (`targets estado`) y la GUI consultan uno.
+- En la terminal, el permiso de contacto HTTP es una pregunta propia antes de la confirmación general. En la CLI
+  es `--contacto-confirmado` y en la GUI una casilla. Sin ese permiso no se abre ninguna conexión.
+- La CLI conserva el nombre `--excepcion-publica` para la declaración. Renombrarlo está pendiente.
+
 Limitaciones de esta parte:
 
-- La terminal no pide la declaración: un destino público no se registra desde ella. Use la CLI o la GUI.
+- La terminal permite declarar y verificar (opciones `5` y `13` a `17`), pero sus pruebas usan entrada simulada: no se ha probado en una consola real.
 - El adaptador DNS real (`dnspython`, versión 2.9.2 fijada en el lock) no se ha ejecutado en el entorno de desarrollo, que no tenía la dependencia instalada. Las pruebas usan un resolutor TXT inyectado.
 
 ## Editor de formularios (GUI)
@@ -547,7 +573,7 @@ Declarado y no resuelto en esta rama:
 - **Validación en Windows**: la CI (`.github/workflows/windows.yml`) ejecuta la suite en `windows-latest` con PowerShell 5.1, PowerShell 7 y CMD. No se ha ejecutado desde este entorno, así que la compatibilidad con Windows no está verificada. Riesgos conocidos: pruebas que dependen de permisos POSIX (modo 0600 de la clave de firma, `tests/test_informes.py`) y de enlaces simbólicos (`tests/test_mantenimiento.py`, `tests/test_auditoria_motor.py`, `tests/test_plugin_package.py`).
 - **PATH en Windows**: la lógica de PATH del instalador no se ha ejecutado en Windows. Hay que comprobar que el valor del PATH del usuario conserva su tipo y que `natxajo` funciona en una ventana nueva tras instalar y tras desinstalar.
 - **Windows Terminal y la terminal de VS Code**: no se han probado.
-- **Declaración en la terminal**: no existe. Un destino público no se registra desde la terminal; use la CLI o la GUI.
+- **Terminal en una consola real**: la declaración y la verificación de la terminal se prueban con entrada simulada. Falta una comprobación en una consola de Windows.
 - **Progreso en la GUI**: la página consulta el estado del trabajo por sondeo. No hay flujo continuo. La CLI y la terminal muestran el resultado al terminar.
 - **Dirección pública en el editor de formularios**: el editor no valida la política de destinos; la política se aplica al registrar, al verificar y al ejecutar.
 - **MFA real**: el segundo factor usa un código de prueba configurado en el entorno. No hay generación TOTP ni integración con un proveedor real.

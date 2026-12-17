@@ -20,9 +20,13 @@ from natxajo_auditor.core.contracts import (
     HTTP_READ_PERMISSION,
     HTTP_RUN_PERMISSION,
     HTTP_TARGET_PERMISSION,
+    METODO_VERIFICACION_HTTP,
+    METODOS_VERIFICACION,
+    DeclaracionAutorizacion,
+    declaracion_desde_campos,
 )
 from natxajo_auditor.core.exceptions import NatxajoError, SessionError, ValidationError
-from natxajo_auditor.interfaces.terminal.console import Console, confirm
+from natxajo_auditor.interfaces.terminal.console import CONFIRMATIONS, Console, confirm
 
 FORMATOS_INFORME: Final = ("json", "csv", "html", "txt")
 LIMITE_HISTORIAL: Final = 20
@@ -245,14 +249,194 @@ def _verificar_informes(console: Console) -> None:
 
 
 def _registrar_objetivo(console: Console) -> None:
-    origen = _pedir(console, "Origen a registrar (p. ej. https://app.ejemplo.test)")
+    # Como la CLI y la GUI: la URL se separa en origen y ruta antes de nada, sin resolver ni contactar.
+    destino = console.kernel.pruebas.separar_destino(
+        console.token, _pedir(console, "URL del objetivo (p. ej. https://app.ejemplo.test)")
+    )
+    origen = str(destino["origen"])
+    ruta = str(destino["ruta"])
     autorizacion = _pedir(console, "Autorización del propietario (10 a 300 caracteres)")
+    declaracion = _declaracion_opcional(console)
     if not _confirmar(console, f"Se autorizará «{origen}» como objetivo de pruebas."):
         return
     registro = console.kernel.pruebas.registrar_objetivo(
-        console.token, origen, confirmed=True, autorizacion=autorizacion
+        console.token,
+        origen,
+        confirmed=True,
+        autorizacion=autorizacion,
+        declaracion=declaracion,
     )
-    console.write(f"Objetivo registrado: {registro['origen']}")
+    console.write(_texto_registro(registro, ruta))
+
+
+def _texto_registro(registro: Mapping[str, object], ruta: str) -> str:
+    aviso = (
+        " (autorización declarada: falta su verificación técnica)"
+        if registro["autorizacion_declarada"]
+        else ""
+    )
+    nota = f"; la ruta {ruta} se indica aparte, en el endpoint" if ruta not in ("", "/") else ""
+    return f"Objetivo registrado: {registro['origen']}{aviso}{nota}"
+
+
+def _declaracion_opcional(console: Console) -> DeclaracionAutorizacion | None:
+    """Un destino público exige declaración: el servicio lo rechaza si falta. Sin referencia no hay
+    declaración que registrar."""
+    referencia = _pedir(
+        console, "Referencia de la declaración (vacío si no declara autorización)", defecto=""
+    )
+    if not referencia:
+        return None
+    return _pedir_declaracion(console, referencia)
+
+
+def _pedir_declaracion(console: Console, referencia: str) -> DeclaracionAutorizacion:
+    motivo = _pedir(console, "Motivo de la declaración (10 a 300 caracteres)")
+    dias = _pedir(console, "Días de validez (vacío: el valor configurado)", defecto="")
+    evidencia = _pedir(console, "SHA-256 de la evidencia (vacío si no la hay)", defecto="")
+    return declaracion_desde_campos(referencia, motivo, dias, evidencia)
+
+
+# ----- Autorización de objetivos ---------------------------------------------------------------
+
+
+def _estado_autorizaciones(console: Console) -> None:
+    filas = console.kernel.pruebas.estados_autorizacion(console.token)
+    if not filas:
+        console.write("No hay objetivos registrados.")
+        return
+    console.write("\n".join(_texto_estado(fila) for fila in filas))
+
+
+def _texto_estado(fila: Mapping[str, object]) -> str:
+    """La declaración y la verificación técnica se muestran por separado: son cosas distintas."""
+    lineas = [f"{fila['origen']}: {fila['estado']}. {fila['motivo']}"]
+    if fila["autorizacion_id"] is not None:
+        lineas.append(
+            f"  declaración: referencia {fila['referencia']}, válida hasta {fila['expira_en']}"
+        )
+    verificacion = fila["verificacion"]
+    if isinstance(verificacion, Mapping):
+        lineas.append(
+            f"  verificación técnica: {verificacion['metodo']}, "
+            f"direcciones {_lista(verificacion['direcciones'])}"
+        )
+    else:
+        lineas.append("  verificación técnica: no hay")
+    return "\n".join(lineas)
+
+
+def _lista(valor: object) -> str:
+    if isinstance(valor, list):
+        return ", ".join(str(item) for item in valor) or "ninguna"
+    return str(valor)
+
+
+def _declarar_autorizacion(console: Console) -> None:
+    origen = _pedir(console, "Origen registrado (p. ej. https://app.ejemplo.test)")
+    referencia = _pedir(console, "Referencia de la declaración (p. ej. número de ticket)")
+    declaracion = _pedir_declaracion(console, referencia)
+    if not _confirmar(
+        console, f"Se declarará la autorización de {origen} (referencia {referencia})."
+    ):
+        return
+    datos = console.kernel.pruebas.declarar_autorizacion(
+        console.token, origen, declaracion, confirmed=True
+    )
+    console.write(
+        f"Autorización declarada para {datos['origen']} (referencia {datos['referencia']}), "
+        f"válida hasta {datos['expira_en']}. Falta su verificación técnica."
+    )
+
+
+def _metodo_pedido(console: Console) -> str:
+    metodo = _pedir(console, "Método de verificación (dns_txt o http_token)")
+    if metodo not in METODOS_VERIFICACION:
+        raise ValidationError("método de verificación no admitido: use dns_txt o http_token")
+    return metodo
+
+
+def _iniciar_verificacion(console: Console) -> None:
+    origen = _pedir(console, "Origen registrado")
+    metodo = _metodo_pedido(console)
+    descripcion = (
+        f"Se creará un desafío «{metodo}» para {origen}. Crear el desafío no contacta el objetivo."
+    )
+    if not _confirmar(console, descripcion):
+        return
+    datos = console.kernel.pruebas.iniciar_verificacion(
+        console.token, origen, metodo, confirmed=True
+    )
+    console.write(_texto_desafio(datos))
+
+
+def _texto_desafio(datos: Mapping[str, object]) -> str:
+    cabecera = (
+        f"Desafío {datos['desafio_id']} para {datos['origen']} ({datos['metodo']}), "
+        f"válido hasta {datos['expira_en']}."
+    )
+    instrucciones = cast(Mapping[str, object], datos["instrucciones"])
+    lineas = [cabecera, "Publique este valor en el objetivo. El token solo se muestra ahora:"]
+    lineas += [f"  {clave}: {valor}" for clave, valor in instrucciones.items()]
+    lineas.append(
+        "No se ha contactado el objetivo. Complete la verificación cuando lo haya publicado."
+    )
+    return "\n".join(lineas)
+
+
+def _completar_verificacion(console: Console) -> None:
+    origen = _pedir(console, "Origen registrado")
+    desafio = _pedir(console, "Identificador del desafío")
+    metodo = _metodo_pedido(console)
+    contacto = False
+    if metodo == METODO_VERIFICACION_HTTP:
+        # Permiso de contacto aparte, como --contacto-confirmado en la CLI. Sin él no se abre conexión.
+        contacto = _consentir_contacto(console, origen)
+        if not contacto:
+            console.write("Operación cancelada")
+            return
+        descripcion = (
+            f"Se leerá la verificación publicada en {origen} por HTTPS. "
+            "Esta operación contacta el objetivo."
+        )
+    else:
+        descripcion = (
+            f"Se comprobará el TXT publicado para {origen} en el DNS. No se contacta el objetivo."
+        )
+    if not _confirmar(console, descripcion):
+        return
+    datos = console.kernel.pruebas.completar_verificacion(
+        console.token, origen, desafio, confirmed=True, contacto_confirmado=contacto
+    )
+    console.write(_texto_verificado(datos))
+
+
+def _consentir_contacto(console: Console, origen: str) -> bool:
+    console.write(f"La verificación por HTTPS conecta con {origen} y lee la ruta de verificación.")
+    respuesta = console.read("¿Autoriza ese contacto con el objetivo? (sí/no): ")
+    return respuesta.strip().lower() in CONFIRMATIONS
+
+
+def _texto_verificado(datos: Mapping[str, object]) -> str:
+    return (
+        f"Control técnico verificado para {datos['origen']} ({datos['metodo']}): "
+        f"{_lista(datos['direcciones'])}. Esto prueba el control del destino, no el permiso "
+        "para auditarlo: la declaración de autorización sigue siendo necesaria."
+    )
+
+
+def _revocar_autorizacion(console: Console) -> None:
+    origen = _pedir(console, "Origen registrado")
+    motivo = _pedir(console, "Motivo de la revocación (10 a 300 caracteres)")
+    descripcion = f"Se revocará la autorización de {origen}. Las peticiones siguientes se detienen."
+    if not _confirmar(console, descripcion):
+        return
+    datos = console.kernel.pruebas.revocar_autorizacion(
+        console.token, origen, motivo, confirmed=True
+    )
+    console.write(
+        f"Autorización revocada para {datos['origen']}. Las peticiones siguientes se detienen."
+    )
 
 
 def _ejecutar_suite(console: Console) -> None:
@@ -366,7 +550,9 @@ _OPCIONES: Final[dict[str, _Opcion]] = {
         _Opcion(
             "5",
             "Registrar un objetivo (confirma)",
-            "Autoriza un origen para las pruebas. Pide confirmación y reautenticación.",
+            "Registra una URL completa como objetivo: separa la ruta, pide la autorización del "
+            "propietario y, si lo indica, la declaración (referencia, motivo, días y evidencia). Un "
+            "destino público exige la declaración. Pide confirmación y reautenticación.",
             HTTP_TARGET_PERMISSION,
             _registrar_objetivo,
         ),
@@ -418,6 +604,46 @@ _OPCIONES: Final[dict[str, _Opcion]] = {
             "Cierra las ejecuciones que quedaron en curso tras una parada. No borra resultados.",
             HTTP_RUN_PERMISSION,
             _recuperar,
+        ),
+        _Opcion(
+            "13",
+            "Estado de la autorización de los objetivos",
+            "Muestra, por objetivo, si su autorización está vigente, caducada o revocada, y si tiene "
+            "verificación técnica. La declaración y la verificación se muestran por separado.",
+            HTTP_READ_PERMISSION,
+            _estado_autorizaciones,
+        ),
+        _Opcion(
+            "14",
+            "Declarar la autorización de un objetivo (confirma)",
+            "Registra la declaración de autorización de un objetivo ya registrado. Una declaración no "
+            "prueba la autorización ni el control del destino. Pide confirmación y reautenticación.",
+            HTTP_TARGET_PERMISSION,
+            _declarar_autorizacion,
+        ),
+        _Opcion(
+            "15",
+            "Iniciar la verificación técnica (confirma)",
+            "Crea un desafío DNS TXT o HTTP y muestra lo que hay que publicar. No contacta el objetivo. "
+            "El token solo se muestra en esa respuesta.",
+            HTTP_TARGET_PERMISSION,
+            _iniciar_verificacion,
+        ),
+        _Opcion(
+            "16",
+            "Completar la verificación técnica (confirma)",
+            "Comprueba el desafío. DNS consulta el TXT sin contactar el objetivo. HTTP contacta el "
+            "objetivo por HTTPS y pide un permiso de contacto aparte.",
+            HTTP_TARGET_PERMISSION,
+            _completar_verificacion,
+        ),
+        _Opcion(
+            "17",
+            "Revocar la autorización de un objetivo (confirma)",
+            "Revoca la declaración vigente. Las peticiones siguientes del objetivo se detienen. Pide "
+            "motivo, confirmación y reautenticación.",
+            HTTP_TARGET_PERMISSION,
+            _revocar_autorizacion,
         ),
     )
 }

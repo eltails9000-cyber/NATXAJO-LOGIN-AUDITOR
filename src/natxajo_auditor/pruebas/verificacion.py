@@ -27,13 +27,18 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Final
 
+from natxajo_auditor.core.contracts import (
+    METODO_VERIFICACION_DNS,
+    METODO_VERIFICACION_HTTP,
+    METODOS_VERIFICACION,
+)
 from natxajo_auditor.core.exceptions import ValidationError
 from natxajo_auditor.core.utilities import sha256_bytes
 from natxajo_auditor.pruebas.objetivos import Origen
 
-METODO_DNS: Final = "dns_txt"
-METODO_HTTP: Final = "http_token"
-METODOS: Final = (METODO_DNS, METODO_HTTP)
+METODO_DNS: Final = METODO_VERIFICACION_DNS
+METODO_HTTP: Final = METODO_VERIFICACION_HTTP
+METODOS: Final = METODOS_VERIFICACION
 CADUCIDAD_DESAFIO: Final = timedelta(hours=24)
 PREFIJO_DNS: Final = "_natxajo-verificacion."
 CLAVE_TXT: Final = "natxajo-verificacion="
