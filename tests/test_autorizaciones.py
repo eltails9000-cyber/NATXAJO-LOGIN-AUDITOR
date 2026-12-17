@@ -19,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from natxajo_auditor.configuration import schema
+from natxajo_auditor.core.contracts import declaracion_desde_campos
 from natxajo_auditor.core.exceptions import AuthorizationError, ValidationError
 from natxajo_auditor.core.utilities import to_iso
 from natxajo_auditor.kernel.composition import CONFIGURATION, DATABASE
@@ -103,6 +104,20 @@ def test_los_limites_de_caducidad_son_admitidos(dias: int) -> None:
 
 def test_sin_caducidad_se_usa_la_de_configuracion() -> None:
     assert validar_caducidad(None, por_defecto=7) == 7
+
+
+@pytest.mark.parametrize("por_defecto", [0, 91, True, "30"])
+def test_la_caducidad_por_defecto_tambien_se_valida(por_defecto: object) -> None:
+    # La configuración ya lo limita; la función no debe depender de ello para aceptar un valor.
+    with pytest.raises(ValidationError):
+        validar_caducidad(None, por_defecto=por_defecto)  # type: ignore[arg-type]
+
+
+def test_los_dias_solo_admiten_digitos_ascii() -> None:
+    # str.isdecimal() acepta otros dígitos Unicode que int() también convierte: no deben pasar.
+    with pytest.raises(ValidationError):
+        declaracion_desde_campos("REF-1234", "Motivo de prueba suficiente", "٣", "")
+    assert declaracion_desde_campos("REF-1234", "Motivo de prueba suficiente", "7", "").dias == 7
 
 
 def test_los_limites_de_caducidad_coinciden_con_la_configuracion() -> None:

@@ -106,7 +106,8 @@ def run_terminal(
     write: Write = print,
     read_secret: Read = getpass.getpass,
 ) -> int:
-    """Bucle principal. Devuelve 0 al salir o al cerrarse la entrada, 1 si no se pudo entrar."""
+    """Bucle principal. Devuelve 0 al salir o al cerrarse la entrada, 1 si no se pudo entrar. Una
+    interrupción (Ctrl+C) durante el login o la instalación se propaga: la instalación queda pendiente."""
     console = Console(
         kernel=kernel, read=read, read_secret=_sin_fin_de_linea(read_secret), write=write
     )
@@ -200,7 +201,7 @@ def _session(console: Console) -> str:
     while True:
         try:
             choice = console.read("\nSeleccione una opción: ").strip().lower()
-        except EOFError:
+        except (EOFError, KeyboardInterrupt):
             console.kernel.security.logout(console.token)
             return _EXIT
         if choice == "0":
@@ -210,6 +211,11 @@ def _session(console: Console) -> str:
             _dispatch(console, choice)
         except SessionError:
             return _EXPIRED
+        except (EOFError, KeyboardInterrupt):
+            # Entrada cerrada o interrumpida dentro de una opción o de un submenú: la sesión se cierra
+            # como desde el menú principal, y no queda abierta hasta que caduque.
+            console.kernel.security.logout(console.token)
+            return _EXIT
         except NatxajoError as exc:
             console.write(f"Error: {exc}")
         if console.reinicio_requerido:

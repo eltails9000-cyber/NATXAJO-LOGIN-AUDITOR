@@ -19,6 +19,7 @@ import re
 import ssl
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Final, cast
 
@@ -53,11 +54,23 @@ DIRECCION_PUBLICA: Final = "8.8.8.8"
 NOMBRE_DNS: Final = "_natxajo-verificacion.app.ejemplo.test"
 METODO_DNS: Final = "dns_txt"
 METODO_HTTP: Final = "http_token"
-SIN_DECLARACION: Final = {"estado": "sin_declaracion", "referencia": None, "verificacion": None}
+EVIDENCIA: Final = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+OTRO_ORIGEN_PRIVADO: Final = "https://127.0.0.1:9443"
+# La vigencia por defecto es la de la configuración (30 días). Sin dias, las tres interfaces la aplican igual.
+VIGENCIA_POR_DEFECTO: Final = 30
+SIN_DECLARACION: Final = {
+    "estado": "sin_declaracion",
+    "referencia": None,
+    "verificacion": None,
+    "vigencia_dias": None,
+    "evidencia_sha256": None,
+}
 SIN_VERIFICACION: Final = {
     "estado": "sin_verificacion",
     "referencia": REFERENCIA,
     "verificacion": None,
+    "vigencia_dias": VIGENCIA_POR_DEFECTO,
+    "evidencia_sha256": None,
 }
 EVENTOS_RECORRIDO: Final = (
     "pruebas.objetivo_registrado",
@@ -97,7 +110,27 @@ def _alta(origen: object, ruta: object, declarada: object) -> dict[str, object]:
     return {"origen": str(origen), "ruta": _ruta(ruta), "declarada": bool(declarada)}
 
 
-def _estado(estado: object, referencia: object, verificacion: object) -> dict[str, object]:
+def _vigencia_dias(declarada: object, expira: object) -> int | None:
+    """Días de vigencia de una declaración. Cada interfaz muestra su propia hora, así que se compara la
+    duración entre la declaración y su caducidad, nunca la hora absoluta."""
+    if declarada is None or expira is None:
+        return None
+    segundos = (
+        datetime.fromisoformat(str(expira)) - datetime.fromisoformat(str(declarada))
+    ).total_seconds()
+    assert segundos % 86400 == 0, (declarada, expira)
+    return int(segundos // 86400)
+
+
+def _estado(
+    estado: object,
+    referencia: object,
+    verificacion: object,
+    *,
+    declarada: object = None,
+    expira: object = None,
+    evidencia: object = None,
+) -> dict[str, object]:
     if isinstance(verificacion, Mapping):
         verificacion = {
             "metodo": verificacion["metodo"],
@@ -107,6 +140,8 @@ def _estado(estado: object, referencia: object, verificacion: object) -> dict[st
         "estado": str(estado),
         "referencia": referencia,
         "verificacion": verificacion if verificacion else None,
+        "vigencia_dias": _vigencia_dias(declarada, expira),
+        "evidencia_sha256": None if evidencia in (None, "") else str(evidencia),
     }
 
 
@@ -234,7 +269,16 @@ class _Interfaz:
         datos = self._gui("POST", "/api/acciones/pruebas/objetivo", datos_gui)
         return _alta(datos["origen"], datos["ruta"], datos["autorizacion_declarada"])
 
-    def declarar(self, origen: str, *, confirmado: bool = True) -> dict[str, object]:
+    def declarar(
+        self,
+        origen: str,
+        *,
+        dias: int | None = None,
+        evidencia: str | None = None,
+        confirmado: bool = True,
+    ) -> dict[str, object]:
+        texto_dias = "" if dias is None else str(dias)
+        texto_evidencia = evidencia or ""
         if self.nombre == "cli":
             argv = [
                 "targets",
@@ -245,12 +289,17 @@ class _Interfaz:
                 "--referencia",
                 REFERENCIA,
             ]
+            if dias is not None:
+                argv += ["--dias", texto_dias]
+            if evidencia is not None:
+                argv += ["--evidencia", texto_evidencia]
             if confirmado:
                 argv.append("--confirmar")
             datos = self._cli(argv)
             return {"origen": datos["origen"], "referencia": datos["referencia"]}
         if self.nombre == "terminal":
-            lineas = self._terminal("14", [origen, REFERENCIA, MOTIVO, "", "", _si(confirmado)])
+            respuestas = [origen, REFERENCIA, MOTIVO, texto_dias, texto_evidencia, _si(confirmado)]
+            lineas = self._terminal("14", respuestas)
             texto = "\n".join(lineas)
             declarada = re.search(
                 r"Autorización declarada para (\S+) \(referencia (.+?)\), válida", texto
@@ -264,6 +313,8 @@ class _Interfaz:
                 "origen": origen,
                 "referencia": REFERENCIA,
                 "motivo": MOTIVO,
+                "dias": texto_dias,
+                "evidencia": texto_evidencia,
                 "confirmado": confirmado,
             },
         )
@@ -272,16 +323,27 @@ class _Interfaz:
     def estado(self, origen: str) -> dict[str, object]:
         if self.nombre == "cli":
             datos = self._cli(["targets", "estado", origen])
-            return _estado(datos["estado"], datos["referencia"], datos["verificacion"])
+            return _estado(
+                datos["estado"],
+                datos["referencia"],
+                datos["verificacion"],
+                declarada=datos["declarada_en"],
+                expira=datos["expira_en"],
+                evidencia=datos["evidencia_sha256"],
+            )
         if self.nombre == "terminal":
-            # La terminal muestra todos los objetivos en una sola lista: se busca el del origen pedido.
-            texto = "\n".join(self._terminal("13", []))
+            # La opción 13 pide el origen: la respuesta debe describir solo ese objetivo.
+            texto = "\n".join(self._terminal("13", [origen]))
+            assert len(re.findall(r"^https?://\S+: \w+\. ", texto, re.MULTILINE)) == 1, texto
             cabecera = re.search(rf"^{re.escape(origen)}: (\w+)\.", texto, re.MULTILINE)
             if cabecera is None:
                 raise _Rechazado("el objetivo no está registrado")
-            referencia = re.search(
-                r"^  declaración: referencia (.+?), válida hasta", texto, re.MULTILINE
+            declaracion = re.search(
+                r"^  declaración: referencia (.+?), declarada el (\S+), válida hasta (\S+)$",
+                texto,
+                re.MULTILINE,
             )
+            evidencia = re.search(r"^  evidencia SHA-256: (\S+)$", texto, re.MULTILINE)
             verificacion = re.search(
                 r"^  verificación técnica: (\w+), direcciones (.+)$", texto, re.MULTILINE
             )
@@ -292,14 +354,24 @@ class _Interfaz:
             )
             return _estado(
                 cabecera.group(1),
-                referencia.group(1) if referencia else None,
+                declaracion.group(1) if declaracion else None,
                 datos_verificacion,
+                declarada=declaracion.group(2) if declaracion else None,
+                expira=declaracion.group(3) if declaracion else None,
+                evidencia=evidencia.group(1) if evidencia else None,
             )
         filas = cast(list[dict[str, Any]], self._gui("GET", "/api/pruebas")["autorizaciones"])
         fila = next((f for f in filas if f["origen"] == origen), None)
         if fila is None:
             raise _Rechazado("el objetivo no está registrado")
-        return _estado(fila["estado"], fila["referencia"], fila["verificacion"])
+        return _estado(
+            fila["estado"],
+            fila["referencia"],
+            fila["verificacion"],
+            declarada=fila["declarada_en"],
+            expira=fila["expira_en"],
+            evidencia=fila["evidencia_sha256"],
+        )
 
     def iniciar(self, origen: str, metodo: str, *, confirmado: bool = True) -> _Inicio:
         if self.nombre == "cli":
@@ -518,7 +590,60 @@ def test_declarar_la_autorizacion_de_un_objetivo_registrado_da_el_mismo_estado(
     assert rechazada is True
     assert tras_rechazo == SIN_DECLARACION
     assert declarado == {"origen": ORIGEN_PRIVADO, "referencia": REFERENCIA}
-    assert despues == {"estado": "sin_verificacion", "referencia": REFERENCIA, "verificacion": None}
+    assert despues == SIN_VERIFICACION
+
+
+def test_los_dias_y_la_evidencia_dan_el_mismo_estado_en_las_tres(
+    tmp_path: Path, entorno: None
+) -> None:
+    resultados: dict[str, dict[str, object]] = {}
+    for nombre in INTERFACES:
+        with _plataforma_de(nombre, tmp_path / nombre, direcciones=["127.0.0.1"]) as abrir:
+            admin = abrir()
+            admin.alta(ORIGEN_PRIVADO)
+            admin.declarar(ORIGEN_PRIVADO, dias=7, evidencia=EVIDENCIA)
+            resultados[nombre] = admin.estado(ORIGEN_PRIVADO)
+
+    assert resultados["cli"] == resultados["terminal"] == resultados["gui"]
+    # Los campos que pidió el administrador llegan a las tres, y la caducidad es la de 7 días.
+    assert resultados["gui"]["vigencia_dias"] == 7
+    assert resultados["gui"]["evidencia_sha256"] == EVIDENCIA
+
+
+def test_consultar_un_objetivo_no_muestra_los_demas_en_ninguna(
+    tmp_path: Path, entorno: None
+) -> None:
+    resultados: dict[str, tuple[dict[str, object], dict[str, object]]] = {}
+    for nombre in INTERFACES:
+        with _plataforma_de(nombre, tmp_path / nombre, direcciones=["127.0.0.1"]) as abrir:
+            admin = abrir()
+            admin.alta(ORIGEN_PRIVADO)
+            admin.alta(OTRO_ORIGEN_PRIVADO)
+            admin.declarar(ORIGEN_PRIVADO, dias=10)
+            resultados[nombre] = (admin.estado(ORIGEN_PRIVADO), admin.estado(OTRO_ORIGEN_PRIVADO))
+
+    assert resultados["cli"] == resultados["terminal"] == resultados["gui"]
+    declarado, sin_declarar = resultados["gui"]
+    assert declarado["vigencia_dias"] == 10
+    assert sin_declarar == SIN_DECLARACION
+
+
+def test_consultar_un_origen_no_registrado_se_rechaza_igual(tmp_path: Path, entorno: None) -> None:
+    rechazos: dict[str, str] = {}
+    for nombre in INTERFACES:
+        with _plataforma_de(nombre, tmp_path / nombre, direcciones=["127.0.0.1"]) as abrir:
+            admin = abrir()
+            admin.alta(ORIGEN_PRIVADO)
+            rechazos[nombre] = _rechazo(admin.estado, OTRO_ORIGEN_PRIVADO)
+
+    # CLI y terminal lo rechazan con el texto del servicio. La GUI no tiene consulta por origen: filtra
+    # su lista, así que su rechazo lo decide el arnés; por eso aquí se compara con el mismo texto.
+    assert (
+        rechazos["cli"]
+        == rechazos["terminal"]
+        == rechazos["gui"]
+        == ("el objetivo no está registrado")
+    ), rechazos
 
 
 def test_la_verificacion_dns_da_el_mismo_control_sin_contactar_el_objetivo(
@@ -547,6 +672,8 @@ def test_la_verificacion_dns_da_el_mismo_control_sin_contactar_el_objetivo(
         "estado": "vigente",
         "referencia": REFERENCIA,
         "verificacion": {"metodo": METODO_DNS, "direcciones": [DIRECCION_PUBLICA]},
+        "vigencia_dias": VIGENCIA_POR_DEFECTO,
+        "evidencia_sha256": None,
     }
 
 
@@ -606,6 +733,8 @@ def test_la_verificacion_http_con_consentimiento_da_el_mismo_resultado(
         "estado": "vigente",
         "referencia": REFERENCIA,
         "verificacion": {"metodo": METODO_HTTP, "direcciones": ["127.0.0.1"]},
+        "vigencia_dias": VIGENCIA_POR_DEFECTO,
+        "evidencia_sha256": None,
     }
     # Una dirección admisible, una petición: el mismo contacto en las tres interfaces.
     assert peticiones == 1

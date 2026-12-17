@@ -415,8 +415,11 @@ def _texto_estado(datos: dict[str, object]) -> str:
     lineas = [f"{datos['origen']}: {datos['estado']}. {datos['motivo']}"]
     if datos["autorizacion_id"] is not None:
         lineas.append(
-            f"  declaración: referencia {datos['referencia']}, válida hasta {datos['expira_en']}"
+            f"  declaración: referencia {datos['referencia']}, declarada el {datos['declarada_en']}, "
+            f"válida hasta {datos['expira_en']}"
         )
+        if datos["evidencia_sha256"] is not None:
+            lineas.append(f"  evidencia SHA-256: {datos['evidencia_sha256']}")
     verificacion = datos["verificacion"]
     if isinstance(verificacion, dict):
         lineas.append(

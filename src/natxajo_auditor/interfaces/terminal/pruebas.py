@@ -301,6 +301,13 @@ def _pedir_declaracion(console: Console, referencia: str) -> DeclaracionAutoriza
 
 
 def _estado_autorizaciones(console: Console) -> None:
+    # Como «targets estado <origen>» en la CLI: con origen muestra ese objetivo; vacío, todos.
+    origen = _pedir(console, "Origen registrado (vacío: todos los objetivos)", defecto="")
+    if origen:
+        console.write(
+            _texto_estado(console.kernel.pruebas.estado_autorizacion(console.token, origen))
+        )
+        return
     filas = console.kernel.pruebas.estados_autorizacion(console.token)
     if not filas:
         console.write("No hay objetivos registrados.")
@@ -313,8 +320,11 @@ def _texto_estado(fila: Mapping[str, object]) -> str:
     lineas = [f"{fila['origen']}: {fila['estado']}. {fila['motivo']}"]
     if fila["autorizacion_id"] is not None:
         lineas.append(
-            f"  declaración: referencia {fila['referencia']}, válida hasta {fila['expira_en']}"
+            f"  declaración: referencia {fila['referencia']}, declarada el {fila['declarada_en']}, "
+            f"válida hasta {fila['expira_en']}"
         )
+        if fila["evidencia_sha256"] is not None:
+            lineas.append(f"  evidencia SHA-256: {fila['evidencia_sha256']}")
     verificacion = fila["verificacion"]
     if isinstance(verificacion, Mapping):
         lineas.append(
@@ -608,8 +618,9 @@ _OPCIONES: Final[dict[str, _Opcion]] = {
         _Opcion(
             "13",
             "Estado de la autorización de los objetivos",
-            "Muestra, por objetivo, si su autorización está vigente, caducada o revocada, y si tiene "
-            "verificación técnica. La declaración y la verificación se muestran por separado.",
+            "Muestra si la autorización de un objetivo está vigente, caducada o revocada, y si tiene "
+            "verificación técnica. Con un origen muestra solo ese objetivo; vacío, todos. La "
+            "declaración, la evidencia y la verificación se muestran por separado.",
             HTTP_READ_PERMISSION,
             _estado_autorizaciones,
         ),

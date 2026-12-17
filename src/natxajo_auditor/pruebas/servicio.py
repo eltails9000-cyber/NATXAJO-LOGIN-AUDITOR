@@ -1720,6 +1720,7 @@ def _describir_estado(origen: str, estado: EstadoAutorizacion) -> dict[str, obje
         "declarada_por": None if declaracion is None else declaracion.declarada_por,
         "declarada_en": None if declaracion is None else declaracion.declarada_en,
         "expira_en": None if declaracion is None else declaracion.expira_en,
+        "evidencia_sha256": None if declaracion is None else declaracion.evidencia_sha256,
         "verificacion": None
         if verificacion is None
         else {

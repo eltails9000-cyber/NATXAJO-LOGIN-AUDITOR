@@ -406,13 +406,15 @@ consultar el estado, iniciar y completar la verificación DNS TXT o HTTP, y revo
 confirmaciones, la reautenticación, la auditoría y las restricciones de contacto son los mismos. Las pruebas de
 equivalencia (`tests/test_equivalencia_autorizaciones.py`) hacen cada flujo por las tres interfaces y comparan el
 estado del servicio, las direcciones verificadas, las peticiones al laboratorio y los tipos de evento de auditoría.
+Del estado se comparan el estado, la referencia, la verificación, la evidencia SHA-256 y la vigencia en días (la
+duración entre la declaración y su caducidad). No se comparan horas absolutas: cada interfaz tiene su propio reloj.
 
 En la terminal, las opciones de autorización están en el submenú de pruebas HTTP (opción `34` del menú principal):
 
 | Opción | Qué hace | Permiso | Confirma |
 |---|---|---|---|
 | `5` | Registra una URL completa: separa la ruta, pide la autorización del propietario y, si se indica, la declaración | objetivo | sí |
-| `13` | Estado de la autorización de cada objetivo, con la declaración y la verificación por separado | lectura | |
+| `13` | Estado de la autorización de un objetivo (si se indica su origen) o de todos (si se deja vacío): declaración, evidencia y verificación por separado | lectura | |
 | `14` | Declara la autorización de un objetivo ya registrado | objetivo | sí |
 | `15` | Inicia la verificación DNS TXT o HTTP y muestra el token una sola vez. No contacta el objetivo | objetivo | sí |
 | `16` | Completa la verificación. Con HTTP pide además un permiso de contacto aparte | objetivo | sí |
@@ -420,7 +422,8 @@ En la terminal, las opciones de autorización están en el submenú de pruebas H
 
 Diferencias que se mantienen a propósito:
 
-- La opción `13` lista todos los objetivos registrados. La CLI (`targets estado`) y la GUI consultan uno.
+- La opción `13` pide un origen opcional: con origen muestra ese objetivo, como `targets estado`; vacío lista todos.
+  La GUI muestra la lista completa y resalta el objetivo elegido; no tiene una consulta por origen separada.
 - En la terminal, el permiso de contacto HTTP es una pregunta propia antes de la confirmación general. En la CLI
   es `--contacto-confirmado` y en la GUI una casilla. Sin ese permiso no se abre ninguna conexión.
 - La CLI conserva el nombre `--excepcion-publica` para la declaración. Renombrarlo está pendiente.
@@ -428,7 +431,8 @@ Diferencias que se mantienen a propósito:
 Limitaciones de esta parte:
 
 - La terminal permite declarar y verificar (opciones `5` y `13` a `17`), pero sus pruebas usan entrada simulada: no se ha probado en una consola real.
-- El adaptador DNS real (`dnspython`, versión 2.9.2 fijada en el lock) no se ha ejecutado en el entorno de desarrollo, que no tenía la dependencia instalada. Las pruebas usan un resolutor TXT inyectado.
+- El adaptador DNS real (`dnspython`, versión 2.9.2 fijada en el lock) se ha probado contra un servidor DNS local
+  (`tests/test_dns_adaptador_real.py`). La resolución DNS pública no se ha probado: no se consulta ningún dominio externo.
 
 ## Editor de formularios (GUI)
 

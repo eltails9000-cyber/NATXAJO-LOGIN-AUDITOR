@@ -312,3 +312,17 @@ def test_descubrir_describe_cookies_y_cabeceras_sin_mostrar_valores(plataforma: 
     assert cookie["nombre"] == "preferencias"
     assert cookie["httponly"] is True
     assert "SECRETO-DE-COOKIE" not in json.dumps(resultado, ensure_ascii=False)
+
+
+def test_una_ruta_con_caracteres_no_admitidos_dice_cual_es_el_problema() -> None:
+    # Un espacio no es un secreto: el mensaje debe decir qué no se admite, no hablar de secretos.
+    with pytest.raises(ValidationError, match="solo admite letras, números"):
+        separar_url("https://app.ejemplo.test/a b")
+    with pytest.raises(ValidationError, match="solo admite letras, números"):
+        separar_url("https://app.ejemplo.test/" + "a" * 200)
+
+
+def test_una_ruta_con_forma_de_secreto_sigue_rechazandose_como_secreto() -> None:
+    token = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+    with pytest.raises(ValidationError, match="forma de secreto"):
+        separar_url(f"https://app.ejemplo.test/sesion/{token}")
