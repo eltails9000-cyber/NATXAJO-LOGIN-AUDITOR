@@ -37,9 +37,13 @@ INVALIDOS = [
     ("http://127.0.0.1:8080/login/", "solo admite esquema, host y puerto"),
     ("http://127.0.0.1:8080/?a=1", "solo admite esquema, host y puerto"),
     ("http://127.0.0.1:8080/#x", "solo admite esquema, host y puerto"),
+    ("http://127.0.0.1:8080/?", "solo admite esquema, host y puerto"),
+    ("http://127.0.0.1:8080#", "solo admite esquema, host y puerto"),
     ("http://usuario:clave@127.0.0.1:8080", "usuario ni contraseña"),
     ("ftp://127.0.0.1", "http:// o https://"),
+    ("127.0.0.1:8080", "falta el esquema"),
     ("", "vacío"),
+    ("https://" + "a" * 300, "supera los 300 caracteres"),
     ("http://127.0.0.1:99999", "puerto del origen no es válido"),
     ("http://", "host del origen no es válido"),
 ]

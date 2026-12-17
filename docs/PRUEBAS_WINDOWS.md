@@ -351,6 +351,13 @@ descarga de PowerShell 7. Hasta que la CI de GitHub pase, ninguna de estas compr
 | Arranque real de la GUI y comprobación de `/` y `/static/app.js` | Sí: `test_la_gui_escribe_su_direccion_sin_bufer...` | Sí, en Linux con Python; en Windows, no |
 | Job `instalacion` de CI (PowerShell 5.1 y PowerShell 7) | Sí: `.github/workflows/windows.yml` | **No** (pendiente de ver el resultado en GitHub Actions) |
 
+Estado de la CI, consultado en solo lectura el 17 de diciembre de 2026: la última ejecución de
+`windows.yml` en la rama (`9491923`, ejecución `50168272475`) y en `main` (`4108417`, ejecución `50168577001`)
+terminaron en `failure` sin ningún job, sin check runs y sin anotaciones. El workflow es idéntico en ambas ramas
+(mismo blob, `641c136`). Desde el repositorio no se puede ver la causa: el propietario debe revisar en GitHub la
+página de la ejecución, la política de Actions de la cuenta u organización y la facturación. Hasta entonces, el
+workflow no ha ejecutado ninguna prueba de Windows.
+
 Comprobaciones de la CI del job `instalacion`, cuando se ejecute:
 
 - [ ] Copia del proyecto en una ruta con espacios y `install.ps1` ejecutado desde ella.

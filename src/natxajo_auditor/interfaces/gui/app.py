@@ -272,6 +272,14 @@ class GuiApp:
             ("POST", "/api/acciones/informes/verificar"): Route(self._verify_reports),
             ("POST", "/api/acciones/mantenimiento/limpiar"): Route(self._apply_cleanup),
             ("GET", "/api/pruebas"): Route(lambda c: self._reads.pruebas(c.token())),
+            ("GET", "/api/pruebas/autorizacion"): Route(
+                lambda c: self._reads.pruebas_autorizacion(
+                    c.token(),
+                    _solo_campos(
+                        c.params, frozenset({"origen"}), text_field(c.params, "origen", maximum=600)
+                    ),
+                )
+            ),
             ("GET", "/api/pruebas/ejecucion"): Route(
                 lambda c: self._reads.pruebas_ejecucion(
                     c.token(),
@@ -984,7 +992,9 @@ def _declaracion_de(params: dict[str, object]) -> DeclaracionAutorizacion | None
     La validación de contenido (longitudes, referencia, caducidad) la hace el servicio."""
     referencia = text_field(params, "referencia", required=False, maximum=120)
     motivo = text_field(params, "motivo", required=False, maximum=300)
-    dias = text_field(params, "dias", required=False, maximum=3)
+    # Sin límite propio: el texto de los días lo valida declaracion_desde_campos, igual que en la CLI y
+    # la terminal. Un límite aquí daría otro mensaje para el mismo valor.
+    dias = text_field(params, "dias", required=False)
     evidencia = text_field(params, "evidencia", required=False, maximum=64)
     if not (referencia or motivo or dias or evidencia):
         return None

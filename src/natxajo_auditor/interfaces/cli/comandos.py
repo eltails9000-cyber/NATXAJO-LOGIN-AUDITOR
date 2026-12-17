@@ -14,7 +14,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, cast
 
-from natxajo_auditor.core.contracts import MOTIVO_DETENCION_POR_DESAFIO, DeclaracionAutorizacion
+from natxajo_auditor.core.contracts import (
+    MOTIVO_DETENCION_POR_DESAFIO,
+    DeclaracionAutorizacion,
+    declaracion_desde_campos,
+)
 from natxajo_auditor.core.exceptions import ValidationError
 from natxajo_auditor.interfaces.cli import salida
 from natxajo_auditor.kernel.kernel import Kernel
@@ -454,12 +458,7 @@ def objetivos_autorizar_publico(ctx: Contexto, args: argparse.Namespace) -> Sali
 def _declaracion(args: argparse.Namespace, motivo: str) -> DeclaracionAutorizacion:
     if not args.referencia:
         raise ValidationError("declarar una autorización exige --referencia")
-    return DeclaracionAutorizacion(
-        referencia=args.referencia,
-        motivo=motivo,
-        dias=args.dias,
-        evidencia_sha256=args.evidencia,
-    )
+    return declaracion_desde_campos(args.referencia, motivo, args.dias or "", args.evidencia or "")
 
 
 def cuentas_listar(ctx: Contexto, args: argparse.Namespace) -> Salida:

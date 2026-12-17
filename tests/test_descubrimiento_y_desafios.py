@@ -326,3 +326,19 @@ def test_una_ruta_con_forma_de_secreto_sigue_rechazandose_como_secreto() -> None
     token = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
     with pytest.raises(ValidationError, match="forma de secreto"):
         separar_url(f"https://app.ejemplo.test/sesion/{token}")
+
+
+@pytest.mark.parametrize(
+    ("url", "motivo"),
+    [
+        ("", "la URL está vacía"),
+        ("https://app.ejemplo.test/" + "a" * 600, "la URL supera los 600 caracteres"),
+        ("app.ejemplo.test/login", "falta el esquema: escriba la URL con http:// o https://"),
+        ("https://app.ejemplo.test/login?", "sin consulta ni fragmento"),
+        ("https://app.ejemplo.test/login#", "sin consulta ni fragmento"),
+        ("ftp://app.ejemplo.test/login", "debe empezar por http:// o https://"),
+    ],
+)
+def test_separar_url_da_el_motivo_preciso_de_cada_rechazo(url: str, motivo: str) -> None:
+    with pytest.raises(ValidationError, match=motivo):
+        separar_url(url)

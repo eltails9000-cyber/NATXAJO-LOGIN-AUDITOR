@@ -9,6 +9,7 @@ una sola vez y cada subsistema las importa.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final, Protocol, TypeVar
@@ -138,17 +139,32 @@ class DeclaracionAutorizacion:
     evidencia_sha256: str | None = None
 
 
+# Un entero escrito con dígitos ASCII y signo opcional. Un valor negativo o demasiado grande llega al
+# servicio, que lo rechaza con el mismo mensaje de rango en todas las interfaces.
+_ENTERO_DE_CADUCIDAD: Final = re.compile(r"-?[0-9]+")
+
+
+def _dias_de_texto(texto: str) -> int:
+    """Días de un texto ya comprobado con _ENTERO_DE_CADUCIDAD. Más de nueve cifras significativas se
+    sustituyen por ±10^9: quedan fuera de rango, el servicio las rechaza y no se convierte un número tan
+    largo. Los ceros a la izquierda no cuentan."""
+    if len(texto.lstrip("-").lstrip("0")) > 9:
+        return -(10**9) if texto.startswith("-") else 10**9
+    return int(texto)
+
+
 def declaracion_desde_campos(
     referencia: str, motivo: str, dias: str, evidencia: str
 ) -> DeclaracionAutorizacion:
-    """Convierte los campos de texto de un formulario en una declaración. Los campos vacíos llegan como
-    cadenas vacías; la validación de contenido (longitudes, referencia, caducidad) la hace el servicio."""
-    # Solo dígitos ASCII: str.isdecimal() acepta otros dígitos Unicode que int() también convierte.
-    if dias and not (dias.isascii() and dias.isdecimal()):
+    """Convierte los campos de texto de un formulario o de la CLI en una declaración. Los campos vacíos
+    llegan como cadenas vacías; la validación de contenido (longitudes, referencia, caducidad) la hace
+    el servicio."""
+    # str.isdecimal() acepta otros dígitos Unicode que int() también convierte: por eso el patrón.
+    if dias and _ENTERO_DE_CADUCIDAD.fullmatch(dias) is None:
         raise ValidationError("los días de caducidad deben ser un número entero")
     return DeclaracionAutorizacion(
         referencia=referencia,
         motivo=motivo,
-        dias=int(dias) if dias else None,
+        dias=_dias_de_texto(dias) if dias else None,
         evidencia_sha256=evidencia or None,
     )
