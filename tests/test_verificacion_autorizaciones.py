@@ -626,3 +626,13 @@ def test_la_verificacion_correcta_queda_auditada_sin_el_token(
     assert len(verificadas) == 1
     assert "8.8.8.8" in verificadas[0]
     assert valor not in _volcado(plataforma)
+    # El evento identifica la verificación guardada, para poder enlazarla con la ejecución.
+    autorizacion_id = plataforma.pruebas.estado_autorizacion(token, ORIGEN_PUBLICO)[
+        "autorizacion_id"
+    ]
+    guardada = RepositorioPruebas(plataforma.services.fetch(DATABASE)).verificacion_mas_reciente(
+        str(autorizacion_id)
+    )
+    assert guardada is not None
+    evento = plataforma.audit.events_of_type("pruebas.autorizacion_verificada")[-1]
+    assert evento["payload"]["verificacion_id"] == guardada.id

@@ -294,6 +294,17 @@ informe alterado o ausente en `reports verify`); `2` uso incorrecto o plan no v�
 o confirmación denegada; `4` error técnico, ejecución cancelada, interrupción o ejecución detenida por
 verificación humana (sus casos restantes no se evaluaron, así que nunca sale como `0`).
 
+### Límites del motor de respuesta
+
+- **Cuerpo de respuesta**: se leen como máximo 256 KiB (`MAX_CUERPO_BYTES`). Si una respuesta 2xx supera ese
+  tamaño y no contiene el marcador de éxito dentro de lo leído, el caso sale `FAIL` con el motivo «cuerpo mayor
+  de 256 KiB»: no se puede afirmar que el marcador falte, porque el resto del cuerpo no se leyó. Un marcador de
+  éxito o de fallo visible dentro de lo leído se clasifica igual que siempre.
+- **Cookies de sesión**: para las peticiones siguientes de un mismo caso se conservan como máximo 32 cookies
+  (`MAX_COOKIES_SESION`), 4096 bytes por valor (`MAX_VALOR_COOKIE`) y 8192 bytes entre nombres y valores
+  (`MAX_BYTES_COOKIES`). Una cookie que excede esos límites no se guarda, pero sí aparece en el resultado, con sus
+  atributos. Actualizar una cookie ya guardada siempre es posible.
+
 ## Control de la ejecución
 
 - **Presupuesto**: al agotarse, los casos restantes quedan `SKIPPED` con su motivo.
@@ -321,6 +332,10 @@ verificación humana (sus casos restantes no se evaluaron, así que nunca sale c
 - Eventos de auditoría: `pruebas.objetivo_registrado`, `pruebas.ejecucion_iniciada`,
   `pruebas.ejecucion_terminada` (con recuentos por resultado) y `pruebas.informe_exportado` (con la
   huella del informe). Ninguno contiene contraseñas, códigos MFA, cookies ni cuerpos de respuesta.
+- Trazabilidad de destinos públicos: `pruebas.autorizacion_verificada` incluye el `verificacion_id`, y
+  `pruebas.ejecucion_con_destino_publico` incluye la autorización, la verificación y la caducidad (`expira_en`)
+  que permitieron contactar el destino público. Así la ejecución se enlaza con la declaración y la verificación
+  que la justificaron, solo con la auditoría.
 
 ## Informes y verificación
 

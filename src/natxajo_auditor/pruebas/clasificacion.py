@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from typing import Final
 from urllib.parse import urlsplit
 
-from natxajo_auditor.pruebas.cliente import Respuesta
+from natxajo_auditor.pruebas.cliente import MAX_CUERPO_BYTES, Respuesta
 from natxajo_auditor.pruebas.desafios import MOTIVO_DESAFIO, hay_desafio
 from natxajo_auditor.pruebas.modelo import Observado, ReglasRespuesta, Resultado
 
@@ -52,6 +52,12 @@ def clasificar(respuesta: Respuesta, reglas: ReglasRespuesta) -> tuple[Observado
             return Observado.RECHAZADA, "la página muestra un mensaje de fallo"
         if exito:
             return Observado.ACEPTADA, "la página muestra un marcador de éxito"
+        if respuesta.truncada:
+            # El marcador puede estar en la parte que no se leyó: no es una ausencia comprobada.
+            return Observado.INCONSISTENTE, (
+                f"cuerpo mayor de {MAX_CUERPO_BYTES // 1024} KiB: no se encontró un marcador "
+                "dentro del límite de lectura"
+            )
         return Observado.INCONSISTENTE, "respuesta 2xx sin marcador de éxito ni de fallo"
     if codigo in _CODIGOS_DE_RECHAZO:
         if exito:

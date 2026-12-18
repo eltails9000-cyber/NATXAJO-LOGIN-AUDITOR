@@ -83,6 +83,8 @@ class Respuesta:
     error: str | None = None
     seguridad: tuple[tuple[str, str], ...] = ()
     tipo_contenido: str | None = None
+    # True si el cuerpo era mayor que MAX_CUERPO_BYTES: `cuerpo` tiene solo el principio.
+    truncada: bool = False
 
     def cabecera_de_seguridad(self, nombre: str) -> str | None:
         """Valor de una cabecera de seguridad (nombre en minúsculas), o None si no viene."""
@@ -232,6 +234,7 @@ class ClienteHttp:
         codigo = 0
         ubicacion: str | None = None
         crudo = b""
+        truncada = False
         cookies: tuple[CookieInfo, ...] = ()
         seguridad: tuple[tuple[str, str], ...] = ()
         tipo_contenido: str | None = None
@@ -240,7 +243,11 @@ class ClienteHttp:
         try:
             conexion.request(metodo, destino, body=cuerpo, headers=cabeceras)
             respuesta = conexion.getresponse()
-            crudo = respuesta.read(MAX_CUERPO_BYTES)
+            # Se piden uno más que el límite: así se distingue un cuerpo de exactamente el límite de uno
+            # que sigue, y solo el segundo queda marcado como truncado.
+            leido = respuesta.read(MAX_CUERPO_BYTES + 1)
+            truncada = len(leido) > MAX_CUERPO_BYTES
+            crudo = leido[:MAX_CUERPO_BYTES]
             codigo = respuesta.status
             ubicacion = _ruta_de_ubicacion(ruta, respuesta.getheader("Location"))
             cookies = _procesar_cookies(respuesta.headers.get_all("Set-Cookie") or [], sesion)
@@ -268,6 +275,7 @@ class ClienteHttp:
             error=error,
             seguridad=seguridad,
             tipo_contenido=tipo_contenido,
+            truncada=truncada,
         )
 
     def informe_tls(self, *, ahora: float | None = None) -> InformeTls:
@@ -400,6 +408,28 @@ def _dias_hasta(fecha: str, ahora: float | None) -> int:
     return int((instante - referencia) // 86_400)
 
 
+# Límites de las cookies que el motor devuelve al objetivo. El objetivo controla sus Set-Cookie: sin tope,
+# una respuesta podría hacer crecer sin límite la cabecera Cookie de todas las peticiones siguientes.
+MAX_COOKIES_SESION: Final = 32
+MAX_VALOR_COOKIE: Final = 4096
+MAX_BYTES_COOKIES: Final = 8192
+
+
+def _guardar_cookie(valores: dict[str, str], nombre: str, valor: str) -> None:
+    """Guarda una cookie para reenviarla, si cabe en los límites. Una cookie que no cabe no se
+    reenvía, pero sí aparece en el informe de cookies: el motor no la descarta en silencio sin dejar rastro."""
+    if len(valor) > MAX_VALOR_COOKIE:
+        return
+    if nombre not in valores and len(valores) >= MAX_COOKIES_SESION:
+        return
+    total = (
+        sum(len(n) + len(v) for n, v in valores.items() if n != nombre) + len(nombre) + len(valor)
+    )
+    if total > MAX_BYTES_COOKIES:
+        return
+    valores[nombre] = valor
+
+
 def _procesar_cookies(cabeceras: Sequence[str], sesion: Sesion) -> tuple[CookieInfo, ...]:
     infos: list[CookieInfo] = []
     for linea in cabeceras:
@@ -415,7 +445,7 @@ def _procesar_cookies(cabeceras: Sequence[str], sesion: Sesion) -> tuple[CookieI
         if valor == "" or atributos.get("max-age") == "0":
             sesion.valores.pop(nombre, None)
         else:
-            sesion.valores[nombre] = valor.strip()
+            _guardar_cookie(sesion.valores, nombre, valor.strip())
         samesite = atributos.get("samesite", "")
         infos.append(
             CookieInfo(
