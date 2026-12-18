@@ -56,21 +56,24 @@ def _declaracion(motivo: str = MOTIVO, dias: int | None = None) -> DeclaracionAu
 
 def _verificar_en_pruebas(
     kernel: Kernel, token: str, origen: str, direcciones: Iterable[str]
-) -> None:
-    """Deja completada una verificación técnica para la declaración vigente. La verificación real se
-    prueba en test_verificacion_autorizaciones.py; aquí solo se prepara el estado que estas pruebas usan."""
+) -> str:
+    """Deja completada una verificación técnica para la declaración vigente y devuelve su id. La
+    verificación real se prueba en test_verificacion_autorizaciones.py; aquí solo se prepara el
+    estado que estas pruebas usan."""
     autorizacion_id = kernel.pruebas.estado_autorizacion(token, origen)["autorizacion_id"]
     base = kernel.services.fetch(DATABASE)
+    id_verificacion = str(uuid.uuid4())
     with base.transaction() as conexion:
         RepositorioPruebas(base).insertar_verificacion(
             conexion,
-            id_=str(uuid.uuid4()),
+            id_=id_verificacion,
             autorizacion_id=str(autorizacion_id),
             metodo="dns_txt",
             direcciones=frozenset(direcciones),
             verificada_por=ADMIN_USER,
             verificada_en=to_iso(datetime.now(UTC)),
         )
+    return id_verificacion
 
 
 # ----- Clasificación ---------------------------------------------------------------------------

@@ -377,7 +377,9 @@ def test_la_auditoria_registra_declaracion_revocacion_y_uso_del_destino_publico(
         plataforma.pruebas.registrar_objetivo(
             token, lab.origen, confirmed=True, autorizacion=AUTORIZACION, declaracion=_declaracion()
         )
-        _verificar_en_pruebas(plataforma, token, lab.origen, {"127.0.0.1", "8.8.8.8"})
+        id_verificacion = _verificar_en_pruebas(
+            plataforma, token, lab.origen, {"127.0.0.1", "8.8.8.8"}
+        )
         id_autorizacion = plataforma.pruebas.estado_autorizacion(token, lab.origen)[
             "autorizacion_id"
         ]
@@ -395,6 +397,9 @@ def test_la_auditoria_registra_declaracion_revocacion_y_uso_del_destino_publico(
     assert uso[0]["payload"]["autorizacion_id"] == id_autorizacion
     # Solo se audita la parte pública: las de laboratorio no necesitan autorización.
     assert uso[0]["payload"]["direcciones"] == "8.8.8.8"
+    # La ejecución queda ligada a la verificación y a la caducidad de la declaración que usó.
+    assert uso[0]["payload"]["verificacion_id"] == id_verificacion
+    assert uso[0]["payload"]["expira_en"] == declaradas[0]["payload"]["expira_en"]
 
     revocadas = plataforma.audit.events_of_type("pruebas.autorizacion_revocada")
     assert revocadas[0]["payload"]["autorizacion_id"] == id_autorizacion

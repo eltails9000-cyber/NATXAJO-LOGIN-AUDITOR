@@ -580,6 +580,7 @@ class PruebasService:
                         {
                             "origen": normalizado,
                             "autorizacion_id": declaracion.id,
+                            "verificacion_id": verificacion_id,
                             "desafio_id": desafio.id,
                             "metodo": desafio.metodo,
                             "direcciones": ",".join(sorted(direcciones)),
@@ -1369,9 +1370,9 @@ class PruebasService:
 
             publicas_en_ejecucion = direcciones_publicas(cliente.direcciones)
             estado_al_abrir = self._estado_autorizacion_de(origen.texto)
-            autorizacion_vigente = (
-                estado_al_abrir.declaracion if estado_al_abrir.estado == ESTADO_VIGENTE else None
-            )
+            vigente = estado_al_abrir.estado == ESTADO_VIGENTE
+            autorizacion_vigente = estado_al_abrir.declaracion if vigente else None
+            verificacion_vigente = estado_al_abrir.verificacion if vigente else None
             run_id = str(uuid.uuid4())
             iniciado = to_iso(self._clock())
             planificados = len(casos)
@@ -1400,13 +1401,21 @@ class PruebasService:
                     conexion,
                     actor=usuario,
                 )
-                if publicas_en_ejecucion and autorizacion_vigente is not None:
+                if (
+                    publicas_en_ejecucion
+                    and autorizacion_vigente is not None
+                    and verificacion_vigente is not None
+                ):
+                    # Queda constancia de qué declaración y qué verificación permitieron contactar las
+                    # direcciones públicas: sin ellas la ejecución no se puede reconstruir después.
                     self._audit.record(
                         "pruebas.ejecucion_con_destino_publico",
                         {
                             "run_id": run_id,
                             "origen": origen.texto,
                             "autorizacion_id": autorizacion_vigente.id,
+                            "verificacion_id": verificacion_vigente.id,
+                            "expira_en": autorizacion_vigente.expira_en,
                             "direcciones": ",".join(sorted(publicas_en_ejecucion)),
                         },
                         conexion,

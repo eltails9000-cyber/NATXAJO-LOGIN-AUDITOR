@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from natxajo_auditor.core.exceptions import ValidationError
 from natxajo_auditor.interfaces.gui import app as gui_app
 from natxajo_auditor.interfaces.gui import preferences
 from natxajo_auditor.interfaces.gui.app import CREDENTIALS_MESSAGE, GuiApp
@@ -180,6 +181,24 @@ def test_logout_ends_the_session(entrada: ClienteGui) -> None:
     assert respuesta.estado == 200
     assert respuesta.datos["autenticado"] is False
     assert entrada.pedir("GET", "/api/usuarios").codigo == "no_autenticado"
+
+
+def test_si_el_cierre_falla_la_sesion_sigue_para_reintentar(
+    entrada: ClienteGui, kernel: Kernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Un cierre que falla no borra la ficha del navegador: la sesión sigue abierta y el usuario puede
+    # volver a cerrarla. Olvidar la ficha aquí dejaría una sesión viva en la base sin ningún token.
+    def fallo(token: str) -> None:
+        raise ValidationError("fallo de almacenamiento simulado")
+
+    monkeypatch.setattr(kernel.security, "logout", fallo)
+    respuesta = entrada.pedir("POST", "/api/sesion/salir", datos={})
+    assert respuesta.estado != 200
+    assert entrada.pedir("GET", "/api/sesion").datos["autenticado"] is True
+
+    monkeypatch.undo()
+    assert entrada.pedir("POST", "/api/sesion/salir", datos={}).estado == 200
+    assert entrada.pedir("GET", "/api/sesion").datos["autenticado"] is False
 
 
 def test_a_session_closed_in_the_core_returns_401(entrada: ClienteGui, kernel: Kernel) -> None:
