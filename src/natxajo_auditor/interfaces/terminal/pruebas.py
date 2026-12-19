@@ -26,6 +26,7 @@ from natxajo_auditor.core.contracts import (
     declaracion_desde_campos,
 )
 from natxajo_auditor.core.exceptions import NatxajoError, SessionError, ValidationError
+from natxajo_auditor.core.textos import lista_legible, texto_estado_autorizacion
 from natxajo_auditor.interfaces.terminal.console import CONFIRMATIONS, Console, confirm
 
 FORMATOS_INFORME: Final = ("json", "csv", "html", "txt")
@@ -305,41 +306,16 @@ def _estado_autorizaciones(console: Console) -> None:
     origen = _pedir(console, "Origen registrado (vacío: todos los objetivos)", defecto="")
     if origen:
         console.write(
-            _texto_estado(console.kernel.pruebas.estado_autorizacion(console.token, origen))
+            texto_estado_autorizacion(
+                console.kernel.pruebas.estado_autorizacion(console.token, origen)
+            )
         )
         return
     filas = console.kernel.pruebas.estados_autorizacion(console.token)
     if not filas:
         console.write("No hay objetivos registrados.")
         return
-    console.write("\n".join(_texto_estado(fila) for fila in filas))
-
-
-def _texto_estado(fila: Mapping[str, object]) -> str:
-    """La declaración y la verificación técnica se muestran por separado: son cosas distintas."""
-    lineas = [f"{fila['origen']}: {fila['estado']}. {fila['motivo']}"]
-    if fila["autorizacion_id"] is not None:
-        lineas.append(
-            f"  declaración: referencia {fila['referencia']}, declarada el {fila['declarada_en']}, "
-            f"válida hasta {fila['expira_en']}"
-        )
-        if fila["evidencia_sha256"] is not None:
-            lineas.append(f"  evidencia SHA-256: {fila['evidencia_sha256']}")
-    verificacion = fila["verificacion"]
-    if isinstance(verificacion, Mapping):
-        lineas.append(
-            f"  verificación técnica: {verificacion['metodo']}, "
-            f"direcciones {_lista(verificacion['direcciones'])}"
-        )
-    else:
-        lineas.append("  verificación técnica: no hay")
-    return "\n".join(lineas)
-
-
-def _lista(valor: object) -> str:
-    if isinstance(valor, list):
-        return ", ".join(str(item) for item in valor) or "ninguna"
-    return str(valor)
+    console.write("\n".join(texto_estado_autorizacion(fila) for fila in filas))
 
 
 def _declarar_autorizacion(console: Console) -> None:
@@ -430,7 +406,7 @@ def _consentir_contacto(console: Console, origen: str) -> bool:
 def _texto_verificado(datos: Mapping[str, object]) -> str:
     return (
         f"Control técnico verificado para {datos['origen']} ({datos['metodo']}): "
-        f"{_lista(datos['direcciones'])}. Esto prueba el control del destino, no el permiso "
+        f"{lista_legible(datos['direcciones'])}. Esto prueba el control del destino, no el permiso "
         "para auditarlo: la declaración de autorización sigue siendo necesaria."
     )
 

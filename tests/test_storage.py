@@ -42,9 +42,31 @@ def test_migrations_apply_once(database: Database) -> None:
         17,
         18,
         19,
+        20,
     ]
     assert apply_migrations(database) == []
-    assert _applied(database) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    assert _applied(database) == [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+    ]
 
 
 def test_failed_migration_leaves_no_partial_changes(database: Database) -> None:

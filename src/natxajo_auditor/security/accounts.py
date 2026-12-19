@@ -289,19 +289,40 @@ class AccountStore:
                 connection=connection,
             )
 
-    def change_password(self, username: str, new_password: str) -> None:
+    def change_password(
+        self,
+        username: str,
+        new_password: str,
+        *,
+        actor: str | None = None,
+        connection: sqlite3.Connection | None = None,
+    ) -> None:
+        """Cambia la contraseña. Vía interna: no comprueba quién la pide ni cierra las sesiones de la
+        cuenta. Quien lo llama desde fuera debe usar SecurityService.change_password, que sí lo hace.
+        Con `connection`, el cambio se añade a la transacción de quien llama."""
         self.get(username)
         validate_policy(new_password, username)
         hashed = hash_password(new_password, self._iterations)
-        with self._database.transaction() as connection:
-            connection.execute(
-                "UPDATE accounts SET password_hash = ?, updated_at = CURRENT_TIMESTAMP "
-                "WHERE username = ?",
-                (hashed, username),
-            )
-            self._audit.record(
-                "account.password_changed", {"username": username}, connection=connection
-            )
+        if connection is None:
+            with self._database.transaction() as nueva:
+                self._cambiar_contrasena(nueva, username, hashed, actor)
+            return
+        self._cambiar_contrasena(connection, username, hashed, actor)
+
+    def _cambiar_contrasena(
+        self, connection: sqlite3.Connection, username: str, hashed: str, actor: str | None
+    ) -> None:
+        connection.execute(
+            "UPDATE accounts SET password_hash = ?, updated_at = CURRENT_TIMESTAMP "
+            "WHERE username = ?",
+            (hashed, username),
+        )
+        self._audit.record(
+            "account.password_changed",
+            {"username": username},
+            connection=connection,
+            actor=actor,
+        )
 
     def set_roles(
         self, username: str, roles: Iterable[str], *, actor: str | None = None

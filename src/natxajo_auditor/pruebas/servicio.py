@@ -43,6 +43,7 @@ from natxajo_auditor.pruebas.autoridades import cargar_autoridades, contexto_par
 from natxajo_auditor.pruebas.autorizaciones import (
     CADUCIDAD_POR_DEFECTO_DIAS,
     ESTADO_VIGENTE,
+    Declaracion,
     EstadoAutorizacion,
     direcciones_publicas,
     evaluar_estado,
@@ -392,13 +393,17 @@ class PruebasService:
             if normalizado not in self._repo.objetivos_registrados():
                 raise ValidationError("el objetivo no está registrado")
             texto = _motivo_autorizacion(motivo)
-            declaracion = self._repo.declaracion_mas_reciente(normalizado)
-            if declaracion is None:
-                raise ValidationError("el objetivo no tiene autorización que revocar")
-            if self._repo.revocada(declaracion.id):
-                raise ValidationError("la autorización ya está revocada")
             ahora = to_iso(self._clock())
             with self._db.transaction() as conexion:
+                # Las comprobaciones van dentro de la transacción: dos revocaciones simultáneas no pueden pasar
+                # las dos la comprobación de "ya revocada". Un rechazo aquí no escribe nada.
+                declaracion = self._repo.declaracion_mas_reciente(normalizado)
+                if declaracion is None:
+                    raise ValidationError("el objetivo no tiene autorización que revocar")
+                if self._repo.revocada(declaracion.id):
+                    raise ValidationError("la autorización ya está revocada")
+                # Si la declaración ya caducó, la caducidad queda anotada antes que la revocación.
+                self._observar_caducidad(conexion, declaracion, ahora, usuario)
                 self._repo.insertar_revocacion(
                     conexion,
                     autorizacion_id=declaracion.id,
@@ -474,6 +479,7 @@ class PruebasService:
             estado = self._estado_autorizacion_de(normalizado)
             declaracion = estado.declaracion
             if declaracion is None or estado.estado not in _ESTADOS_VERIFICABLES:
+                self._registrar_caducidad_si_procede(declaracion, usuario)
                 raise ValidationError("no se puede verificar: " + estado.motivo)
             secreto = nuevo_token()
             ahora = self._clock()
@@ -542,6 +548,7 @@ class PruebasService:
             estado = self._estado_autorizacion_de(normalizado)
             declaracion = estado.declaracion
             if declaracion is None or estado.estado not in _ESTADOS_VERIFICABLES:
+                self._registrar_caducidad_si_procede(declaracion, usuario)
                 raise ValidationError("no se puede verificar: " + estado.motivo)
             if declaracion.id != desafio.autorizacion_id:
                 raise ValidationError(
@@ -764,7 +771,7 @@ class PruebasService:
             origen, ruta = separar_url(url)
             if not esta_permitido(origen, self._repo.objetivos_registrados()):
                 raise AuthorizationError("el objetivo no está registrado como permitido")
-            cliente = self._cliente(origen, cargar_limites(self._config_dir))
+            cliente = self._cliente(origen, cargar_limites(self._config_dir), usuario)
             cliente.fijar_direcciones()
             respuesta = cliente.enviar("GET", ruta, None, Sesion())
             pagina = (
@@ -843,19 +850,24 @@ class PruebasService:
         def operacion() -> dict[str, object]:
             usuario = self._gate.username_for(token)
             resultado = editor.guardar(self._config_dir, datos, modo)
-            with self._db.transaction() as conexion:
-                self._audit.record(
-                    "pruebas.formulario_guardado",
-                    {
-                        "formulario": resultado.formulario_id,
-                        "accion": resultado.accion,
-                        "respaldo": resultado.respaldo or "",
-                        "huella_anterior": resultado.huella_anterior,
-                        "huella_nueva": resultado.huella_nueva,
-                    },
-                    conexion,
-                    actor=usuario,
-                )
+            try:
+                with self._db.transaction() as conexion:
+                    self._audit.record(
+                        "pruebas.formulario_guardado",
+                        {
+                            "formulario": resultado.formulario_id,
+                            "accion": resultado.accion,
+                            "respaldo": resultado.respaldo or "",
+                            "huella_anterior": resultado.huella_anterior,
+                            "huella_nueva": resultado.huella_nueva,
+                        },
+                        conexion,
+                        actor=usuario,
+                    )
+            except BaseException:
+                # El archivo ya cambió y el evento no se registró: sin compensar quedaría un cambio sin rastro.
+                editor.deshacer(self._config_dir, resultado)
+                raise
             return {
                 "formulario": resultado.formulario_id,
                 "accion": resultado.accion,
@@ -1034,7 +1046,9 @@ class PruebasService:
                 intervalo_s=intervalo_s,
                 tiempo_s=tiempo_s,
             )
-            cliente = self._cliente(origen, dataclasses.replace(Limites(), timeout_s=tiempo_s))
+            cliente = self._cliente(
+                origen, dataclasses.replace(Limites(), timeout_s=tiempo_s), usuario
+            )
             # Igual que una ejecución: un objetivo que no resuelve no es válido, y la política de destinos se aplica aquí.
             cliente.fijar_direcciones()
 
@@ -1365,62 +1379,25 @@ class PruebasService:
             credenciales = plan.credenciales
             casos = plan.casos
             # Un objetivo que no resuelve no es un plan válido: se comprueba antes de abrir nada.
-            cliente = self._cliente(origen, limites)
+            cliente = self._cliente(origen, limites, usuario)
             cliente.fijar_direcciones()
 
             publicas_en_ejecucion = direcciones_publicas(cliente.direcciones)
-            estado_al_abrir = self._estado_autorizacion_de(origen.texto)
-            vigente = estado_al_abrir.estado == ESTADO_VIGENTE
-            autorizacion_vigente = estado_al_abrir.declaracion if vigente else None
-            verificacion_vigente = estado_al_abrir.verificacion if vigente else None
             run_id = str(uuid.uuid4())
             iniciado = to_iso(self._clock())
             planificados = len(casos)
-            with self._db.transaction() as conexion:
-                self._repo.abrir_ejecucion(
-                    conexion,
-                    run_id=run_id,
-                    suite=nombre,
-                    origen=origen.texto,
-                    esquema_sha256=self._huella_formularios(),
-                    usuario=usuario,
-                    iniciado_en=iniciado,
-                    casos=planificados,
-                )
-                # El arrendamiento va después de la ejecución: su fila referencia a la ejecución.
-                self._repo.renovar_arrendamiento(conexion, run_id=run_id, instante=iniciado)
-                self._audit.record(
-                    "pruebas.ejecucion_iniciada",
-                    {
-                        "run_id": run_id,
-                        "suite": nombre,
-                        "origen": origen.texto,
-                        "formulario": formulario.id,
-                        "casos": planificados,
-                    },
-                    conexion,
-                    actor=usuario,
-                )
-                if (
-                    publicas_en_ejecucion
-                    and autorizacion_vigente is not None
-                    and verificacion_vigente is not None
-                ):
-                    # Queda constancia de qué declaración y qué verificación permitieron contactar las
-                    # direcciones públicas: sin ellas la ejecución no se puede reconstruir después.
-                    self._audit.record(
-                        "pruebas.ejecucion_con_destino_publico",
-                        {
-                            "run_id": run_id,
-                            "origen": origen.texto,
-                            "autorizacion_id": autorizacion_vigente.id,
-                            "verificacion_id": verificacion_vigente.id,
-                            "expira_en": autorizacion_vigente.expira_en,
-                            "direcciones": ",".join(sorted(publicas_en_ejecucion)),
-                        },
-                        conexion,
-                        actor=usuario,
-                    )
+            rechazo = self._abrir_ejecucion(
+                run_id=run_id,
+                suite=nombre,
+                origen=origen,
+                formulario_id=formulario.id,
+                usuario=usuario,
+                iniciado=iniciado,
+                casos=planificados,
+                publicas=publicas_en_ejecucion,
+            )
+            if rechazo is not None:
+                raise rechazo
             with _CERROJO_VIVAS:
                 _EJECUCIONES_VIVAS.add(run_id)
             if al_abrir is not None:
@@ -1480,7 +1457,7 @@ class PruebasService:
             return None
         return lambda: self._gate.revalidar(token, HTTP_RUN_PERMISSION)
 
-    def _cliente(self, origen: Origen, limites: Limites) -> ClienteHttp:
+    def _cliente(self, origen: Origen, limites: Limites, usuario: str) -> ClienteHttp:
         # Una configuración de autoridades inválida lanza ValidationError antes de abrir la ejecución.
         autoridad = contexto_para(origen.texto, cargar_autoridades(self._config_dir))
         return ClienteHttp(
@@ -1488,10 +1465,10 @@ class PruebasService:
             limites.timeout_s,
             resolver=self._resolver,
             contexto_tls=autoridad if autoridad is not None else self._contexto_tls,
-            politica=self._politica_de(origen),
+            politica=self._politica_de(origen, usuario),
         )
 
-    def _politica_de(self, origen: Origen) -> Callable[[frozenset[str]], None]:
+    def _politica_de(self, origen: Origen, usuario: str) -> Callable[[frozenset[str]], None]:
         """Política de una ejecución. Se evalúa en cada petición, con la autorización vigente en ese momento:
         una revocación o una caducidad detienen las siguientes peticiones sin esperar al final."""
 
@@ -1502,12 +1479,123 @@ class PruebasService:
                 return
             estado = self._estado_autorizacion_de(origen.texto)
             if estado.estado != ESTADO_VIGENTE:
-                raise PoliticaDestinoError(
-                    "destino público: " + ", ".join(sorted(publicas)) + ". " + estado.motivo
-                )
+                self._registrar_caducidad_si_procede(estado.declaracion, usuario)
+                raise _rechazo_publico(publicas, estado)
             evaluar(direcciones, publicas_verificadas=estado.direcciones)
 
         return politica
+
+    def _abrir_ejecucion(
+        self,
+        *,
+        run_id: str,
+        suite: str,
+        origen: Origen,
+        formulario_id: str,
+        usuario: str,
+        iniciado: str,
+        casos: int,
+        publicas: frozenset[str],
+    ) -> PoliticaDestinoError | None:
+        """Abre la ejecución y sus eventos en una sola transacción.
+
+        El estado de la autorización se lee dentro de esa transacción, no antes. Así, una revocación o una
+        caducidad que llegue después de resolver el objetivo no puede dejar abierta una ejecución contra un
+        destino público. En ese caso no se escribe nada de la ejecución: solo se anota la caducidad, si la
+        hubo, y se devuelve el rechazo para que lo lance el llamador.
+        """
+        with self._db.transaction() as conexion:
+            estado = self._estado_autorizacion_de(origen.texto)
+            if publicas and estado.estado != ESTADO_VIGENTE:
+                self._observar_caducidad(
+                    conexion, estado.declaracion, to_iso(self._clock()), usuario
+                )
+                return _rechazo_publico(publicas, estado)
+            self._repo.abrir_ejecucion(
+                conexion,
+                run_id=run_id,
+                suite=suite,
+                origen=origen.texto,
+                esquema_sha256=self._huella_formularios(),
+                usuario=usuario,
+                iniciado_en=iniciado,
+                casos=casos,
+            )
+            # El arrendamiento va después de la ejecución: su fila referencia a la ejecución.
+            self._repo.renovar_arrendamiento(conexion, run_id=run_id, instante=iniciado)
+            self._audit.record(
+                "pruebas.ejecucion_iniciada",
+                {
+                    "run_id": run_id,
+                    "suite": suite,
+                    "origen": origen.texto,
+                    "formulario": formulario_id,
+                    "casos": casos,
+                },
+                conexion,
+                actor=usuario,
+            )
+            declaracion = estado.declaracion
+            verificacion = estado.verificacion
+            if publicas and declaracion is not None and verificacion is not None:
+                # Queda constancia de qué declaración y qué verificación permitieron contactar las direcciones
+                # públicas: sin ellas la ejecución no se puede reconstruir después.
+                self._audit.record(
+                    "pruebas.ejecucion_con_destino_publico",
+                    {
+                        "run_id": run_id,
+                        "origen": origen.texto,
+                        "autorizacion_id": declaracion.id,
+                        "verificacion_id": verificacion.id,
+                        "expira_en": declaracion.expira_en,
+                        "direcciones": ",".join(sorted(publicas)),
+                    },
+                    conexion,
+                    actor=usuario,
+                )
+        return None
+
+    def _observar_caducidad(
+        self,
+        conexion: sqlite3.Connection,
+        declaracion: Declaracion | None,
+        ahora: str,
+        usuario: str,
+    ) -> None:
+        """Anota que una declaración caducó, la primera vez que una operación lo observa. Va en la transacción
+        de esa operación: la fila y su evento se confirman juntos. Si ya estaba anotada, no hace nada, así que
+        no hay filas ni eventos duplicados. Una declaración vigente o sin declaración no escribe nada."""
+        if declaracion is None or declaracion.expira_en > ahora:
+            return
+        nueva = self._repo.registrar_caducidad(
+            conexion,
+            autorizacion_id=declaracion.id,
+            expira_en=declaracion.expira_en,
+            observada_por=usuario,
+            observada_en=ahora,
+        )
+        if nueva:
+            self._audit.record(
+                "pruebas.autorizacion_caducada",
+                {
+                    "origen": declaracion.origen,
+                    "autorizacion_id": declaracion.id,
+                    "expira_en": declaracion.expira_en,
+                },
+                conexion,
+                actor=usuario,
+            )
+
+    def _registrar_caducidad_si_procede(
+        self, declaracion: Declaracion | None, usuario: str
+    ) -> None:
+        """Para un rechazo que no escribe nada más: anota la caducidad solo si la declaración ya caducó.
+        Abre transacción únicamente en ese caso; un rechazo por otra causa no escribe."""
+        ahora = to_iso(self._clock())
+        if declaracion is None or declaracion.expira_en > ahora:
+            return
+        with self._db.transaction() as conexion:
+            self._observar_caducidad(conexion, declaracion, ahora, usuario)
 
     def _cerrar(
         self,
@@ -1715,6 +1803,14 @@ def _motivo_autorizacion(texto: str) -> str:
             "el motivo no puede contener credenciales: describalo sin valores secretos"
         )
     return limpio
+
+
+def _rechazo_publico(publicas: frozenset[str], estado: EstadoAutorizacion) -> PoliticaDestinoError:
+    """Error de una petición o ejecución contra destinos públicos sin autorización vigente. Nombra las
+    direcciones y el motivo del estado, sin contenido del objetivo."""
+    return PoliticaDestinoError(
+        "destino público: " + ", ".join(sorted(publicas)) + ". " + estado.motivo
+    )
 
 
 def _describir_estado(origen: str, estado: EstadoAutorizacion) -> dict[str, object]:

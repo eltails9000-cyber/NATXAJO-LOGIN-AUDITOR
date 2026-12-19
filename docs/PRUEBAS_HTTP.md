@@ -304,6 +304,11 @@ verificación humana (sus casos restantes no se evaluaron, así que nunca sale c
   (`MAX_COOKIES_SESION`), 4096 bytes por valor (`MAX_VALOR_COOKIE`) y 8192 bytes entre nombres y valores
   (`MAX_BYTES_COOKIES`). Una cookie que excede esos límites no se guarda, pero sí aparece en el resultado, con sus
   atributos. Actualizar una cookie ya guardada siempre es posible.
+- **Plazo total**: el tiempo máximo (`timeout_s`) cubre la petición entera, cabeceras y cuerpo. Un temporizador
+  corta el socket al cumplirse el plazo y el caso queda con el motivo «tiempo máximo de la petición agotado».
+  Antes, cada operación de socket tenía su propio plazo, y un servidor que enviaba un byte por intervalo podía
+  retener la conexión mucho más allá del máximo. El corte se ha probado con conexiones falsas; el comportamiento
+  en Windows no se ha verificado.
 
 ## Control de la ejecución
 
@@ -332,6 +337,10 @@ verificación humana (sus casos restantes no se evaluaron, así que nunca sale c
 - Eventos de auditoría: `pruebas.objetivo_registrado`, `pruebas.ejecucion_iniciada`,
   `pruebas.ejecucion_terminada` (con recuentos por resultado) y `pruebas.informe_exportado` (con la
   huella del informe). Ninguno contiene contraseñas, códigos MFA, cookies ni cuerpos de respuesta.
+- Caducidad: `pruebas.autorizacion_caducada` se registra una sola vez por declaración, la primera vez que una
+  operación observa que caducó (ejecución, inicio o finalización de la verificación, revocación o una petición en
+  curso). La fila en `http_authorization_expirations` tiene la misma clave, así que no hay duplicados. Ningún
+  proceso la registra por tiempo: si nadie intenta usar la declaración, no hay evento.
 - Trazabilidad de destinos públicos: `pruebas.autorizacion_verificada` incluye el `verificacion_id`, y
   `pruebas.ejecucion_con_destino_publico` incluye la autorización, la verificación y la caducidad (`expira_en`)
   que permitieron contactar el destino público. Así la ejecución se enlaza con la declaración y la verificación
@@ -481,6 +490,8 @@ Límites conocidos:
 - Solo en la GUI. La CLI y la terminal no crean ni editan formularios.
 - Permiso: `pruebas:nucleo:formulario:administrar` (crítico). Evento: `pruebas.formulario_guardado`, con el formulario, la acción, la copia previa y las huellas SHA-256 antes y después. No incluye el contenido.
 
+Si el evento de auditoría de un guardado no se puede registrar, el archivo de formularios vuelve a su contenido anterior y se borra la copia que el guardado creó; el error llega al llamador. Un cambio sin evento no se deja en el archivo. Dos guardados simultáneos todavía no se serializan con un bloqueo de archivo: se detecta el cambio concurrente en la comprobación previa, pero queda una ventana muy estrecha entre esa comprobación y la escritura.
+
 ## Instalación en Windows y PATH
 
 `scripts/instalar-natxajo.ps1` funciona con Windows PowerShell 5.1 y PowerShell 7:
@@ -606,5 +617,5 @@ Declarado y no resuelto en esta rama:
 - **MFA real**: el segundo factor usa un código de prueba configurado en el entorno. No hay generación TOTP ni integración con un proveedor real.
 - **Ámbito por empresa**: las ejecuciones son de la plataforma. No hay aislamiento de objetivos ni de ejecuciones por empresa.
 - **Especificación alternativa**: la especificación `771fc6bf`, también titulada etapa 5, no se ha aplicado.
-- **Detección de secretos en la auditoría**: `core/secretos.py` combina tres reglas: una palabra sensible con valor (`token=…`, `clave: …`, `Bearer …`, `?k=v`), una cadena sin etiqueta de al menos 20 caracteres alfanuméricos con entropía alta, y un segmento de ruta con esa forma. Se aplica a los campos de texto libre del catálogo de auditoría (`pruebas.objetivo_registrado` → autorización; `pruebas.formulario_descubierto` → error; `pruebas.excepcion_publica_autorizada` y `pruebas.interactiva_cancelada` → motivo) y a las rutas. No se aplica a hashes ni identificadores, que tienen esa misma forma (un SHA-256, por ejemplo). Límites: un secreto de menos de 20 caracteres, solo con letras o partido en trozos separados no se detecta; una cadena larga y aleatoria legítima puede rechazarse. No sustituye a no escribir secretos en los campos de texto.
+- **Detección de secretos en la auditoría**: `core/secretos.py` combina tres reglas. Una palabra sensible con valor, también con prefijo (`token=…`, `access_token=…`, `client_secret: …`, `pass=…`, `pwd: …`, `Bearer …`, `?k=v`). Una cadena larga sin etiqueta de al menos 20 caracteres alfanuméricos con entropía alta. Y una cadena corta sin etiqueta de 10 a 19 caracteres que mezcla minúsculas, mayúsculas, dígitos y un símbolo de contraseña (`!#$%&+?^~`), sin barra, dos puntos, arroba ni punto dentro. Se aplica a los campos de texto libre del catálogo de auditoría (`pruebas.objetivo_registrado` → autorización; `pruebas.formulario_descubierto` → error; `pruebas.excepcion_publica_autorizada` y `pruebas.interactiva_cancelada` → motivo) y a las rutas. Una palabra sensible con valor se aplica a cualquier campo, no solo al texto libre. No se aplica a hashes ni identificadores, que tienen esa misma forma (un SHA-256, por ejemplo). Medido sobre el texto del repositorio (62 mil tokens de documentación): ningún falso positivo de la regla corta. Límites: una credencial de menos de 10 caracteres, una sin símbolo o sin mezcla de mayúsculas y minúsculas no se detecta; una frase como «la clave: ver anexo» se marca por la forma etiquetada; una cadena larga y aleatoria legítima puede rechazarse. Un falso positivo en un campo de auditoría hace fallar la operación, así que no sustituye a no escribir secretos en los campos de texto.
 - **Rutas de formularios en `config/`**: `ruta`, `ruta_login`, `pagina` y `mfa.ruta` de `config/pruebas/formularios.json` se validan con `/[A-Za-z0-9_./-]{0,199}` (sin consulta) y ningún segmento puede tener forma de secreto. En ese caso el archivo no carga y el error no repite el valor: un `formularios.json` existente con una ruta así debe corregirse a mano. Cada guardado válido crea una copia `formularios.json.<fecha>.bak`; un guardado rechazado no crea copia. Las copias no se borran automáticamente: revísalas y bórralas a mano cuando ya no las necesites. La carpeta `config/` está en `.gitignore`.

@@ -866,6 +866,38 @@ MIGRATIONS: tuple[Migration, ...] = (
             "DROP TABLE http_verification_challenges",
         ),
     ),
+    Migration(
+        version=20,
+        name="caducidad_autorizaciones",
+        # Registro de caducidad. Una declaración caduca sin ningún proceso que lo anote: su vigencia se evalúa
+        # cada vez que se consulta. Cuando una operación observa por primera vez que una declaración caducó, se
+        # añade una fila aquí, en la misma transacción que su evento de auditoría. La clave primaria impide una
+        # segunda fila para la misma declaración: así la caducidad queda registrada una sola vez.
+        statements=(
+            (
+                "CREATE TABLE http_authorization_expirations ("
+                "authorization_id TEXT PRIMARY KEY REFERENCES http_authorizations(id), "
+                "expires_at TEXT NOT NULL, "
+                "observed_by TEXT NOT NULL CHECK (length(observed_by) BETWEEN 3 AND 40), "
+                "observed_at TEXT NOT NULL)"
+            ),
+            (
+                "CREATE TRIGGER http_authorization_expirations_are_immutable "
+                "BEFORE UPDATE ON http_authorization_expirations "
+                "BEGIN SELECT RAISE(ABORT, 'las caducidades registradas no se modifican'); END"
+            ),
+            (
+                "CREATE TRIGGER http_authorization_expirations_are_not_deleted "
+                "BEFORE DELETE ON http_authorization_expirations "
+                "BEGIN SELECT RAISE(ABORT, 'las caducidades registradas no se borran'); END"
+            ),
+        ),
+        down=(
+            "DROP TRIGGER http_authorization_expirations_are_not_deleted",
+            "DROP TRIGGER http_authorization_expirations_are_immutable",
+            "DROP TABLE http_authorization_expirations",
+        ),
+    ),
 )
 
 # Tablas cuyas filas se pierden al revertir una migración. Con filas dentro, la reversión se niega
@@ -875,6 +907,7 @@ PROTECTED_BY_MIGRATION: dict[int, tuple[str, ...]] = {
     17: ("http_public_exceptions",),
     18: ("http_authorizations", "http_authorization_revocations", "http_verifications"),
     19: ("http_verification_challenges", "http_verification_results"),
+    20: ("http_authorization_expirations",),
     11: ("plugin_quarantine", "plugin_history"),
     12: ("plugin_reviews",),
     14: ("http_targets", "http_runs", "http_results", "http_exports"),

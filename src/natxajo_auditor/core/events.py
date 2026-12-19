@@ -112,6 +112,7 @@ CATALOG: Mapping[str, EventSpec] = {
         _SEC, "origen codigo formularios desafios", "error", free_text="error"
     ),
     "pruebas.excepcion_publica_autorizada": _spec(_SEC, "origen motivo", free_text="motivo"),
+    "pruebas.autorizacion_caducada": _spec(_SEC, "origen autorizacion_id expira_en"),
     "pruebas.autorizacion_declarada": _spec(
         _SEC,
         "origen autorizacion_id expira_en referencia motivo",
