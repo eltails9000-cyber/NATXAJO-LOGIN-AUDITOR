@@ -19,6 +19,7 @@ import http.client
 import json
 import socket
 import ssl
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -240,6 +241,13 @@ class ClienteHttp:
         tipo_contenido: str | None = None
         error: str | None = None
         conexion = self._conexion(direccion)
+        # El tiempo máximo cubre la petición entera: cabeceras y cuerpo. El tiempo de socket se aplica a cada
+        # operación por separado, así que un servidor que envía un byte cada poco tiempo podría retener la
+        # conexión mucho más allá del máximo. Este temporizador cierra el socket al cumplirse el plazo total.
+        expirada = threading.Event()
+        vigilante = threading.Timer(self._timeout, _cerrar_al_expirar, (conexion, expirada))
+        vigilante.daemon = True
+        vigilante.start()
         try:
             conexion.request(metodo, destino, body=cuerpo, headers=cabeceras)
             respuesta = conexion.getresponse()
@@ -264,7 +272,11 @@ class ClienteHttp:
         except (OSError, http.client.HTTPException) as exc:
             error = f"error de conexión ({type(exc).__name__})"
         finally:
+            vigilante.cancel()
             conexion.close()
+        if expirada.is_set():
+            # Si el plazo se cumplió, el motivo es ese aunque la excepción del socket sea otra.
+            error = "tiempo máximo de la petición agotado"
         duracion = int((time.perf_counter() - inicio) * 1000)
         return Respuesta(
             codigo=codigo,
@@ -357,6 +369,18 @@ def _ruta_de_ubicacion(ruta: str, ubicacion: str | None) -> str | None:
     if ubicacion is None:
         return None
     return urlsplit(urljoin(ruta, ubicacion)).path or "/"
+
+
+def _cerrar_al_expirar(conexion: http.client.HTTPConnection, expirada: threading.Event) -> None:
+    """Marca el plazo como cumplido y corta el socket: cualquier lectura bloqueada termina con error."""
+    expirada.set()
+    sock = getattr(conexion, "sock", None)
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            # Ya cerrado o sin conectar: no hay nada que cortar.
+            pass
 
 
 def _respuesta_de_error(motivo: str, inicio: float) -> Respuesta:

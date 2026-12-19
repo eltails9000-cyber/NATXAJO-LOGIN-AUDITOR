@@ -210,6 +210,20 @@ def guardar(carpeta: Path, datos: Mapping[str, object], modo: str) -> Guardado:
     )
 
 
+def deshacer(carpeta: Path, guardado: Guardado) -> None:
+    """Revierte un guardado: devuelve el archivo a su contenido anterior y borra la copia que ese guardado
+    creó. Lo usa el servicio cuando el evento de auditoría no se puede registrar: un cambio sin rastro no
+    debe quedar en el archivo de formularios."""
+    ruta = carpeta / ARCHIVO_FORMULARIOS
+    if guardado.respaldo is None:
+        # No había archivo antes del guardado: se vuelve a no tener archivo.
+        ruta.unlink(missing_ok=True)
+        return
+    copia = carpeta / guardado.respaldo
+    atomic_write_bytes(ruta, copia.read_bytes())
+    copia.unlink(missing_ok=True)
+
+
 def _version_documento(anterior: bytes | None, nuevo: Formulario, lista: list[Any]) -> int:
     """La versión mínima que necesita el documento, sin bajar la que ya tenía el archivo."""
     actual = VERSION_ESQUEMA

@@ -20,6 +20,7 @@ from natxajo_auditor.core.contracts import (
     declaracion_desde_campos,
 )
 from natxajo_auditor.core.exceptions import ValidationError
+from natxajo_auditor.core.textos import lista_legible, texto_estado_autorizacion
 from natxajo_auditor.interfaces.cli import salida
 from natxajo_auditor.kernel.kernel import Kernel
 
@@ -367,7 +368,7 @@ def objetivos_registrar(ctx: Contexto, args: argparse.Namespace) -> Salida:
 
 def objetivos_estado(ctx: Contexto, args: argparse.Namespace) -> Salida:
     datos = ctx.kernel.pruebas.estado_autorizacion(ctx.token, args.origen)
-    return Salida(datos, _texto_estado(datos))
+    return Salida(datos, texto_estado_autorizacion(datos))
 
 
 def objetivos_revocar(ctx: Contexto, args: argparse.Namespace) -> Salida:
@@ -409,36 +410,9 @@ def objetivos_verificar_completar(ctx: Contexto, args: argparse.Namespace) -> Sa
     return Salida(
         datos,
         f"Control técnico verificado para {datos['origen']} ({datos['metodo']}): "
-        f"{_lista(datos['direcciones'])}. Esto prueba el control del destino, no el permiso "
+        f"{lista_legible(datos['direcciones'])}. Esto prueba el control del destino, no el permiso "
         "para auditarlo: la declaración de autorización sigue siendo necesaria.",
     )
-
-
-def _texto_estado(datos: dict[str, object]) -> str:
-    """La declaración y la verificación técnica se muestran por separado: son cosas distintas."""
-    lineas = [f"{datos['origen']}: {datos['estado']}. {datos['motivo']}"]
-    if datos["autorizacion_id"] is not None:
-        lineas.append(
-            f"  declaración: referencia {datos['referencia']}, declarada el {datos['declarada_en']}, "
-            f"válida hasta {datos['expira_en']}"
-        )
-        if datos["evidencia_sha256"] is not None:
-            lineas.append(f"  evidencia SHA-256: {datos['evidencia_sha256']}")
-    verificacion = datos["verificacion"]
-    if isinstance(verificacion, dict):
-        lineas.append(
-            f"  verificación técnica: {verificacion['metodo']}, "
-            f"direcciones {_lista(verificacion['direcciones'])}"
-        )
-    else:
-        lineas.append("  verificación técnica: no hay")
-    return "\n".join(lineas)
-
-
-def _lista(valor: object) -> str:
-    if isinstance(valor, list):
-        return ", ".join(str(item) for item in valor) or "ninguna"
-    return str(valor)
 
 
 def objetivos_autorizar_publico(ctx: Contexto, args: argparse.Namespace) -> Salida:

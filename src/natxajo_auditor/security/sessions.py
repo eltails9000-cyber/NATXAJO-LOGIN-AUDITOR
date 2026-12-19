@@ -8,6 +8,7 @@ datos no puede usar las sesiones activas.
 from __future__ import annotations
 
 import secrets
+import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -165,14 +166,22 @@ class SessionStore:
                 "session.closed", {"username": str(rows[0][0])}, connection=connection
             )
 
-    def close_all(self, username: str) -> None:
+    def close_all(self, username: str, *, connection: sqlite3.Connection | None = None) -> None:
+        """Cierra todas las sesiones abiertas de la cuenta. Con `connection`, se añade a la transacción de
+        quien llama, para que el cierre y su cambio de estado sean atómicos."""
+        if connection is not None:
+            self._close_all_in(connection, username)
+            return
+        with self._database.transaction() as nueva:
+            self._close_all_in(nueva, username)
+
+    def _close_all_in(self, connection: sqlite3.Connection, username: str) -> None:
         now = self._clock()
-        with self._database.transaction() as connection:
-            connection.execute(
-                "UPDATE sessions SET revoked_at = ? WHERE username = ? AND revoked_at IS NULL",
-                (to_iso(now), username),
-            )
-            self._audit.record("session.closed_all", {"username": username}, connection=connection)
+        connection.execute(
+            "UPDATE sessions SET revoked_at = ? WHERE username = ? AND revoked_at IS NULL",
+            (to_iso(now), username),
+        )
+        self._audit.record("session.closed_all", {"username": username}, connection=connection)
 
     def reauthenticate(self, token: str, password: str, accounts: AccountStore) -> None:
         """Vuelve a pedir la contraseña. Un fallo cuenta para el bloqueo de la cuenta."""

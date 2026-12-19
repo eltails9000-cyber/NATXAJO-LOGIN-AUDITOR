@@ -42,6 +42,7 @@ class SecurityService:
         clock: Clock,
         password_iterations: int,
     ) -> None:
+        self._database = database
         self.roles = RoleStore(database)
         self.accounts = AccountStore(database, audit, clock, password_iterations)
         self.companies = CompanyStore(database, audit)
@@ -84,6 +85,38 @@ class SecurityService:
         def operation() -> None:
             actor = self.guard.username_for(token)
             self.accounts.set_roles(username, role_names, actor=actor)
+
+        self.guard.run(
+            token,
+            ACCOUNT_ADMIN_PERMISSION,
+            operation,
+            confirmed=confirmed,
+            company_id=None,
+        )
+
+    def change_password(
+        self,
+        token: str,
+        username: str,
+        new_password: str,
+        *,
+        confirmed: bool,
+    ) -> None:
+        """Cambia la contraseña de una cuenta y cierra todas sus sesiones abiertas: quien tenía una sesión
+        con la contraseña anterior debe volver a entrar. Es de plataforma y crítica: exige confirmación y
+        reautenticación reciente, igual que cambiar roles.
+
+        El cambio y el cierre de sesiones van en la misma transacción: o cambian los dos, o no cambia
+        ninguno. No hay ningún instante en el que la contraseña nueva esté activa y la sesión anterior
+        siga abierta."""
+
+        def operation() -> None:
+            actor = self.guard.username_for(token)
+            with self._database.transaction() as conexion:
+                self.accounts.change_password(
+                    username, new_password, actor=actor, connection=conexion
+                )
+                self.sessions.close_all(username, connection=conexion)
 
         self.guard.run(
             token,

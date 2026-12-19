@@ -136,6 +136,24 @@ class RepositorioPruebas:
             (autorizacion_id, motivo, revocada_por, revocada_en),
         )
 
+    def registrar_caducidad(
+        self,
+        conexion: sqlite3.Connection,
+        *,
+        autorizacion_id: str,
+        expira_en: str,
+        observada_por: str,
+        observada_en: str,
+    ) -> bool:
+        """Anota que la declaración caducó. Devuelve True solo la primera vez: una segunda observación no
+        añade fila y el llamador no debe emitir otro evento de auditoría."""
+        cursor = conexion.execute(
+            "INSERT INTO http_authorization_expirations (authorization_id, expires_at, observed_by, "
+            "observed_at) VALUES (?, ?, ?, ?) ON CONFLICT(authorization_id) DO NOTHING",
+            (autorizacion_id, expira_en, observada_por, observada_en),
+        )
+        return cursor.rowcount == 1
+
     def insertar_verificacion(
         self,
         conexion: sqlite3.Connection,
