@@ -97,6 +97,7 @@ CATALOG: Mapping[str, EventSpec] = {
     "audit.run_recorded": _spec(_OP, "run_id profile passed failed not_evaluable risk"),
     "report.exported": _spec(_OP, "run_id report_id format"),
     "report.failed": _spec(_OP, "run_id format reason"),
+    "maintenance.cleanup_started": _spec(_OP, "planned", "older_than_hours"),
     "maintenance.cleanup_applied": _spec(_OP, "removed", "failed"),
     "event.requeued": _spec(_SEC, "event_id name"),
     "configuration.restored": _spec(_SEC, "archivo"),

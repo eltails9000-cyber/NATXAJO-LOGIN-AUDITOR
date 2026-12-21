@@ -21,7 +21,7 @@ from natxajo_auditor.core.contracts import (
     PLATFORM_COMPANY,
     OperationGate,
 )
-from natxajo_auditor.core.exceptions import ValidationError
+from natxajo_auditor.core.exceptions import StorageError, ValidationError
 from natxajo_auditor.core.utilities import Clock
 from natxajo_auditor.maintenance.cleanup import apply_cleanup, plan_cleanup
 from natxajo_auditor.maintenance.diagnostics import Check, collect_checks, overall
@@ -30,6 +30,7 @@ from natxajo_auditor.storage.backups import BackupManager
 from natxajo_auditor.storage.database import Database
 from natxajo_auditor.storage.outbox import EventOutbox
 
+EVENT_CLEANUP_STARTED: Final = "maintenance.cleanup_started"
 EVENT_CLEANUP: Final = "maintenance.cleanup_applied"
 MIN_AGE_HOURS: Final = 1
 MAX_AGE_HOURS: Final = 24 * 365
@@ -92,13 +93,28 @@ class MaintenanceService:
             paths = plan_cleanup(
                 self._managed, now=self._clock(), older_than=timedelta(hours=hours)
             )
-            result = apply_cleanup(paths, self._managed)
+            # La intención se registra antes de borrar. Borrar no se puede deshacer, así que si la auditoría
+            # no puede escribirse, el error llega antes de tocar ningún archivo.
             self._audit.record(
-                EVENT_CLEANUP,
-                {"removed": len(result.removed), "failed": len(result.failed)},
+                EVENT_CLEANUP_STARTED,
+                {"planned": len(paths), "older_than_hours": hours},
                 company_id=PLATFORM_COMPANY,
                 actor=username,
             )
+            result = apply_cleanup(paths, self._managed)
+            try:
+                self._audit.record(
+                    EVENT_CLEANUP,
+                    {"removed": len(result.removed), "failed": len(result.failed)},
+                    company_id=PLATFORM_COMPANY,
+                    actor=username,
+                )
+            except Exception as exc:
+                # Los temporales ya se borraron y no se recuperan. No se devuelve éxito: el error dice qué pasó.
+                raise StorageError(
+                    "la limpieza borró los temporales planeados, pero no se pudo registrar su resultado "
+                    "en la auditoría; el inicio sí quedó registrado"
+                ) from exc
             return {
                 "planeados": len(paths),
                 "eliminados": len(result.removed),

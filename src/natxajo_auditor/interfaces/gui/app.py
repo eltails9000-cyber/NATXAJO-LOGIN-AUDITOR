@@ -124,7 +124,7 @@ ANONYMOUS_SESSION_LIMIT = 256
 CREDENTIALS_MESSAGE = "Usuario o contraseña incorrectos."
 # Cambio de la contraseña propia: no distingue entre contraseña actual errónea, cuenta bloqueada o
 # deshabilitada, igual que el inicio de sesión.
-PASSWORD_CHANGE_REFUSED = "No se pudo cambiar la contraseña: revise la contraseña actual."
+PASSWORD_CHANGE_REFUSED = "No se pudo cambiar la contraseña. Revise la contraseña actual."
 CAMPOS_CONTRASENA_PROPIA: Final = frozenset(
     {"contrasena_actual", "contrasena_nueva", "contrasena_repetida", "confirmado"}
 )

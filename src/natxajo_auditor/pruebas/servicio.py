@@ -1800,7 +1800,7 @@ def _autorizacion(texto: str | None) -> str:
     if tiene_forma_de_secreto(limpio):
         # El mensaje no repite el texto: podría contener la credencial que se intentó guardar.
         raise ValidationError(
-            "la autorización no puede contener credenciales: describa el permiso sin valores secretos"
+            "la autorización no puede contener credenciales. Describa el permiso sin valores secretos"
         )
     return limpio
 
@@ -1820,7 +1820,7 @@ def _motivo_autorizacion(texto: str) -> str:
         raise ValidationError("el motivo debe tener entre 10 y 300 caracteres")
     if tiene_forma_de_secreto(limpio):
         raise ValidationError(
-            "el motivo no puede contener credenciales: describalo sin valores secretos"
+            "el motivo no puede contener credenciales. Descríbalo sin valores secretos"
         )
     return limpio
 

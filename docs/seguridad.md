@@ -294,11 +294,16 @@ Estos límites vienen del documento maestro y no se relajan:
   como intento fallido del bloqueo y da el mismo mensaje genérico que el acceso. Al cambiar, se cierran
   todas las sesiones de esa cuenta y ninguna otra. El cambio, el cierre de sesiones y el evento
   `account.password_changed` van en una sola transacción: si una parte falla, no cambia nada.
+  **Reautenticación:** la contraseña actual es la reautenticación de esta operación. Se verifica en el
+  mismo instante del cambio, con el contador de intentos del inicio de sesión. No se exige una reautenticación
+  reciente previa (`reauth_at`), porque repetiría esa comprobación. Una sesión caducada por inactividad, caducada
+  en absoluto o revocada no cambia la contraseña (`tests/test_reautenticacion_cambio_propio.py`).
 - **Auditoría sin operaciones exitosas huérfanas.** Si no se puede registrar el fallo de una restauración,
   de una exportación de informe o de un rechazo de plugin, el error original llega al llamador y la anotación
   fallida queda en el log del proceso. Si no se puede registrar una restauración de configuración, la
-  configuración vuelve a la versión anterior. La limpieza de temporales no se puede deshacer, porque los
-  archivos ya se han borrado: su fallo de registro se informa como error, nunca como éxito.
+  configuración vuelve a la versión anterior. La limpieza de temporales registra su inicio antes de borrar:
+  si ese registro falla, no se borra nada. Si el resultado no se puede registrar después de borrar, se informa
+  como error, nunca como éxito, y un temporal borrado no se recupera (ver `docs/MANTENIMIENTO.md`).
 - **Copias de formularios.** Cada copia se vuelve a leer y debe coincidir con el archivo anterior. Un
   guardado que no llega a cambiar el archivo borra su copia. El resultado indica cuántas copias hay y avisa
   a partir de 50. No se borra ninguna copia automáticamente.

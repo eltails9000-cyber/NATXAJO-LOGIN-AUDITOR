@@ -85,7 +85,7 @@ def validar_referencia(texto: str) -> str:
     if tiene_forma_de_secreto(limpio):
         # El mensaje no repite el texto: podría contener la credencial que se intentó guardar.
         raise ValidationError(
-            "la referencia de la autorización no puede contener credenciales: use un identificador"
+            "la referencia de la autorización no puede contener credenciales. Use un identificador"
         )
     return limpio
 

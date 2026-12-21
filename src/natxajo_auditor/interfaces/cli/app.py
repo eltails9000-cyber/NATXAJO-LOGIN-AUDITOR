@@ -565,8 +565,8 @@ class _Arbol:
                 required=True,
                 choices=("dns_txt", "http_token"),
                 help=(
-                    "dns_txt: registro TXT en el DNS del nombre; http_token: el token por HTTPS "
-                    "en /.well-known/natxajo-verificacion.txt"
+                    "dns_txt es un registro TXT en el DNS del nombre; http_token es el token servido "
+                    "por HTTPS en /.well-known/natxajo-verificacion.txt"
                 ),
             )
         if desafio:
