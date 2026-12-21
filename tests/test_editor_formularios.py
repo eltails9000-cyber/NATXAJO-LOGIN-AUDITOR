@@ -22,6 +22,7 @@ from natxajo_auditor.pruebas.esquema import cargar_formularios, formulario_desde
 from natxajo_auditor.pruebas.modelo import SUITES
 from tests.conftest import ADMIN_PASSWORD, ADMIN_USER, install_administrator
 from tests.laboratorio_http import CLAVE_A, FORMULARIOS_PRUEBA, escribir_configuracion
+from tests.soporte_plataforma import ENLACES
 
 OPERADOR = "operador-editor"
 CLAVE_OPERADOR = "contraseña-de-operador-editor-1"
@@ -250,6 +251,7 @@ def test_un_archivo_actual_invalido_no_se_sustituye(mundo: Kernel) -> None:
     assert _bytes(mundo) == antes
 
 
+@ENLACES
 def test_un_enlace_simbolico_no_se_sustituye(mundo: Kernel, tmp_path: Path) -> None:
     destino = tmp_path / "destino.json"
     destino.write_text('{"version": 1, "formularios": []}', encoding="utf-8")

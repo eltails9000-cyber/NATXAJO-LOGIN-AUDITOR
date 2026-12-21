@@ -29,6 +29,7 @@ from natxajo_auditor.auditing.results import AuditRun, to_record, validate_run
 from natxajo_auditor.auditing.snapshot import decode_document, parse_snapshot
 from natxajo_auditor.core.exceptions import ValidationError
 from tests.auditoria_datos import GOOD, WEAK, copy_of, without
+from tests.soporte_plataforma import ENLACES
 
 NOW = datetime(2026, 11, 22, 12, 0, tzinfo=UTC)
 
@@ -365,6 +366,7 @@ def test_file_reading_limits_and_errors(tmp_path: Path) -> None:
         read_document(latin)
 
 
+@ENLACES
 def test_a_symbolic_link_is_not_followed(tmp_path: Path) -> None:
     real = tmp_path / "real.json"
     real.write_text(json.dumps(GOOD), encoding="utf-8")

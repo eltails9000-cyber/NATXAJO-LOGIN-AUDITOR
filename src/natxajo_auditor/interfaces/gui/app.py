@@ -122,6 +122,12 @@ ANONYMOUS_SESSION_LIMIT = 256
 # Todo fallo de acceso responde igual: usuario inexistente, contraseña errónea, cuenta bloqueada o
 # deshabilitada, y también el límite de sesiones de la cuenta.
 CREDENTIALS_MESSAGE = "Usuario o contraseña incorrectos."
+# Cambio de la contraseña propia: no distingue entre contraseña actual errónea, cuenta bloqueada o
+# deshabilitada, igual que el inicio de sesión.
+PASSWORD_CHANGE_REFUSED = "No se pudo cambiar la contraseña. Revise la contraseña actual."
+CAMPOS_CONTRASENA_PROPIA: Final = frozenset(
+    {"contrasena_actual", "contrasena_nueva", "contrasena_repetida", "confirmado"}
+)
 REPORT_FORMATS = ("json", "csv", "html", "txt")
 DEFAULT_EVENT_LIMIT = 200
 MAX_HOURS = 720
@@ -226,6 +232,7 @@ class GuiApp:
             ("POST", "/api/sesion/entrar"): Route(self._login, auth=False),
             ("POST", "/api/sesion/salir"): Route(self._logout, auth=False),
             ("POST", "/api/sesion/reautenticar"): Route(self._reauthenticate),
+            ("POST", "/api/sesion/contrasena"): Route(self._change_own_password),
             ("GET", "/api/panel"): Route(lambda c: self._reads.dashboard(c.token())),
             ("GET", "/api/auditoria/eventos"): Route(self._events),
             ("GET", "/api/auditoria/evaluaciones"): Route(
@@ -614,6 +621,34 @@ class GuiApp:
         except AuthorizationError as exc:
             raise GuiError(401, "credenciales", CREDENTIALS_MESSAGE) from exc
         return {"reautenticada": True}
+
+    def _change_own_password(self, ctx: Context) -> dict[str, object]:
+        """Cambia la contraseña de la cuenta de la sesión. Cierra la sesión web: el servicio ya ha cerrado
+        todas las sesiones de la cuenta, así que el visitante vuelve al acceso."""
+        reject_unknown(ctx.params, CAMPOS_CONTRASENA_PROPIA)
+        actual = secret_field(ctx.params, "contrasena_actual")
+        nueva = secret_field(ctx.params, "contrasena_nueva")
+        repetida = secret_field(ctx.params, "contrasena_repetida")
+        if nueva != repetida:
+            raise GuiError(422, "validacion", "las contraseñas nuevas no coinciden")
+        try:
+            self._kernel.security.change_own_password(
+                ctx.token(),
+                actual,
+                nueva,
+                confirmed=flag_field(ctx.params, "confirmado"),
+            )
+        except SessionError:
+            raise
+        except AuthorizationError as exc:
+            # Sin confirmación, el mensaje lo traduce handle() (confirmacion_requerida). Lo demás es la
+            # contraseña actual: mismo texto genérico que el acceso.
+            if str(exc).startswith("operación crítica"):
+                raise
+            raise GuiError(401, "credenciales", PASSWORD_CHANGE_REFUSED) from exc
+        self._forget(ctx.web)
+        ctx.web = self._new_visitor()
+        return {**self._anonymous(ctx.web, pending=False), "contrasena_cambiada": True}
 
     # --- preferencias y configuración ---------------------------------------------------------
 

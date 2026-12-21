@@ -62,6 +62,17 @@ class ConfigurationManager:
             raise ConfigurationError("La copia debe contener un objeto JSON")
         self._commit(schema.complete(data), reason="restauracion")
 
+    def snapshot(self) -> str | None:
+        """Texto actual del archivo de configuración, para poder deshacer una restauración."""
+        return self.path.read_text(encoding="utf-8") if self.path.exists() else None
+
+    def revert(self, previous: str) -> None:
+        """Vuelve a una versión guardada con `snapshot`. Sin autorización: deshace un cambio ya hecho."""
+        data = schema.complete(json.loads(previous))
+        schema.validate(data)
+        self._write(data)
+        self._data = data
+
     def _load_or_create(self) -> schema.Config:
         self.config_dir.mkdir(parents=True, exist_ok=True)
         if not self.path.exists():

@@ -208,6 +208,11 @@
         ),
         N.el(
           "button",
+          { class: "btn btn-fantasma btn-pequeno", type: "button", onclick: cambiarContrasena },
+          "Cambiar mi contraseña"
+        ),
+        N.el(
+          "button",
           { class: "btn btn-fantasma btn-pequeno", type: "button", onclick: cerrarSesion },
           N.icono("salir"),
           "Cerrar sesión"
@@ -368,6 +373,107 @@
       // Si la sesión ya caducó, el aviso de caducidad ya ha vuelto al acceso.
       if (sesionIniciada()) N.aviso("error", "No se pudo cerrar la sesión", fallo.message);
     }
+  }
+
+  /* Cambio de la contraseña propia: pide la actual, la nueva, su repetición y la confirmación. Al
+     cambiarla, el servidor cierra todas las sesiones de la cuenta y la interfaz vuelve al acceso. */
+  async function cambiarContrasena() {
+    if (!sesionIniciada()) return;
+    const actual = N.el("input", {
+      type: "password", id: "pc-actual", name: "contrasena_actual", autocomplete: "current-password", required: true, maxlength: "256",
+    });
+    const nueva = N.el("input", {
+      type: "password", id: "pc-nueva", name: "contrasena_nueva", autocomplete: "new-password", required: true, maxlength: "256",
+    });
+    const repetida = N.el("input", {
+      type: "password", id: "pc-repetida", name: "contrasena_repetida", autocomplete: "new-password", required: true, maxlength: "256",
+    });
+    const confirmada = N.el("input", { type: "checkbox", id: "pc-confirmado", name: "confirmado", required: true });
+    const error = N.el("div", { class: "alerta peligro", role: "alert", hidden: true });
+    const mostrarError = (texto) => {
+      error.textContent = texto;
+      error.hidden = false;
+    };
+    const limpiar = () => {
+      actual.value = "";
+      nueva.value = "";
+      repetida.value = "";
+    };
+    let cerrarModal = () => {};
+    const boton = N.el("button", {
+      class: "btn btn-primario", type: "submit", form: "form-cambio-contrasena", text: "Cambiar contraseña",
+    });
+    const formulario = N.el(
+      "form",
+      {
+        id: "form-cambio-contrasena",
+        class: "campo",
+        onsubmit: async (evento) => {
+          evento.preventDefault();
+          if (!actual.value || !nueva.value || !repetida.value) {
+            mostrarError("Complete las tres contraseñas.");
+            return;
+          }
+          if (nueva.value !== repetida.value) {
+            mostrarError("Las contraseñas nuevas no coinciden.");
+            return;
+          }
+          boton.disabled = true;
+          try {
+            const datos = await N.api("POST", "/api/sesion/contrasena", {
+              cuerpo: {
+                contrasena_actual: actual.value,
+                contrasena_nueva: nueva.value,
+                contrasena_repetida: repetida.value,
+                confirmado: confirmada.checked,
+              },
+            });
+            limpiar();
+            cerrarModal();
+            detenerActualizacion();
+            reiniciarEstadoDeSesion();
+            N.estado.sesion = datos;
+            N.aplicarPreferencias(datos.preferencias);
+            mostrarAcceso(datos);
+            N.aviso("ok", "Contraseña cambiada", "Vuelva a entrar con la contraseña nueva.");
+          } catch (fallo) {
+            limpiar();
+            mostrarError(fallo.message);
+            actual.focus();
+          } finally {
+            boton.disabled = false;
+          }
+        },
+      },
+      N.el("label", { for: "pc-actual", text: "Contraseña actual" }),
+      actual,
+      N.el("label", { for: "pc-nueva", text: "Contraseña nueva" }),
+      nueva,
+      N.el("label", { for: "pc-repetida", text: "Repita la contraseña nueva" }),
+      repetida,
+      N.el(
+        "label",
+        { class: "casilla" },
+        confirmada,
+        " Confirmo el cambio. Se cerrarán todas las sesiones de mi cuenta."
+      )
+    );
+    const { cerrar } = N.modal({
+      titulo: "Cambiar mi contraseña",
+      cuerpo: [error, formulario],
+      pie: (cerrar_) => [
+        N.el("button", {
+          class: "btn", type: "button", text: "Cancelar",
+          onclick: () => {
+            limpiar();
+            cerrar_();
+          },
+        }),
+        boton,
+      ],
+    });
+    cerrarModal = cerrar;
+    actual.focus();
   }
 
   /* ---- Arranque ----------------------------------------------------------------------------- */

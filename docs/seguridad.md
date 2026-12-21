@@ -285,6 +285,32 @@ Estos límites vienen del documento maestro y no se relajan:
 - **Migración sin pérdida.** Un archivo de versión 1 se lee sin cambios. Un archivo que no usa funciones de la
   versión 2 se escribe en versión 1. La versión nunca baja al guardar.
 
+## Controles de la etapa 7
+
+- **Cambio de contraseña propia.** Disponible en la CLI (`natxajo accounts password change --confirmar`),
+  en la terminal (opción 36, «Cambiar mi contraseña») y en la GUI (botón «Cambiar mi contraseña»). Exige
+  sesión válida, la contraseña actual, la nueva y su repetición, y confirmación. Solo cambia la cuenta de
+  la sesión: no admite cuenta destino y no concede ningún permiso. Una contraseña actual incorrecta cuenta
+  como intento fallido del bloqueo y da el mismo mensaje genérico que el acceso. Al cambiar, se cierran
+  todas las sesiones de esa cuenta y ninguna otra. El cambio, el cierre de sesiones y el evento
+  `account.password_changed` van en una sola transacción: si una parte falla, no cambia nada.
+  **Reautenticación:** la contraseña actual es la reautenticación de esta operación. Se verifica en el
+  mismo instante del cambio, con el contador de intentos del inicio de sesión. No se exige una reautenticación
+  reciente previa (`reauth_at`), porque repetiría esa comprobación. Una sesión caducada por inactividad, caducada
+  en absoluto o revocada no cambia la contraseña (`tests/test_reautenticacion_cambio_propio.py`).
+- **Auditoría sin operaciones exitosas huérfanas.** Si no se puede registrar el fallo de una restauración,
+  de una exportación de informe o de un rechazo de plugin, el error original llega al llamador y la anotación
+  fallida queda en el log del proceso. Si no se puede registrar una restauración de configuración, la
+  configuración vuelve a la versión anterior. La limpieza de temporales registra su inicio antes de borrar:
+  si ese registro falla, no se borra nada. Si el resultado no se puede registrar después de borrar, se informa
+  como error, nunca como éxito, y un temporal borrado no se recupera (ver `docs/MANTENIMIENTO.md`).
+- **Copias de formularios.** Cada copia se vuelve a leer y debe coincidir con el archivo anterior. Un
+  guardado que no llega a cambiar el archivo borra su copia. El resultado indica cuántas copias hay y avisa
+  a partir de 50. No se borra ninguna copia automáticamente.
+- **Pruebas que dependen de la plataforma.** Las de enlaces simbólicos se omiten solo si este usuario no
+  puede crearlos. Las de permisos POSIX (0600 y 0700) se omiten fuera de POSIX. Ninguna se omite por el
+  nombre del sistema sin esa comprobación.
+
 ## Qué NO está implementado
 
 - **Autenticación de dos factores (MFA).** No implementada. El diseño preliminar, con las decisiones

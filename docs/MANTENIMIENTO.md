@@ -47,9 +47,18 @@ Dos operaciones:
 1. `plan_cleanup(token, antigüedad)`: lista los temporales que se borrarían. No borra nada. Permiso
    de diagnóstico.
 2. `apply_cleanup(token, antigüedad, confirmada)`: vuelve a calcular el plan en el momento de aplicar,
-   borra solo los archivos que siguen cumpliendo las reglas y registra el evento
-   `maintenance.cleanup_applied` con los archivos eliminados. Es una operación **crítica**: sin
-   confirmación explícita o sin reautenticación reciente, no hace nada.
+   registra primero el evento `maintenance.cleanup_started` con los archivos planeados, borra solo
+   los que siguen cumpliendo las reglas y registra después `maintenance.cleanup_applied` con los
+   eliminados. Es una operación **crítica**: sin confirmación explícita o sin reautenticación reciente,
+   no hace nada.
+
+Orden y fallos. Borrar no se puede deshacer, así que el inicio se registra antes del primer borrado:
+
+- Si no se puede registrar el inicio, no se borra nada y el error original llega sin cambios.
+- Si se borra y después no se puede registrar el resultado, la operación falla con un error que lo
+  dice. El inicio queda en la auditoría como constancia. No se devuelve éxito.
+- Un temporal borrado no se recupera. Un `.tmp` abandonado por un corte puede contener la única copia de
+  una escritura no terminada: la limpieza lo elimina tras la antigüedad indicada, por diseño.
 
 Devuelve `planeados` y `eliminados`. Si entre el plan y la aplicación un archivo cambia o desaparece,
 no se borra y no cuenta como eliminado.

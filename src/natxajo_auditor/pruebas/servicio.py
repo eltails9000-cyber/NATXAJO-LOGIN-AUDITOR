@@ -849,31 +849,50 @@ class PruebasService:
 
         def operacion() -> dict[str, object]:
             usuario = self._gate.username_for(token)
-            resultado = editor.guardar(self._config_dir, datos, modo)
-            try:
-                with self._db.transaction() as conexion:
-                    self._audit.record(
-                        "pruebas.formulario_guardado",
-                        {
-                            "formulario": resultado.formulario_id,
-                            "accion": resultado.accion,
-                            "respaldo": resultado.respaldo or "",
-                            "huella_anterior": resultado.huella_anterior,
-                            "huella_nueva": resultado.huella_nueva,
-                        },
-                        conexion,
-                        actor=usuario,
-                    )
-            except BaseException:
-                # El archivo ya cambió y el evento no se registró: sin compensar quedaría un cambio sin rastro.
-                editor.deshacer(self._config_dir, resultado)
-                raise
-            return {
+            # Escritura, evento y compensación van con el mismo bloqueo: otro guardado no se intercala entre
+            # el cambio del archivo y su evento, ni entre un fallo y su reversión.
+            with editor.bloqueo(self._config_dir):
+                resultado = editor.guardar(self._config_dir, datos, modo)
+                try:
+                    with self._db.transaction() as conexion:
+                        self._audit.record(
+                            "pruebas.formulario_guardado",
+                            {
+                                "formulario": resultado.formulario_id,
+                                "accion": resultado.accion,
+                                "respaldo": resultado.respaldo or "",
+                                "huella_anterior": resultado.huella_anterior,
+                                "huella_nueva": resultado.huella_nueva,
+                            },
+                            conexion,
+                            actor=usuario,
+                        )
+                except BaseException:
+                    # El archivo ya cambió y el evento no se registró: sin compensar quedaría un cambio sin
+                    # rastro. Si la compensación también falla, se dice con claridad qué revisar.
+                    try:
+                        editor.deshacer(self._config_dir, resultado)
+                    except BaseException as fallo:
+                        raise StorageError(
+                            "el formulario cambió pero no se pudo registrar ni revertir: revise "
+                            f"{ARCHIVO_FORMULARIOS} y la copia {resultado.respaldo or '(no había copia)'}"
+                        ) from fallo
+                    raise
+            total = len(editor.copias(self._config_dir))
+            resumen: dict[str, object] = {
                 "formulario": resultado.formulario_id,
                 "accion": resultado.accion,
                 "respaldo": resultado.respaldo,
                 "huella": resultado.huella_nueva,
+                "copias": total,
             }
+            if total >= editor.UMBRAL_COPIAS_AVISO:
+                # Solo aviso: las copias históricas no se borran automáticamente.
+                resumen["aviso"] = (
+                    f"hay {total} copias de formularios en config/pruebas; revísalas y bórralas a mano "
+                    "cuando ya no las necesites"
+                )
+            return resumen
 
         return self._gate.run(token, HTTP_FORM_PERMISSION, operacion, confirmed=confirmed)
 
@@ -1224,7 +1243,8 @@ class PruebasService:
             export_id = str(uuid.uuid4())
             relativa = f"{run_id}-{export_id}.{formato}"
             destino = self._reports_dir / relativa
-            destino.parent.mkdir(parents=True, exist_ok=True)
+            # Carpeta solo del propietario (en POSIX). En Windows el modo se ignora: no se afirma nada allí.
+            destino.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             atomic_write_bytes(destino, contenido)
             try:
                 self._registrar_exportacion_en_db(
@@ -1780,7 +1800,7 @@ def _autorizacion(texto: str | None) -> str:
     if tiene_forma_de_secreto(limpio):
         # El mensaje no repite el texto: podría contener la credencial que se intentó guardar.
         raise ValidationError(
-            "la autorización no puede contener credenciales: describa el permiso sin valores secretos"
+            "la autorización no puede contener credenciales. Describa el permiso sin valores secretos"
         )
     return limpio
 
@@ -1800,7 +1820,7 @@ def _motivo_autorizacion(texto: str) -> str:
         raise ValidationError("el motivo debe tener entre 10 y 300 caracteres")
     if tiene_forma_de_secreto(limpio):
         raise ValidationError(
-            "el motivo no puede contener credenciales: describalo sin valores secretos"
+            "el motivo no puede contener credenciales. Descríbalo sin valores secretos"
         )
     return limpio
 

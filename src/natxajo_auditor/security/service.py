@@ -20,7 +20,7 @@ from natxajo_auditor.core.contracts import (
     PLATFORM_COMPANY,
     REVOKE_PERMISSION,
 )
-from natxajo_auditor.core.exceptions import AuthorizationError
+from natxajo_auditor.core.exceptions import AuthorizationError, ValidationError
 from natxajo_auditor.core.utilities import Clock
 from natxajo_auditor.security.accounts import DISABLED, Account, AccountStore
 from natxajo_auditor.security.authorization import Authorizer
@@ -125,6 +125,39 @@ class SecurityService:
             confirmed=confirmed,
             company_id=None,
         )
+
+    def change_own_password(
+        self,
+        token: str,
+        current_password: str,
+        new_password: str,
+        *,
+        confirmed: bool,
+    ) -> None:
+        """Cambia la contraseña de la propia cuenta: la de la sesión, y ninguna otra.
+
+        Modelo de permisos: no recibe ninguna cuenta destino, así que no puede cambiar la de otra persona.
+        No usa ACCOUNT_ADMIN_PERMISSION ni ningún permiso de rol: cambiar contraseñas ajenas sigue siendo
+        solo para quien tiene ese permiso, en `change_password`. No se añade ningún permiso a los roles
+        integrados, porque las bases existentes no reciben permisos nuevos al arrancar.
+
+        Exige una sesión válida (una credencial de trabajo no sirve), confirmación y la contraseña actual.
+        La contraseña actual pasa por el mismo contador de intentos que el inicio de sesión: quien robe una
+        sesión no puede probar contraseñas sin límite. Después del cambio se cierran todas las sesiones de la
+        cuenta, también esta: hay que volver a entrar con la contraseña nueva. El cambio, el cierre de
+        sesiones y su auditoría van en una sola transacción.
+        """
+        username = self.guard.username_for(token)
+        if not confirmed:
+            raise AuthorizationError("operación crítica: se requiere confirmación")
+        self.accounts.check_password(username, current_password)
+        if new_password == current_password:
+            raise ValidationError("la contraseña nueva debe ser distinta de la actual")
+        with self._database.transaction() as conexion:
+            self.accounts.change_password(
+                username, new_password, actor=username, connection=conexion
+            )
+            self.sessions.close_all(username, connection=conexion)
 
     def approve_grant(self, token: str, grant_id: int, *, confirmed: bool) -> GrantRecord:
         """Aprueba un permiso temporal a través del guardián.

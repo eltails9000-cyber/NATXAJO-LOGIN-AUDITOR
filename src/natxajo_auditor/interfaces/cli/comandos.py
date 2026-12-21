@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import threading
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Final, cast
 
 from natxajo_auditor.core.contracts import (
@@ -43,6 +43,9 @@ class Contexto:
     kernel: Kernel
     token: str
     cancelacion: threading.Event
+    # Solo en el cambio de contraseña propia. No se muestran en representaciones ni en registros.
+    contrasena_actual: str = field(default="", repr=False)
+    contrasena_nueva: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -445,6 +448,25 @@ def cuentas_listar(ctx: Contexto, args: argparse.Namespace) -> Salida:
         ],
     )
     return Salida(datos, texto or "No hay cuentas sintéticas configuradas.")
+
+
+def cuentas_cambiar_contrasena(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    """Cambia la contraseña de la cuenta de la sesión. La actual ya se verificó al entrar: el servicio
+    la comprueba otra vez dentro del cambio, con el mismo contador de intentos.
+
+    No recibe ninguna cuenta: la CLI no puede cambiar la contraseña de otra persona por este comando.
+    """
+    ctx.kernel.security.change_own_password(
+        ctx.token,
+        ctx.contrasena_actual,
+        ctx.contrasena_nueva,
+        confirmed=bool(args.confirmar),
+    )
+    return Salida(
+        {"cambiada": True, "sesiones_cerradas": True},
+        "Contraseña cambiada. Se han cerrado las sesiones de esta cuenta: entre de nuevo con la "
+        "contraseña nueva.",
+    )
 
 
 # ----- Ejecución compartida --------------------------------------------------------------------

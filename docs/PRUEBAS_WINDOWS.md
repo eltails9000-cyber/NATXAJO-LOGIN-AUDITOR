@@ -384,6 +384,25 @@ Comprobaciones manuales pendientes en un equipo real:
 
 Nada de esta sección está probado en Windows. El entorno de desarrollo no tiene PowerShell.
 
+Verificado solo por lectura del código y por pruebas en Linux (fase 7): los scripts de PowerShell con texto no
+ASCII llevan BOM UTF-8 (`scripts/validacion-windows.ps1`, `launcher.ps1`, `scripts/instalar-natxajo.ps1`), y
+`natxajo.cmd` y `natxajo.ps1` usan fin de línea CRLF. Eso no sustituye a ejecutarlos en Windows PowerShell 5.1
+ni en PowerShell 7.
+
+- **Bloqueo de formularios con `msvcrt`.** El bloqueo de `formularios.json.lock` se toma con `msvcrt.locking`
+  sobre el byte 0 y se libera con `LK_UNLCK`. Se libera también si el bloque falla, porque el archivo se
+  cierra. No se ha ejecutado: falta comprobar que dos procesos se excluyen de verdad y que el bloqueo se
+  libera cuando un proceso termina de forma abrupta.
+- **Corte de sockets con `shutdown`.** El plazo total de las peticiones corta un socket bloqueado con
+  `shutdown(SHUT_RDWR)` desde un hilo temporizador. En Windows no se sabe si un `recv` bloqueado en otro hilo
+  devuelve de inmediato. Cortar un socket que no se conectó no lanza error (la prueba lo fija en Linux), pero
+  eso no prueba el comportamiento de Windows.
+- **Pruebas que se omiten.** Las de permisos POSIX se omiten fuera de POSIX. Las de enlaces simbólicos se
+  omiten solo si el usuario no puede crearlos, y en Windows eso exige privilegios. Hay 16 pruebas omitidas en
+  Linux, todas de Windows o de PowerShell.
+- **Codificación de salida.** `validacion-windows.ps1` escribe con `Out-File -Encoding utf8`. En Windows
+  PowerShell 5.1 eso añade BOM; en PowerShell 7 no. Un lector que no tolere ninguno de los dos puede fallar.
+
 - **`diagnostico.ps1`: diferencia entre la rama y `main`.** En `instalacion-windows-powershell`, las
   líneas 146 y 149 usan `"config\pruebas\$nombre ..."`. En `main` (commit `6b950fe`, «Corregir
   interpolacion de variables en PowerShell 5.1») usan `"config\pruebas\${nombre} ..."`. En la línea 149,

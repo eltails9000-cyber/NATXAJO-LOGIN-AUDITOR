@@ -6,6 +6,9 @@ Los cuatro formatos muestran el mismo contenido. Reglas de seguridad:
   no las ejecute.
 - Ningún formato incluye datos que no estén en la evaluación. Los documentos de configuración no
   admiten secretos (ver auditing/snapshot.py), así que tampoco pueden aparecer en un informe.
+- Como defensa en profundidad, cada texto libre se redacta: un valor con forma de secreto se sustituye
+  por [REDACTADO] (core.secretos.redactar_texto). El TXT, que se lee en terminal, además escapa los
+  caracteres de control. Los hashes y los identificadores no se tocan.
 """
 
 from __future__ import annotations
@@ -17,7 +20,19 @@ import json
 from dataclasses import dataclass
 
 from natxajo_auditor.auditing.results import AuditRun, to_record
+from natxajo_auditor.core.secretos import redactar_texto
+from natxajo_auditor.core.textos import escapar_control
 from natxajo_auditor.core.utilities import csv_cell
+
+# Campos de texto libre del registro JSON. Los hashes («huella_configuracion») y los identificadores no van aquí.
+_CAMPOS_LIBRES_REGISTRO: tuple[str, ...] = ("autorizacion", "perfil", "usuario")
+_CAMPOS_LIBRES_HALLAZGO: tuple[str, ...] = (
+    "titulo",
+    "ruta",
+    "valor_observado",
+    "valor_esperado",
+    "recomendacion",
+)
 
 FORMATS: tuple[str, ...] = ("json", "csv", "html", "txt")
 
@@ -74,7 +89,10 @@ def _header(meta: ReportMeta) -> dict[str, str]:
 
 
 def _json(run: AuditRun, meta: ReportMeta) -> str:
-    document: dict[str, object] = {"informe": _header(meta), "evaluacion": to_record(run)}
+    document: dict[str, object] = {
+        "informe": _header(meta),
+        "evaluacion": _sanear_registro(to_record(run)),
+    }
     return json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
@@ -86,13 +104,13 @@ def _csv(run: AuditRun) -> str:
         writer.writerow(
             [
                 csv_cell(outcome.rule_id),
-                csv_cell(outcome.title),
-                csv_cell(outcome.path),
+                csv_cell(_t(outcome.title)),
+                csv_cell(_t(outcome.path)),
                 csv_cell(outcome.status.value),
                 csv_cell(outcome.severity.value),
-                csv_cell(outcome.observed),
-                csv_cell(outcome.expected),
-                csv_cell(outcome.recommendation),
+                csv_cell(_t(outcome.observed)),
+                csv_cell(_t(outcome.expected)),
+                csv_cell(_t(outcome.recommendation)),
             ]
         )
     return buffer.getvalue()
@@ -103,12 +121,12 @@ def _html(run: AuditRun, meta: ReportMeta) -> str:
     rows = "\n".join(
         "      <tr>"
         f"<td>{esc(o.rule_id)}</td>"
-        f"<td>{esc(o.title)}</td>"
+        f"<td>{esc(_t(o.title))}</td>"
         f"<td>{esc(o.status.value)}</td>"
         f"<td>{esc(o.severity.value)}</td>"
-        f"<td>{esc(_text(o.observed))}</td>"
-        f"<td>{esc(o.expected)}</td>"
-        f"<td>{esc(o.recommendation)}</td>"
+        f"<td>{esc(_t(o.observed))}</td>"
+        f"<td>{esc(_t(o.expected))}</td>"
+        f"<td>{esc(_t(o.recommendation))}</td>"
         "</tr>"
         for o in run.outcomes
     )
@@ -128,8 +146,8 @@ def _html(run: AuditRun, meta: ReportMeta) -> str:
         "<dl>\n"
         f"<dt>Identificador</dt><dd>{esc(run.run_id)}</dd>\n"
         f"<dt>Empresa</dt><dd>{esc(run.company_id)}</dd>\n"
-        f"<dt>Perfil</dt><dd>{esc(run.profile)}</dd>\n"
-        f"<dt>Autorización (referencia)</dt><dd>{esc(run.authorization_reference)}</dd>\n"
+        f"<dt>Perfil</dt><dd>{esc(_t(run.profile))}</dd>\n"
+        f"<dt>Autorización (referencia)</dt><dd>{esc(_t(run.authorization_reference))}</dd>\n"
         f"<dt>Huella del documento</dt><dd>{esc(run.snapshot_sha256)}</dd>\n"
         f"<dt>Inicio</dt><dd>{esc(header['generado'])}</dd>\n"
         f"<dt>Versión de la plataforma</dt><dd>{esc(meta.platform_version)}</dd>\n"
@@ -156,8 +174,8 @@ def _txt(run: AuditRun, meta: ReportMeta) -> str:
         "INFORME DE AUDITORÍA DE CONFIGURACIÓN",
         f"Identificador: {run.run_id}",
         f"Empresa: {run.company_id}",
-        f"Perfil: {run.profile}",
-        f"Autorización (referencia): {run.authorization_reference}",
+        f"Perfil: {_tx(run.profile)}",
+        f"Autorización (referencia): {_tx(run.authorization_reference)}",
         f"Huella del documento: {run.snapshot_sha256}",
         f"Generado: {meta.generated_at} por {meta.username}",
         f"Versión de la plataforma: {meta.platform_version}",
@@ -169,11 +187,12 @@ def _txt(run: AuditRun, meta: ReportMeta) -> str:
     ]
     for outcome in run.outcomes:
         lines.append(
-            f"[{outcome.status.value}] {outcome.rule_id} ({outcome.severity.value}) {outcome.title}"
+            f"[{outcome.status.value}] {outcome.rule_id} ({outcome.severity.value}) "
+            f"{_tx(outcome.title)}"
         )
-        lines.append(f"    valor observado: {_text(outcome.observed)}")
-        lines.append(f"    valor esperado: {outcome.expected}")
-        lines.append(f"    recomendación: {outcome.recommendation}")
+        lines.append(f"    valor observado: {_tx(outcome.observed)}")
+        lines.append(f"    valor esperado: {_tx(outcome.expected)}")
+        lines.append(f"    recomendación: {_tx(outcome.recommendation)}")
     return "\n".join(lines) + "\n"
 
 
@@ -183,3 +202,37 @@ def _text(value: object) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(value)
+
+
+def _t(value: object) -> str:
+    """Texto de un campo libre tal como se muestra, con los valores con forma de secreto redactados."""
+    return redactar_texto(_text(value))
+
+
+def _tx(value: object) -> str:
+    """Como _t, para el TXT: además escapa los caracteres de control, que alterarían la terminal."""
+    return escapar_control(_t(value))
+
+
+def _sanear_registro(registro: dict[str, object]) -> dict[str, object]:
+    """Copia del registro JSON con los campos de texto libre saneados. Los hashes no cambian."""
+    limpio: dict[str, object] = dict(registro)
+    for clave in _CAMPOS_LIBRES_REGISTRO:
+        valor = limpio.get(clave)
+        if isinstance(valor, str):
+            limpio[clave] = redactar_texto(valor)
+    hallazgos = registro.get("hallazgos")
+    if isinstance(hallazgos, list):
+        limpio["hallazgos"] = [_sanear_hallazgo(h) for h in hallazgos]
+    return limpio
+
+
+def _sanear_hallazgo(hallazgo: object) -> object:
+    if not isinstance(hallazgo, dict):
+        return hallazgo
+    limpio: dict[str, object] = dict(hallazgo)
+    for clave in _CAMPOS_LIBRES_HALLAZGO:
+        valor = limpio.get(clave)
+        if isinstance(valor, str):
+            limpio[clave] = redactar_texto(valor)
+    return limpio

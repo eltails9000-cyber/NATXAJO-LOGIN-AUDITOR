@@ -1591,7 +1591,7 @@
     const etiquetas = {
       sin_declaracion: "Sin declaración",
       sin_verificacion: "Declarada; sin verificación técnica",
-      vigente: "Declarada y verificada técnicamente",
+      vigente: "Declarada y con control técnico verificado",
       caducada: "Declaración caducada",
       revocada: "Revocada",
     };
@@ -1712,7 +1712,11 @@
         casilla: http ? "Confirmo que tengo autorización para contactar este destino por HTTPS" : null,
         datosExtra: () => ({ desafio: desafioId.value.trim(), contacto_confirmado: http }),
         alResultado: (resultado) => {
-          N.aviso("ok", "Control técnico verificado", `${resultado.origen}: ${resultado.direcciones.join(", ")}`);
+          N.aviso(
+            "ok",
+            "Control técnico verificado",
+            `${resultado.origen}: ${resultado.direcciones.join(", ")}. Esto prueba el control del destino, no el permiso para auditarlo: la declaración de autorización sigue siendo necesaria.`,
+          );
           ctx.refrescar();
         },
       });

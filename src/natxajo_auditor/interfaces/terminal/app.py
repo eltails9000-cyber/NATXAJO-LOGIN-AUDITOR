@@ -85,6 +85,7 @@ COMPANY_ADMIN_PERMISSION = "seguridad:nucleo:empresa:administrar"
 COMPANY_READ_PERMISSION = "seguridad:nucleo:empresa:leer"
 _EXIT = "salir"
 _EXPIRED = "caducada"
+_PASSWORD_CHANGED = "contrasena_cambiada"
 
 
 def _sin_fin_de_linea(leer: Read) -> Read:
@@ -119,9 +120,13 @@ def run_terminal(
             if not _login(console):
                 write("Demasiados intentos fallidos. Saliendo.")
                 return 1
-            if _session(console) == _EXIT:
+            resultado = _session(console)
+            if resultado == _EXIT:
                 return 0
-            write("La sesión ha caducado. Inicie sesión de nuevo.")
+            if resultado == _PASSWORD_CHANGED:
+                write("Contraseña cambiada. Inicie sesión con la contraseña nueva.")
+            else:
+                write("La sesión ha caducado. Inicie sesión de nuevo.")
     except EOFError:
         write("")
         # Entrada cerrada antes de completar la instalación: la plataforma no queda lista.
@@ -192,6 +197,7 @@ def _login(console: Console) -> bool:
             continue
         console.username = username
         console.company = console.kernel.security.accounts.company_of(username)
+        console.sesion_cerrada = False
         return True
     return False
 
@@ -218,6 +224,9 @@ def _session(console: Console) -> str:
             return _EXIT
         except NatxajoError as exc:
             console.write(f"Error: {exc}")
+        if console.sesion_cerrada:
+            # El servicio ya cerró las sesiones de la cuenta: no hay nada que cerrar aquí.
+            return _PASSWORD_CHANGED
         if console.reinicio_requerido:
             # Tras restaurar, la base ha cambiado por debajo de la sesión: se cierra y se sale.
             console.write("Sesión cerrada. Reinicie la plataforma antes de volver a usarla.")
@@ -534,6 +543,25 @@ def _reauthenticate(console: Console) -> None:
     console.write("Sesión reautenticada")
 
 
+def _change_own_password(console: Console) -> None:
+    """Cambia la contraseña de la propia cuenta. Pide confirmación, la actual, la nueva y su repetición.
+
+    No recibe ninguna cuenta: solo puede cambiar la de la sesión. Al terminar, el servicio cierra todas
+    las sesiones de la cuenta y la terminal vuelve al inicio de sesión.
+    """
+    if not confirm(console):
+        console.write("Operación cancelada")
+        return
+    current = console.read_secret("Contraseña actual: ")
+    new = console.read_secret("Contraseña nueva: ")
+    repeated = console.read_secret("Repita la contraseña nueva: ")
+    if new != repeated:
+        raise ValidationError("las contraseñas nuevas no coinciden")
+    console.kernel.security.change_own_password(console.token, current, new, confirmed=True)
+    console.sesion_cerrada = True
+    console.write("Contraseña cambiada. Se han cerrado las sesiones de esta cuenta.")
+
+
 _OPTIONS: dict[str, Option] = {
     option.key: option
     for option in (
@@ -800,5 +828,7 @@ _OPTIONS: dict[str, Option] = {
             scope=SCOPE_PLATFORM,
             guarded=True,
         ),
+        # Sin permiso: cualquier sesión cambia su propia contraseña. La acción pide su confirmación.
+        Option("36", "Cambiar mi contraseña", None, True, _change_own_password),
     )
 }

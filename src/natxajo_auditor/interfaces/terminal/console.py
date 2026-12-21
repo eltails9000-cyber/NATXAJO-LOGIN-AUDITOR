@@ -31,6 +31,8 @@ class Console:
     company: str = ""
     # Verdadero tras restaurar la base: la sesión termina y la plataforma debe reiniciarse.
     reinicio_requerido: bool = False
+    # Verdadero tras cambiar la contraseña propia: el servicio cierra todas las sesiones de la cuenta.
+    sesion_cerrada: bool = False
 
 
 @dataclass(frozen=True)

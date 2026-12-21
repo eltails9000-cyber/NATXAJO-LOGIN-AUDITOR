@@ -310,7 +310,9 @@ class RestauracionService:
             and not self._recuperar_previa(progreso.previa, progreso.sha_previa)
         ):
             motivo = f"{motivo}; no se pudo recuperar la base desde la copia previa"
-        with contextlib.suppress(NatxajoError):
+        # Cada escritura de constancia puede fallar por su cuenta (base o disco). Ninguna sustituye al
+        # error original: `_restaurar` lo relanza tal cual.
+        with contextlib.suppress(sqlite3.Error, NatxajoError, OSError):
             self._database.open()
         datos = {"archivo": progreso.archivo, "fase": progreso.fase, "motivo": motivo}
         datos = {clave: valor[:_MAX_MOTIVO] for clave, valor in datos.items()}
@@ -318,8 +320,8 @@ class RestauracionService:
             self._audit.record(
                 EVENTO_FALLIDO, datos, company_id=PLATFORM_COMPANY, actor=progreso.actor
             )
-        except NatxajoError:
-            LOG.error("No se pudo registrar en la auditoría el fallo de la restauración")
+        except Exception:
+            LOG.exception("No se pudo registrar en la auditoría el fallo de la restauración")
         # El diario guarda además lo necesario para localizar la copia previa y la copia de origen.
         # La auditoría no admite esos campos en su catálogo, así que solo van aquí.
         diario = dict(datos)
@@ -327,8 +329,10 @@ class RestauracionService:
             diario["sha256"] = progreso.sha256
         if progreso.previa is not None:
             diario["copia_previa"] = progreso.previa.name
-        with contextlib.suppress(NatxajoError):
+        try:
             self._diario(EVENTO_FALLIDO, progreso.actor, **diario)
+        except Exception:
+            LOG.exception("No se pudo escribir en el diario el fallo de la restauración")
 
     def _recuperar_previa(self, previa: Path, sha_previa: str) -> bool:
         """Vuelve a poner la base previa. True solo si su SHA-256 coincide con el registrado."""
