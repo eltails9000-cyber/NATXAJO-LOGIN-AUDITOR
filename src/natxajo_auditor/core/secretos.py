@@ -47,13 +47,21 @@ _PALABRAS_SENSIBLES: Final = (
     r"token|secret|secreto|passwd|password|passphrase|pass|pwd|contrase[ñn]a|clave|credencial(?:es)?|"
     r"sid|sessionid|session[_-]?id|csrf|api[_-]?key|access[_-]?key|private[_-]?key|authorization"
 )
+# La clave admite una comilla de cierre («"token": "…»), que es la forma en que aparece en JSON.
+_CLAVE_ETIQUETADA: Final = rf"(?<![a-z0-9ñ])(?:{_PALABRAS_SENSIBLES})[\"']?\s*[=:]\s*"
 _ETIQUETADA: Final = re.compile(
-    rf"(?i)(?<![a-z0-9ñ])(?:{_PALABRAS_SENSIBLES})\s*[=:]\s*\S"
+    rf"(?i){_CLAVE_ETIQUETADA}\S"
     r"|[?&][A-Za-z_][\w.-]*=\S"
     r"|\bbearer\s+\S"
 )
 _FRAGMENTO: Final = re.compile(r"[A-Za-z0-9]+")
 _TOKEN: Final = re.compile(r"\S+")
+
+# Redacción: lo que marca el detector, lo oculta. La etiqueta se conserva para ver qué faltaba.
+MARCA_REDACCION: Final = "[REDACTADO]"
+_VALOR_ETIQUETADO: Final = re.compile(rf"(?i)({_CLAVE_ETIQUETADA})\S+")
+_VALOR_DE_CONSULTA: Final = re.compile(r"([?&][A-Za-z_][\w.-]*=)\S+")
+_VALOR_BEARER: Final = re.compile(r"(?i)(\bbearer\s+)\S+")
 
 
 def entropia(texto: str) -> float:
@@ -103,3 +111,22 @@ def tiene_fragmento_sin_etiqueta(texto: str) -> bool:
 def tiene_forma_de_secreto(texto: str) -> bool:
     """Cualquiera de las dos formas. Para campos de texto libre y para rutas."""
     return tiene_forma_etiquetada(texto) or tiene_fragmento_sin_etiqueta(texto)
+
+
+def redactar_texto(texto: str) -> str:
+    """Copia del texto en la que cada valor con forma de secreto se sustituye por MARCA_REDACCION.
+
+    Usa las mismas reglas que tiene_forma_de_secreto. No debe aplicarse a hashes ni a identificadores: la
+    regla sin etiqueta los marcaría, porque son alfanuméricos largos de entropía alta.
+    """
+    if not texto:
+        return texto
+    texto = _VALOR_ETIQUETADO.sub(lambda m: m.group(1) + MARCA_REDACCION, texto)
+    texto = _VALOR_DE_CONSULTA.sub(lambda m: m.group(1) + MARCA_REDACCION, texto)
+    texto = _VALOR_BEARER.sub(lambda m: m.group(1) + MARCA_REDACCION, texto)
+    texto = _TOKEN.sub(
+        lambda m: MARCA_REDACCION if _token_corto_sospechoso(m.group(0)) else m.group(0), texto
+    )
+    return _FRAGMENTO.sub(
+        lambda m: MARCA_REDACCION if _fragmento_sospechoso(m.group(0)) else m.group(0), texto
+    )

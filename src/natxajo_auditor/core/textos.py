@@ -6,7 +6,21 @@ el mismo texto para el mismo estado: las pruebas de equivalencia dependen de ell
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
+from typing import Final
+
+# Caracteres de control C0, DEL y C1. Un texto que los trae puede borrar líneas o colorear la terminal.
+_CONTROL: Final = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def escapar_control(texto: str) -> str:
+    """Sustituye cada carácter de control por su forma \\xNN, que se ve y no altera la salida.
+
+    Se usa en los informes de texto plano, que se leen en terminal. CSV y JSON no lo necesitan: el
+    módulo csv entrecomilla los saltos de línea y JSON ya escapa los controles.
+    """
+    return _CONTROL.sub(lambda m: f"\\x{ord(m.group(0)):02x}", texto)
 
 
 def lista_legible(valor: object) -> str:

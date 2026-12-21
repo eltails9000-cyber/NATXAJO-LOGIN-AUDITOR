@@ -89,6 +89,11 @@ pantalla de acceso lo indica y pide completarla en la terminal.
 - **Ruta de actualización de plugins.** La carpeta la escribe el operador. El núcleo la valida
   igual que en la terminal (firma, editor, versión y copia verificada) antes de cambiar nada.
 
+- **Cambio de contraseña propia.** El botón «Cambiar mi contraseña» de la barra lateral pide la contraseña
+  actual, la nueva, su repetición y una confirmación. Al cambiarla, el servidor cierra todas las sesiones de
+  la cuenta y la interfaz vuelve al acceso. Un fallo de la contraseña actual responde con un mensaje genérico,
+  igual que el acceso, y la sesión sigue abierta para reintentar.
+
 ## Auditoría y gravedad
 
 - Cada lectura y cada acción pasa por el guardián del núcleo y queda registrada. Un refresco

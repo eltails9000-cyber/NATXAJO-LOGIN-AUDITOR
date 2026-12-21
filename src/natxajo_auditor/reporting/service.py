@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import uuid
 from pathlib import Path
 from typing import Final
@@ -42,6 +43,8 @@ from natxajo_auditor.reporting.signing import (
 )
 from natxajo_auditor.storage.audit import AuditLog
 from natxajo_auditor.storage.database import Database
+
+LOG = logging.getLogger(__name__)
 
 EVENT_EXPORTED: Final = "report.exported"
 EVENT_FAILED: Final = "report.failed"
@@ -170,12 +173,17 @@ class ReportService:
             target.unlink(missing_ok=True)
             with contextlib.suppress(OSError):
                 signature_path(target).unlink(missing_ok=True)
-            self._audit.record(
-                EVENT_FAILED,
-                {"run_id": run.run_id, "format": fmt, "reason": _reason(exc)},
-                company_id=company_id,
-                actor=username,
-            )
+            # Anotar el fallo no sustituye al error original: si esa anotación también falla, queda en
+            # el log y el llamador recibe el error de la exportación.
+            try:
+                self._audit.record(
+                    EVENT_FAILED,
+                    {"run_id": run.run_id, "format": fmt, "reason": _reason(exc)},
+                    company_id=company_id,
+                    actor=username,
+                )
+            except Exception:
+                LOG.exception("No se pudo registrar en la auditoría el fallo de la exportación")
             raise
         return {
             "id": report_id,

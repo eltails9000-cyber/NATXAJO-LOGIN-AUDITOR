@@ -36,6 +36,7 @@ from natxajo_auditor.storage.audit import AuditLog
 from natxajo_auditor.storage.database import Database
 from tests.auditoria_datos import GOOD, WEAK, copy_of
 from tests.conftest import ADMIN_PASSWORD, ADMIN_USER, install_administrator
+from tests.soporte_plataforma import PERMISOS_POSIX
 
 PASSWORD = "contraseña-de-prueba-4"
 AUTH = "Autorización escrita AUT-2026-002"
@@ -314,6 +315,7 @@ def _states(world: Kernel, token: str) -> dict[str, tuple[str, str]]:
     }
 
 
+@PERMISOS_POSIX
 def test_a_new_report_is_signed_and_verifies_without_being_an_orphan(
     world: Kernel, platform_token: str
 ) -> None:

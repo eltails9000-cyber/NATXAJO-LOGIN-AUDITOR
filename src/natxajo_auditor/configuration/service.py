@@ -7,6 +7,7 @@ la restauración deja constancia en la auditoría con el archivo y el usuario.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Final
 
@@ -19,6 +20,7 @@ from natxajo_auditor.core.contracts import (
 from natxajo_auditor.storage.audit import AuditLog
 
 EVENT_RESTORED: Final = "configuration.restored"
+LOG = logging.getLogger(__name__)
 
 
 class ConfigurationService:
@@ -38,13 +40,24 @@ class ConfigurationService:
 
         def operation() -> None:
             username = self._gate.username_for(token)
+            anterior = self._manager.snapshot()
             self._manager.restore(source, authorized=True)
-            self._audit.record(
-                EVENT_RESTORED,
-                {"archivo": source.name},
-                company_id=PLATFORM_COMPANY,
-                actor=username,
-            )
+            try:
+                self._audit.record(
+                    EVENT_RESTORED,
+                    {"archivo": source.name},
+                    company_id=PLATFORM_COMPANY,
+                    actor=username,
+                )
+            except BaseException:
+                # Una restauración sin constancia no se da por hecha: se vuelve a la configuración
+                # anterior. Si esa vuelta también falla, queda en el log y el error original se relanza.
+                if anterior is not None:
+                    try:
+                        self._manager.revert(anterior)
+                    except Exception:
+                        LOG.exception("No se pudo deshacer la restauración sin constancia")
+                raise
 
         self._gate.run(
             token,

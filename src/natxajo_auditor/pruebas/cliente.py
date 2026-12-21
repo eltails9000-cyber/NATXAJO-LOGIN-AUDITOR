@@ -15,6 +15,7 @@ seguridad, con su valor, porque no contienen datos de sesión.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import socket
@@ -44,6 +45,8 @@ CABECERAS_DE_SEGURIDAD: Final = frozenset(
     }
 )
 _METODOS: Final = frozenset({"GET", "POST"})
+# Motivo de un plazo total cumplido. Lo usan las peticiones y el informe TLS: el mismo texto para el mismo hecho.
+MOTIVO_PLAZO_AGOTADO: Final = "tiempo máximo de la petición agotado"
 # Tipos de cuerpo admitidos en POST. El motor de formularios usa el primero; la petición interactiva puede usar ambos.
 TIPO_FORMULARIO: Final = "application/x-www-form-urlencoded"
 TIPO_JSON: Final = "application/json"
@@ -115,7 +118,18 @@ class Sesion:
     valores: dict[str, str] = field(default_factory=dict, repr=False)
 
 
-class _HttpFijada(http.client.HTTPConnection):
+class _ConexionFijada:
+    """Mezcla de las conexiones fijadas. `al_abrir` recibe cada socket en cuanto existe, antes de que
+    empiece el handshake TLS: así el plazo total puede cortarlo también durante la negociación."""
+
+    al_abrir: Callable[[socket.socket], None] | None = None
+
+    def _abrir(self, crudo: socket.socket) -> None:
+        if self.al_abrir is not None:
+            self.al_abrir(crudo)
+
+
+class _HttpFijada(_ConexionFijada, http.client.HTTPConnection):
     """Conexión HTTP a la dirección fijada por la ejecución. El nombre viaja en la cabecera Host."""
 
     def __init__(self, host: str, puerto: int, direccion: str, timeout: float) -> None:
@@ -123,10 +137,12 @@ class _HttpFijada(http.client.HTTPConnection):
         self._direccion = direccion
 
     def connect(self) -> None:
-        self.sock = socket.create_connection((self._direccion, self.port), self.timeout)
+        crudo = socket.create_connection((self._direccion, self.port), self.timeout)
+        self._abrir(crudo)
+        self.sock = crudo
 
 
-class _HttpsFijada(http.client.HTTPSConnection):
+class _HttpsFijada(_ConexionFijada, http.client.HTTPSConnection):
     """Conexión TLS a la dirección fijada. El certificado se verifica contra el nombre del objetivo."""
 
     def __init__(
@@ -143,7 +159,72 @@ class _HttpsFijada(http.client.HTTPSConnection):
 
     def connect(self) -> None:
         crudo = socket.create_connection((self._direccion, self.port), self.timeout)
-        self.sock = self._contexto_tls.wrap_socket(crudo, server_hostname=self.host)
+        self._abrir(crudo)
+        try:
+            self.sock = self._contexto_tls.wrap_socket(crudo, server_hostname=self.host)
+        except BaseException:
+            crudo.close()
+            raise
+
+
+class _PlazoTotal:
+    """Plazo total de una operación de red: conexión, handshake TLS, cabeceras y cuerpo.
+
+    Al cumplirse marca la expiración y corta los sockets registrados y el de la conexión, de modo que
+    cualquier espera bloqueada termina con error. Un socket que se registra después de la expiración se
+    corta en el acto. El cerrojo cubre registro, expiración y cierre: el temporizador nunca toca un socket
+    que el dueño ya ha cerrado, porque el descriptor podría haberse reutilizado.
+    """
+
+    def __init__(self, segundos: float, conexion: object | None = None) -> None:
+        self.expirado = threading.Event()
+        self._conexion = conexion
+        self._sockets: list[socket.socket] = []
+        self._cerrado = False
+        self._cerrojo = threading.Lock()
+        self._temporizador = threading.Timer(segundos, self._expirar)
+        self._temporizador.daemon = True
+
+    def iniciar(self) -> None:
+        self._temporizador.start()
+
+    def registrar(self, sock: socket.socket) -> None:
+        with self._cerrojo:
+            if self._cerrado:
+                return
+            self._sockets.append(sock)
+            if self.expirado.is_set():
+                _cortar(sock)
+
+    def cerrar(self) -> None:
+        """Debe llamarse antes de cerrar los sockets: a partir de aquí el temporizador ya no los toca."""
+        with self._cerrojo:
+            self._cerrado = True
+        self._temporizador.cancel()
+
+    def _expirar(self) -> None:
+        with self._cerrojo:
+            if self._cerrado:
+                return
+            self.expirado.set()
+            for sock in self._sockets:
+                _cortar(sock)
+            if self._conexion is not None:
+                _cortar(getattr(self._conexion, "sock", None))
+
+
+def _cortar(sock: socket.socket | None) -> None:
+    """Corta la comunicación de un socket para que la lectura o escritura pendiente falle."""
+    if sock is None:
+        return
+    with contextlib.suppress(OSError):
+        # Ya cerrado o sin conectar: no hay nada que cortar.
+        sock.shutdown(socket.SHUT_RDWR)
+
+
+def _motivo_o_plazo(plazo: _PlazoTotal, motivo: str) -> str:
+    """Si el plazo se cumplió, ese es el motivo aunque la excepción del socket sea otra."""
+    return MOTIVO_PLAZO_AGOTADO if plazo.expirado.is_set() else motivo
 
 
 class ClienteHttp:
@@ -241,13 +322,12 @@ class ClienteHttp:
         tipo_contenido: str | None = None
         error: str | None = None
         conexion = self._conexion(direccion)
-        # El tiempo máximo cubre la petición entera: cabeceras y cuerpo. El tiempo de socket se aplica a cada
-        # operación por separado, así que un servidor que envía un byte cada poco tiempo podría retener la
-        # conexión mucho más allá del máximo. Este temporizador cierra el socket al cumplirse el plazo total.
-        expirada = threading.Event()
-        vigilante = threading.Timer(self._timeout, _cerrar_al_expirar, (conexion, expirada))
-        vigilante.daemon = True
-        vigilante.start()
+        # El plazo total cubre la petición entera: conexión, handshake TLS, cabeceras y cuerpo. El tiempo de
+        # socket se aplica a cada operación por separado, así que un servidor que envía un byte cada poco
+        # tiempo podría retener la conexión mucho más allá del máximo. El plazo corta el socket en cuanto se abre.
+        plazo = _PlazoTotal(self._timeout, conexion)
+        conexion.al_abrir = plazo.registrar
+        plazo.iniciar()
         try:
             conexion.request(metodo, destino, body=cuerpo, headers=cabeceras)
             respuesta = conexion.getresponse()
@@ -262,7 +342,7 @@ class ClienteHttp:
             seguridad = _cabeceras_de_seguridad(respuesta.getheaders())
             tipo_contenido = _tipo_de_contenido(respuesta.getheader("Content-Type"))
         except TimeoutError:
-            error = "tiempo máximo de la petición agotado"
+            error = MOTIVO_PLAZO_AGOTADO
         except ConnectionRefusedError:
             error = "conexión rechazada por el objetivo"
         except ssl.SSLError as exc:
@@ -272,11 +352,11 @@ class ClienteHttp:
         except (OSError, http.client.HTTPException) as exc:
             error = f"error de conexión ({type(exc).__name__})"
         finally:
-            vigilante.cancel()
+            plazo.cerrar()
             conexion.close()
-        if expirada.is_set():
+        if plazo.expirado.is_set():
             # Si el plazo se cumplió, el motivo es ese aunque la excepción del socket sea otra.
-            error = "tiempo máximo de la petición agotado"
+            error = MOTIVO_PLAZO_AGOTADO
         duracion = int((time.perf_counter() - inicio) * 1000)
         return Respuesta(
             codigo=codigo,
@@ -304,23 +384,38 @@ class ClienteHttp:
             )
         contexto = self._contexto_tls or ssl.create_default_context()
         fuente = "autoridad_propia" if self._contexto_tls is not None else "almacen_sistema"
+        # El plazo total cubre la conexión, el handshake y la lectura del certificado. Antes solo había un
+        # timeout por operación: un servidor que avanzara despacio podía retener esta comprobación sin límite.
+        plazo = _PlazoTotal(self._timeout)
+        plazo.iniciar()
+        crudo: socket.socket | None = None
+        canal: ssl.SSLSocket | None = None
         try:
-            with (
-                socket.create_connection((direccion, self._origen.puerto), self._timeout) as crudo,
-                contexto.wrap_socket(crudo, server_hostname=self._origen.host) as canal,
-            ):
-                protocolo = canal.version()
-                datos_cifrado = canal.cipher()
-                cifrado = datos_cifrado[0] if datos_cifrado else None
-                certificado = canal.getpeercert() or {}
+            crudo = socket.create_connection((direccion, self._origen.puerto), self._timeout)
+            plazo.registrar(crudo)
+            canal = contexto.wrap_socket(crudo, server_hostname=self._origen.host)
+            protocolo = canal.version()
+            datos_cifrado = canal.cipher()
+            cifrado = datos_cifrado[0] if datos_cifrado else None
+            certificado = canal.getpeercert() or {}
         except ssl.SSLCertVerificationError as exc:
-            return InformeTls(
-                None, None, None, f"certificado no verificado: {_causa_tls(exc)}", fuente
-            )
+            motivo = f"certificado no verificado: {_causa_tls(exc)}"
+            return InformeTls(None, None, None, _motivo_o_plazo(plazo, motivo), fuente)
         except ssl.SSLError as exc:
-            return InformeTls(None, None, None, f"error TLS ({exc.reason or type(exc).__name__})")
+            motivo = f"error TLS ({exc.reason or type(exc).__name__})"
+            return InformeTls(None, None, None, _motivo_o_plazo(plazo, motivo))
         except (OSError, TimeoutError) as exc:
-            return InformeTls(None, None, None, f"error de conexión ({type(exc).__name__})")
+            motivo = f"error de conexión ({type(exc).__name__})"
+            return InformeTls(None, None, None, _motivo_o_plazo(plazo, motivo))
+        finally:
+            # Primero se cierra el plazo y después los sockets: el temporizador no toca un descriptor ya cerrado.
+            plazo.cerrar()
+            if canal is not None:
+                canal.close()
+            elif crudo is not None:
+                crudo.close()
+        if plazo.expirado.is_set():
+            return InformeTls(None, None, None, MOTIVO_PLAZO_AGOTADO, fuente)
         expira = certificado.get("notAfter")
         dias = _dias_hasta(expira, ahora) if isinstance(expira, str) else None
         return InformeTls(protocolo, cifrado, dias, None, fuente)
@@ -348,7 +443,7 @@ class ClienteHttp:
             )
         return min(fijadas)
 
-    def _conexion(self, direccion: str) -> http.client.HTTPConnection:
+    def _conexion(self, direccion: str) -> _HttpFijada | _HttpsFijada:
         if self._origen.https:
             return _HttpsFijada(
                 self._origen.host,
@@ -369,18 +464,6 @@ def _ruta_de_ubicacion(ruta: str, ubicacion: str | None) -> str | None:
     if ubicacion is None:
         return None
     return urlsplit(urljoin(ruta, ubicacion)).path or "/"
-
-
-def _cerrar_al_expirar(conexion: http.client.HTTPConnection, expirada: threading.Event) -> None:
-    """Marca el plazo como cumplido y corta el socket: cualquier lectura bloqueada termina con error."""
-    expirada.set()
-    sock = getattr(conexion, "sock", None)
-    if sock is not None:
-        try:
-            sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            # Ya cerrado o sin conectar: no hay nada que cortar.
-            pass
 
 
 def _respuesta_de_error(motivo: str, inicio: float) -> Respuesta:

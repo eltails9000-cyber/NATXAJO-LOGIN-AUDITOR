@@ -304,11 +304,16 @@ verificación humana (sus casos restantes no se evaluaron, así que nunca sale c
   (`MAX_COOKIES_SESION`), 4096 bytes por valor (`MAX_VALOR_COOKIE`) y 8192 bytes entre nombres y valores
   (`MAX_BYTES_COOKIES`). Una cookie que excede esos límites no se guarda, pero sí aparece en el resultado, con sus
   atributos. Actualizar una cookie ya guardada siempre es posible.
-- **Plazo total**: el tiempo máximo (`timeout_s`) cubre la petición entera, cabeceras y cuerpo. Un temporizador
-  corta el socket al cumplirse el plazo y el caso queda con el motivo «tiempo máximo de la petición agotado».
-  Antes, cada operación de socket tenía su propio plazo, y un servidor que enviaba un byte por intervalo podía
-  retener la conexión mucho más allá del máximo. El corte se ha probado con conexiones falsas; el comportamiento
-  en Windows no se ha verificado.
+- **Plazo total**: el tiempo máximo (`timeout_s`) cubre la petición entera: conexión, handshake TLS, cabeceras y
+  cuerpo. Un temporizador corta cada socket en cuanto se abre y sigue cortándolo al cumplirse el plazo; el caso
+  queda con el motivo «tiempo máximo de la petición agotado». Antes, cada operación de socket tenía su propio
+  plazo, y un servidor que enviaba un byte por intervalo podía retener la conexión mucho más allá del máximo.
+  Lo mismo vale para `informe_tls`, que antes solo tenía el timeout por operación. Un socket abierto después del
+  plazo se corta en el acto. Las pruebas usan servidores locales reales de loopback y una conexión retrasada de
+  forma determinista. En Windows no se ha ejecutado: no se afirma que el corte de un socket bloqueado funcione
+  igual allí.
+- **Carpeta de informes**: se crea con permisos 0700 y cada archivo con 0600 (en POSIX). En Windows el modo se
+  ignora y no se verifica.
 
 ## Control de la ejecución
 
@@ -355,8 +360,18 @@ tokens CSRF ni cuerpos de respuesta: ninguno de esos datos se guarda.
 - Cada exportación se guarda en `reports/pruebas/` como `<ejecución>-<identificador único>.<formato>`.
 - CSV neutraliza las celdas que empiezan por `=`, `+`, `-`, `@`, tabulador o retorno de carro.
 - HTML escapa todo el contenido.
+- **Redacción**: cada campo de texto libre (suite, origen, solicitante, caso, formulario, tipo, cuenta, esperado,
+  observado y motivo) se redacta antes de escribirse, en los cuatro formatos. Un valor con forma de secreto se
+  sustituye por `[REDACTADO]` conservando su etiqueta (`token=[REDACTADO]`). Usa las mismas reglas que el detector
+  de `core/secretos.py`. El TXT, que se lee en terminal, además escapa los caracteres de control como `\x0a`.
+  Los hashes y los identificadores no se redactan: la regla sin etiqueta los marcaría y se perdería la huella.
 - Cada exportación registra su SHA-256 y su tamaño. `reports verify` marca cada archivo como
-  `correcto`, `alterado`, `faltante` o `fuera_de_carpeta`.
+  `correcto`, `alterado`, `faltante` o `fuera_de_carpeta`. Un enlace simbólico dentro de la carpeta que apunta
+  fuera de ella se marca `fuera_de_carpeta`, aunque su contenido coincida con la huella.
+- **Retención**: no hay ninguna operación para borrar informes ni sus registros. Las filas son inmutables por
+  disparadores de la base de datos. Si hace falta borrar, es una decisión de operación fuera de la plataforma.
+- Si la escritura del archivo falla, no queda ningún archivo parcial ni registro. Si falla el registro, el archivo
+  escrito se borra.
 
 La huella comprueba integridad, no autoría. No es una firma digital.
 
@@ -478,19 +493,19 @@ En la página «Pruebas HTTP», el panel Formularios permite crear un formulario
 - **Token CSRF** y, para el tipo MFA, **segundo factor** con su marcador.
 - **Respuestas esperadas:** textos de éxito, de fallo y de bloqueo, y la ruta de login.
 - **Vista previa:** muestra la solicitud que se enviaría y cuántos casos genera cada suite. No envía nada y no muestra contraseñas.
-- **Guardar:** es una acción crítica (confirmación y reautenticación). Antes de reemplazar `formularios.json` se guarda una copia con fecha en `config/pruebas/` (`formularios.json.<fecha>.bak`). La escritura es atómica. El archivo completo debe volver a cargarse con el mismo parser que usa el motor, así que nunca queda guardado algo que el motor no pueda leer.
+- **Guardar:** es una acción crítica (confirmación y reautenticación). Antes de reemplazar `formularios.json` se guarda una copia con fecha y un identificador único en `config/pruebas/`. La copia se vuelve a leer y debe coincidir byte a byte con el archivo anterior; si no, el guardado se rechaza. Si el guardado no llega a cambiar el archivo, su copia se borra, así que un fallo no deja copias huérfanas. El resultado indica cuántas copias hay y avisa a partir de 50, sin borrar ninguna (`formularios.json.<fecha>.<identificador>.bak`). La escritura es atómica. El archivo completo debe volver a cargarse con el mismo parser que usa el motor, así que nunca queda guardado algo que el motor no pueda leer.
 
 Límites conocidos:
 
 - Los demás formularios no cambian: se conservan tal cual estaban en el archivo. No hay ninguna operación para eliminar formularios.
 - Los campos se reordenan con botones, no arrastrando. La eliminación de un campo pide confirmación y no se guarda hasta confirmar el formulario.
 - La CLI solo lee los campos (`forms inspect`); la terminal solo lista formularios. La edición de campos está en la GUI y en el archivo.
-- La comprobación de que el archivo no cambió justo antes de reemplazarlo reduce, pero no elimina, la ventana entre la lectura y el reemplazo. No hay bloqueo entre procesos.
+- Toda edición (guardar y deshacer) va con un bloqueo de la carpeta: exclusión entre hilos y entre procesos (`formularios.json.lock`), con espera máxima de 10 s; si no se obtiene, el guardado falla sin tocar nada. El bloqueo es de POSIX (`fcntl`) o de Windows (`msvcrt`); el de Windows no se ha ejecutado. Un editor externo que escriba el archivo sin pasar por la plataforma no está sujeto a este bloqueo: la comprobación previa al reemplazo sigue siendo la única barrera frente a esos cambios.
 - Las copias se acumulan en `config/pruebas/`. No se borran automáticamente.
 - Solo en la GUI. La CLI y la terminal no crean ni editan formularios.
 - Permiso: `pruebas:nucleo:formulario:administrar` (crítico). Evento: `pruebas.formulario_guardado`, con el formulario, la acción, la copia previa y las huellas SHA-256 antes y después. No incluye el contenido.
 
-Si el evento de auditoría de un guardado no se puede registrar, el archivo de formularios vuelve a su contenido anterior y se borra la copia que el guardado creó; el error llega al llamador. Un cambio sin evento no se deja en el archivo. Dos guardados simultáneos todavía no se serializan con un bloqueo de archivo: se detecta el cambio concurrente en la comprobación previa, pero queda una ventana muy estrecha entre esa comprobación y la escritura.
+Si el evento de auditoría de un guardado no se puede registrar, el archivo de formularios vuelve a su contenido anterior y se borra la copia que el guardado creó; el error llega al llamador. Un cambio sin evento no se deja en el archivo. El guardado y su registro de auditoría van dentro del mismo bloqueo, así que dos guardados simultáneos se ejecutan uno tras otro. Si el bloqueo no se obtiene en 10 s, el guardado se rechaza sin tocar el archivo. Si la reversión también falla, el error indica que hay que revisar `formularios.json` y la copia creada, porque el cambio ya está escrito.
 
 ## Instalación en Windows y PATH
 
@@ -618,4 +633,11 @@ Declarado y no resuelto en esta rama:
 - **Ámbito por empresa**: las ejecuciones son de la plataforma. No hay aislamiento de objetivos ni de ejecuciones por empresa.
 - **Especificación alternativa**: la especificación `771fc6bf`, también titulada etapa 5, no se ha aplicado.
 - **Detección de secretos en la auditoría**: `core/secretos.py` combina tres reglas. Una palabra sensible con valor, también con prefijo (`token=…`, `access_token=…`, `client_secret: …`, `pass=…`, `pwd: …`, `Bearer …`, `?k=v`). Una cadena larga sin etiqueta de al menos 20 caracteres alfanuméricos con entropía alta. Y una cadena corta sin etiqueta de 10 a 19 caracteres que mezcla minúsculas, mayúsculas, dígitos y un símbolo de contraseña (`!#$%&+?^~`), sin barra, dos puntos, arroba ni punto dentro. Se aplica a los campos de texto libre del catálogo de auditoría (`pruebas.objetivo_registrado` → autorización; `pruebas.formulario_descubierto` → error; `pruebas.excepcion_publica_autorizada` y `pruebas.interactiva_cancelada` → motivo) y a las rutas. Una palabra sensible con valor se aplica a cualquier campo, no solo al texto libre. No se aplica a hashes ni identificadores, que tienen esa misma forma (un SHA-256, por ejemplo). Medido sobre el texto del repositorio (62 mil tokens de documentación): ningún falso positivo de la regla corta. Límites: una credencial de menos de 10 caracteres, una sin símbolo o sin mezcla de mayúsculas y minúsculas no se detecta; una frase como «la clave: ver anexo» se marca por la forma etiquetada; una cadena larga y aleatoria legítima puede rechazarse. Un falso positivo en un campo de auditoría hace fallar la operación, así que no sustituye a no escribir secretos en los campos de texto.
-- **Rutas de formularios en `config/`**: `ruta`, `ruta_login`, `pagina` y `mfa.ruta` de `config/pruebas/formularios.json` se validan con `/[A-Za-z0-9_./-]{0,199}` (sin consulta) y ningún segmento puede tener forma de secreto. En ese caso el archivo no carga y el error no repite el valor: un `formularios.json` existente con una ruta así debe corregirse a mano. Cada guardado válido crea una copia `formularios.json.<fecha>.bak`; un guardado rechazado no crea copia. Las copias no se borran automáticamente: revísalas y bórralas a mano cuando ya no las necesites. La carpeta `config/` está en `.gitignore`.
+- **Rutas de formularios en `config/`**: `ruta`, `ruta_login`, `pagina` y `mfa.ruta` de `config/pruebas/formularios.json` se validan con `/[A-Za-z0-9_./-]{0,199}` (sin consulta) y ningún segmento puede tener forma de secreto. En ese caso el archivo no carga y el error no repite el valor: un `formularios.json` existente con una ruta así debe corregirse a mano. Cada guardado válido crea una copia `formularios.json.<fecha>.<identificador>.bak`; un guardado rechazado no crea copia. Las copias no se borran automáticamente: revísalas y bórralas a mano cuando ya no las necesites. La carpeta `config/` está en `.gitignore`.
+- **Ventana entre la comprobación y el envío**: la política de destinos y la autorización se comprueban justo antes de cada petición. Una revocación que llegue entre esa comprobación y el envío de esa petición no la detiene; las siguientes sí. Cerrarla del todo exigiría mantener un bloqueo durante la petición, que no se ha hecho.
+- **Bloqueo de formularios en Windows**: el bloqueo de `formularios.json.lock` usa `msvcrt`. No se ha ejecutado en Windows, ni el comportamiento cuando un proceso termina con el bloqueo tomado.
+- **Plazo total de las peticiones en Windows**: el corte de un socket bloqueado al vencer el plazo usa `shutdown`. Su comportamiento en Windows no está verificado.
+- **Cambio de contraseña propia**: está expuesto en la CLI (`natxajo accounts password change --confirmar`), en la terminal (opción 36) y en la GUI (botón «Cambiar mi contraseña»). Solo cambia la cuenta de la sesión y nunca otra. No concede ningún permiso ni exige reautenticación: basta con la contraseña actual, que el servicio verifica. Pendiente: decidir si esa regla basta fuera del laboratorio o si debe añadirse una reautenticación reciente.
+- **Evento sin emisor**: `pruebas.excepcion_publica_autorizada` está declarado en el catálogo, pero ningún código lo registra. Es un resto del modelo de excepción pública (migración 17), que no tiene escritor. Se mantiene para que el historial siga legible; retirarlo o no queda pendiente de decisión.
+- **Reversión de la migración 20**: sin `discard_data` la reversión se rechaza si hay filas en `http_authorization_expirations`. Con `discard_data` esas filas se borran. Las tablas de auditoría no se borran en ningún caso.
+- **Eventos de auditoría de las pruebas**: el evento que registra una operación de estado (declaración, revocación, inicio de ejecución, caducidad) se escribe en la misma transacción que el cambio. Los eventos de las rutas de error de restauración, exportación de informes, rechazo de plugins y restauración de configuración también se intentan registrar y, si ese registro falla, el error original sigue llegando al llamador en lugar de quedar enmascarado. En una restauración de configuración, si falla el registro del éxito, la configuración vuelve a la versión anterior. La anotación genérica `operation.executed` sigue siendo de mejor esfuerzo por diseño: si no se puede escribir, el fallo queda solo en el log. Algunos eventos de ejecuciones largas se escriben fuera de una transacción compartida.

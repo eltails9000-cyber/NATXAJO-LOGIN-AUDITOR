@@ -39,6 +39,9 @@ GRUPOS: Final[tuple[str, ...]] = (
 )
 PREGUNTA_USUARIO: Final = "Usuario: "
 PREGUNTA_CONTRASENA: Final = "Contraseña: "
+PREGUNTA_CONTRASENA_ACTUAL: Final = "Contraseña actual: "
+PREGUNTA_CONTRASENA_NUEVA: Final = "Contraseña nueva: "
+PREGUNTA_CONTRASENA_REPETIDA: Final = "Repita la contraseña nueva: "
 
 Manejador = Callable[[Contexto, argparse.Namespace], Salida]
 
@@ -292,6 +295,14 @@ def construir_parser() -> argparse.ArgumentParser:
         c.cuentas_listar,
         [comunes],
     )
+    arbol.hoja(
+        ("accounts", "password", "change"),
+        "cambia la contraseña de la propia cuenta: pide la actual, la nueva y su repetición",
+        c.cuentas_cambiar_contrasena,
+        [comunes],
+        critico=True,
+        cambio_contrasena=True,
+    )
     return raiz
 
 
@@ -330,7 +341,7 @@ def ejecutar_cli(
             "esta operación es crítica: añada --confirmar para continuar",
         )
     try:
-        resultado = _con_sesion(kernel, args, salida, entrada, leer_contrasena, manejador)
+        resultado = _con_sesion(kernel, args, errores, entrada, leer_contrasena, manejador)
     except ValidationError as exc:
         return _fallo(args, salida, errores, c.CODIGO_USO, str(exc))
     except AuthorizationError as exc:
@@ -346,32 +357,59 @@ def ejecutar_cli(
 def _con_sesion(
     kernel: Kernel,
     args: argparse.Namespace,
-    salida: TextIO,
+    avisos: TextIO,
     entrada: TextIO,
     leer_contrasena: Callable[[str], str],
     manejador: Manejador,
 ) -> Salida:
     usuario = args.usuario
     if not usuario:
-        salida.write(PREGUNTA_USUARIO)
-        salida.flush()
+        # La pregunta va a la corriente de avisos, no a la de resultados: así --json sigue siendo JSON.
+        avisos.write(PREGUNTA_USUARIO)
+        avisos.flush()
         usuario = entrada.readline().strip()
+    pregunta = PREGUNTA_CONTRASENA_ACTUAL if args.cambio_contrasena else PREGUNTA_CONTRASENA
     if args.contrasena_desde_entrada:
         contrasena = entrada.readline().rstrip("\r\n")
     else:
-        contrasena = leer_contrasena(PREGUNTA_CONTRASENA).rstrip("\r\n")
+        contrasena = leer_contrasena(pregunta).rstrip("\r\n")
+    # La contraseña nueva se lee y se repite antes de entrar: si no coinciden, no hay ni inicio de
+    # sesión ni intento contado.
+    nueva = _leer_contrasena_nueva(args, entrada, leer_contrasena) if args.cambio_contrasena else ""
     token = kernel.security.login(usuario, contrasena)
     try:
         if args.critico:
             # La reautenticación reutiliza la contraseña ya leída: no se pide dos veces.
             kernel.security.reauthenticate(token, contrasena)
-        ctx = Contexto(kernel=kernel, token=token, cancelacion=threading.Event())
+        ctx = Contexto(
+            kernel=kernel,
+            token=token,
+            cancelacion=threading.Event(),
+            contrasena_actual=contrasena if args.cambio_contrasena else "",
+            contrasena_nueva=nueva,
+        )
         with _interrupcion(ctx.cancelacion, activa=args.ejecuta):
             return manejador(ctx, args)
     finally:
         # Cerrar la sesión es best-effort: no debe ocultar el error real de la operación.
         with contextlib.suppress(NatxajoError):
             kernel.security.logout(token)
+
+
+def _leer_contrasena_nueva(
+    args: argparse.Namespace,
+    entrada: TextIO,
+    leer_contrasena: Callable[[str], str],
+) -> str:
+    if args.contrasena_desde_entrada:
+        nueva = entrada.readline().rstrip("\r\n")
+        repetida = entrada.readline().rstrip("\r\n")
+    else:
+        nueva = leer_contrasena(PREGUNTA_CONTRASENA_NUEVA).rstrip("\r\n")
+        repetida = leer_contrasena(PREGUNTA_CONTRASENA_REPETIDA).rstrip("\r\n")
+    if nueva != repetida:
+        raise ValidationError("las contraseñas nuevas no coinciden")
+    return nueva
 
 
 @contextlib.contextmanager
@@ -454,6 +492,7 @@ class _Arbol:
         revocacion: bool = False,
         metodo_verificacion: bool = False,
         desafio: bool = False,
+        cambio_contrasena: bool = False,
     ) -> None:
         parser = self._nivel(ruta[:-1]).add_parser(ruta[-1], help=ayuda, parents=padres)
         for nombre in posicional:
@@ -555,4 +594,5 @@ class _Arbol:
             manejador=manejador,
             critico=critico or ejecuta,
             ejecuta=ejecuta,
+            cambio_contrasena=cambio_contrasena,
         )

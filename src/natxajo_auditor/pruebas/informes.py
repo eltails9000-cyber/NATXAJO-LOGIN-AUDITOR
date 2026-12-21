@@ -4,6 +4,11 @@ Un informe solo contiene lo que guarda la base de datos: identificadores, códig
 resultados y motivos. No incluye contraseñas, códigos MFA, cookies, tokens ni cuerpos de respuesta,
 porque ninguno de esos datos llega a guardarse. La verificación compara el SHA-256 y el tamaño de
 cada archivo con lo registrado al exportarlo. Es una huella de integridad, no una firma digital.
+
+Como defensa en profundidad, cada campo de texto libre se redacta antes de escribirse en cualquier
+formato: un valor con forma de secreto se sustituye por [REDACTADO] (core.secretos.redactar_texto). El
+TXT, que se lee en terminal, además escapa los caracteres de control. Los hashes y los identificadores
+no son texto libre y nunca pasan por la redacción.
 """
 
 from __future__ import annotations
@@ -16,6 +21,8 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any, Final
 
+from natxajo_auditor.core.secretos import redactar_texto
+from natxajo_auditor.core.textos import escapar_control
 from natxajo_auditor.core.utilities import csv_cell
 
 FORMATOS: Final[tuple[str, ...]] = ("json", "csv", "html", "txt")
@@ -38,6 +45,18 @@ METODOLOGIA: Final = (
     "clasifica (aceptada, rechazada, bloqueada, error o inconsistente) y se compara con lo esperado. "
     "Los límites de solicitudes, concurrencia, pausa y tiempo se aplican antes de cada envío."
 )
+# Campos de texto libre. Los demás (identificadores, hashes, códigos, tiempos) no se tocan: un hash
+# largo y de entropía alta lo marcaría la regla sin etiqueta y se perdería la huella de integridad.
+CAMPOS_LIBRES_EJECUCION: Final = ("suite", "origen", "solicitado_por")
+CAMPOS_LIBRES_RESULTADO: Final = (
+    "caso",
+    "formulario",
+    "tipo",
+    "cuenta",
+    "esperado",
+    "observado",
+    "motivo",
+)
 
 
 def renderizar(
@@ -45,13 +64,16 @@ def renderizar(
     meta: Mapping[str, Any],
     formato: str,
 ) -> bytes:
-    resultados = list(ejecucion.get("resultados", []))
+    resultados = [_sanear(r, CAMPOS_LIBRES_RESULTADO) for r in ejecucion.get("resultados", [])]
     totales = {nombre: 0 for nombre in RESULTADOS}
     totales.update(Counter(str(r["resultado"]) for r in resultados))
-    cabecera = {k: v for k, v in ejecucion.items() if k != "resultados"}
+    cabecera = _sanear(
+        {k: v for k, v in ejecucion.items() if k != "resultados"}, CAMPOS_LIBRES_EJECUCION
+    )
+    meta_saneada = _sanear(meta, ("solicitado_por",))
     if formato == "json":
         documento = {
-            "metadatos": dict(meta),
+            "metadatos": meta_saneada,
             "ejecucion": cabecera,
             "totales": totales,
             "resultados": resultados,
@@ -146,16 +168,16 @@ def _txt(
         "INFORME DE PRUEBAS HTTP",
         METODOLOGIA,
         "",
-        *(f"{clave}: {_texto(valor)}" for clave, valor in cabecera.items()),
+        *(f"{clave}: {_seguro(valor)}" for clave, valor in cabecera.items()),
         "",
         "TOTALES: " + ", ".join(f"{n}={totales[n]}" for n in RESULTADOS),
         "",
     ]
     for r in resultados:
         lineas.append(
-            f"[{r['resultado']}] {r['posicion']:>3} {r['caso']} cuenta={_texto(r['cuenta'])} "
-            f"esperado={r['esperado']} observado={_texto(r['observado'])} "
-            f"HTTP={_texto(r['codigo_http'])} ms={_texto(r['duracion_ms'])} :: {r['motivo']}"
+            f"[{r['resultado']}] {r['posicion']:>3} {_seguro(r['caso'])} cuenta={_seguro(r['cuenta'])} "
+            f"esperado={_seguro(r['esperado'])} observado={_seguro(r['observado'])} "
+            f"HTTP={_texto(r['codigo_http'])} ms={_texto(r['duracion_ms'])} :: {_seguro(r['motivo'])}"
         )
     lineas.append("")
     lineas.append(
@@ -170,3 +192,18 @@ def _texto(valor: object) -> str:
     if isinstance(valor, bool):
         return "true" if valor else "false"
     return str(valor)
+
+
+def _seguro(valor: object) -> str:
+    """Texto de un campo para el TXT: sin caracteres de control, que alterarían la salida de terminal."""
+    return escapar_control(_texto(valor))
+
+
+def _sanear(registro: Mapping[str, Any], campos: tuple[str, ...]) -> dict[str, Any]:
+    """Copia del registro con los campos de texto libre redactados. El resto no cambia."""
+    limpio = dict(registro)
+    for clave in campos:
+        valor = limpio.get(clave)
+        if isinstance(valor, str):
+            limpio[clave] = redactar_texto(valor)
+    return limpio

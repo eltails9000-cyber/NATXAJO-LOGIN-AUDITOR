@@ -24,6 +24,7 @@ Reglas:
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import sqlite3
 import uuid
@@ -51,6 +52,8 @@ from natxajo_auditor.storage.audit import AuditLog
 from natxajo_auditor.storage.database import Database
 
 INSTALLED_EVENT = "plugin.installed"
+LOG = logging.getLogger(__name__)
+
 REJECTED_EVENT = "plugin.rejected"
 ENABLED_EVENT = "plugin.enabled"
 DISABLED_EVENT = "plugin.disabled"
@@ -113,6 +116,14 @@ class PluginManager:
         self.trust = TrustStore(database)
         self.reviews = ReviewLog(database)
 
+    def _registrar_rechazo(self, origen: str, error: ValidationError) -> None:
+        """Anota el rechazo de un paquete. Si la anotación falla, el error de validación se relanza igual:
+        un fallo al registrar no sustituye al motivo real del rechazo, que queda en el log."""
+        try:
+            self._audit.record(REJECTED_EVENT, {"source": origen, "reason": str(error)})
+        except Exception:
+            LOG.exception("No se pudo registrar en la auditoría el rechazo de %s", origen)
+
     # Instalación
 
     def install_package(self, source: Path) -> PluginRecord:
@@ -123,7 +134,7 @@ class PluginManager:
                 copy_package(source, target)
                 return self._install_verified(target, expected=None)
             except ValidationError as exc:
-                self._audit.record(REJECTED_EVENT, {"source": source.name, "reason": str(exc)})
+                self._registrar_rechazo(source.name, exc)
                 raise
 
     def install_from_repository(
@@ -135,9 +146,7 @@ class PluginManager:
                 fetched = repository.fetch(entry, work)
                 return self._install_verified(fetched, expected=entry)
             except ValidationError as exc:
-                self._audit.record(
-                    REJECTED_EVENT, {"source": f"{plugin_id} {version}", "reason": str(exc)}
-                )
+                self._registrar_rechazo(f"{plugin_id} {version}", exc)
                 raise
 
     def inspect_package(self, source: Path) -> tuple[VerifiedPackage, list[InventoryItem]]:
@@ -359,7 +368,7 @@ class PluginManager:
                 try:
                     verified = verify_package(target, self.trust, self._kernel_version)
                 except ValidationError as exc:
-                    self._audit.record(REJECTED_EVENT, {"source": source.name, "reason": str(exc)})
+                    self._registrar_rechazo(source.name, exc)
                     raise
                 return self._apply_update(verified, target, username)
 

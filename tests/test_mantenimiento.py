@@ -20,6 +20,7 @@ from natxajo_auditor.maintenance.diagnostics import Check, Status, collect_check
 from natxajo_auditor.storage.backups import MANIFEST_SUFFIX, BackupManager
 from natxajo_auditor.storage.database import Database
 from tests.conftest import install_administrator
+from tests.soporte_plataforma import ENLACES
 
 PASSWORD = "contraseña-de-prueba-5"
 HOURS_AGO = 3 * 3600
@@ -274,6 +275,7 @@ def test_the_age_limit_is_enforced(world: Kernel, platform_token: str, hours: in
         world.maintenance.plan_cleanup(platform_token, older_than_hours=hours)
 
 
+@ENLACES
 def test_symbolic_links_are_never_planned_or_followed(
     world: Kernel, platform_token: str, tmp_path: Path
 ) -> None:
