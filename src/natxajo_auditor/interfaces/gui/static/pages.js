@@ -64,7 +64,12 @@
     try {
       const resultado = await accion();
       if (resultado === null) return false;
-      if (exito) N.aviso("ok", exito.titulo, exito.detalle ? exito.detalle(resultado) : "");
+      if (exito) {
+        // titulo y tipo pueden depender del resultado: una operación que completa solo en parte no se muestra como éxito.
+        const tipo = exito.tipo ? exito.tipo(resultado) : "ok";
+        const tituloAviso = typeof exito.titulo === "function" ? exito.titulo(resultado) : exito.titulo;
+        N.aviso(tipo, tituloAviso, exito.detalle ? exito.detalle(resultado) : "");
+      }
       return true;
     } catch (fallo) {
       if (esSesionCaducada(fallo)) return false;
@@ -1236,7 +1241,11 @@
           texto: `Se borrarán los archivos temporales de más de ${horasElegidas} horas en las carpetas que gestiona la plataforma.`,
           etiqueta: "Limpiar",
         }),
-        { exito: { titulo: "Limpieza aplicada", detalle: (r) => `Eliminados ${r.eliminados} de ${r.planeados}` + (r.fallidos ? `. No se pudieron eliminar ${r.fallidos}: revise sus permisos` : "") }, titulo: "No se pudo limpiar" }
+        { exito: {
+            titulo: (r) => (r.fallidos ? "Limpieza incompleta" : "Limpieza aplicada"),
+            tipo: (r) => (r.fallidos ? "aviso" : "ok"),
+            detalle: (r) => `Eliminados ${r.eliminados} de ${r.planeados}` + (r.fallidos ? `. No se pudieron eliminar ${r.fallidos}: revise sus permisos` : ""),
+          }, titulo: "No se pudo limpiar" }
       );
       plan = null;
       N.pintar(resultado, []);

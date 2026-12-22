@@ -176,6 +176,24 @@ class Database:
             self._abierta = False
         self.cerrar_conexion_del_hilo()
 
+    def cerrar_si_sin_otros_hilos(self) -> bool:
+        """Cierra la base solo si ningún otro hilo tiene una conexión abierta. Comprobación y cierre van con el
+        mismo cerrojo, así que ningún hilo puede abrir una conexión entre ambos.
+
+        Devuelve False sin cambiar nada si otro hilo la tiene. Sustituir el archivo con una conexión viva lo
+        dejaría escribiendo en el archivo desplazado (en POSIX) o fallaría (en Windows).
+        """
+        propia = self._estado.conexion
+        with self._cerrojo:
+            otras = len(self._conexiones) - (
+                1 if propia is not None and propia in self._conexiones else 0
+            )
+            if otras > 0:
+                return False
+            self._abierta = False
+        self.cerrar_conexion_del_hilo()
+        return True
+
     def _conexion_del_hilo(self) -> sqlite3.Connection:
         conexion = self._estado.conexion
         if conexion is not None:

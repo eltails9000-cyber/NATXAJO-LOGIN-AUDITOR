@@ -233,7 +233,12 @@ class RestauracionService:
 
             progreso.fase = "sustitucion"
             self._comprobar_sin_transacciones()
-            self._database.close()
+            # Una conexión de otro hilo seguiría escribiendo en el archivo que se desplaza. Si la hay, no se
+            # sustituye nada: el fallo lo deja registrado y la base se cierra como en cualquier otro fallo.
+            if not self._database.cerrar_si_sin_otros_hilos():
+                raise StorageError(
+                    "hay conexiones abiertas a la base desde otros hilos: ciérrelas y repita la restauración"
+                )
             os.replace(temporal, destino)
             progreso.reemplazada = True
             progreso.temporal = None
