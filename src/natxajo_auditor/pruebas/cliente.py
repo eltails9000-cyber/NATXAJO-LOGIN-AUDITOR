@@ -57,6 +57,17 @@ Resolver = Callable[[str, int], frozenset[str]]
 Politica = Callable[[frozenset[str]], None]
 
 
+def _contexto_por_defecto() -> ssl.SSLContext:
+    """Contexto TLS con verificación de certificado y de nombre, y TLS 1.2 como mínimo fijado aquí.
+
+    La versión mínima no depende del valor por defecto de cada versión de Python ni de la política de
+    OpenSSL: en Python 3.13 ya es TLS 1.2, pero no se confía en ese valor implícito.
+    """
+    contexto = ssl.create_default_context()
+    contexto.minimum_version = ssl.TLSVersion.TLSv1_2
+    return contexto
+
+
 class CambioDnsError(ServiceError):
     """El nombre del objetivo apunta a otra dirección durante la ejecución. Se detiene todo."""
 
@@ -419,7 +430,7 @@ class ClienteHttp:
             return InformeTls(
                 None, None, None, "el nombre del objetivo no resuelve en este momento"
             )
-        contexto = self._contexto_tls or ssl.create_default_context()
+        contexto = self._contexto_tls or _contexto_por_defecto()
         fuente = "autoridad_propia" if self._contexto_tls is not None else "almacen_sistema"
         # El plazo total cubre la conexión, el handshake y la lectura del certificado. Antes solo había un
         # timeout por operación: un servidor que avanzara despacio podía retener esta comprobación sin límite.
@@ -507,7 +518,7 @@ class ClienteHttp:
                 self._origen.puerto,
                 direccion,
                 self._timeout,
-                self._contexto_tls or ssl.create_default_context(),
+                self._contexto_tls or _contexto_por_defecto(),
             )
         else:
             conexion = _HttpFijada(self._origen.host, self._origen.puerto, direccion, self._timeout)

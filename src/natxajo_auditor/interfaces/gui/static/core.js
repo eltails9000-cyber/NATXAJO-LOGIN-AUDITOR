@@ -403,17 +403,32 @@
   };
 
   /* Ejecuta una operación crítica: pide confirmación y, si el servicio exige reautenticación,
-     la pide y reintenta una vez. Devuelve null si el usuario cancela. */
+     la pide y reintenta una vez. Devuelve null si el usuario cancela.
+
+     Solo una operación crítica a la vez, desde la confirmación hasta la respuesta. El modal se cierra
+     al confirmar, antes de la petición, y el botón de origen sigue activo: sin este control, un segundo
+     clic enviaba otra operación mientras la primera seguía en curso. Un inicio solapado se rechaza con
+     un aviso y devuelve null (ejecutarSeguro no añade otro aviso en ese caso). */
+  let operacionCriticaEnCurso = false;
   N.accionCritica = async function accionCritica(ejecutar, { titulo, texto, etiqueta, casilla }) {
-    const confirmado = await N.confirmar({ titulo, texto, etiqueta, peligro: true, casilla });
-    if (!confirmado) return null;
+    if (operacionCriticaEnCurso) {
+      N.aviso("aviso", "Operación en curso", "Espere a que termine la operación anterior antes de iniciar otra.");
+      return null;
+    }
+    operacionCriticaEnCurso = true;
     try {
-      return await ejecutar(true);
-    } catch (fallo) {
-      if (fallo.codigo !== "reautenticacion_requerida") throw fallo;
-      const reautenticado = await N.reautenticar();
-      if (!reautenticado) return null;
-      return ejecutar(true);
+      const confirmado = await N.confirmar({ titulo, texto, etiqueta, peligro: true, casilla });
+      if (!confirmado) return null;
+      try {
+        return await ejecutar(true);
+      } catch (fallo) {
+        if (fallo.codigo !== "reautenticacion_requerida") throw fallo;
+        const reautenticado = await N.reautenticar();
+        if (!reautenticado) return null;
+        return await ejecutar(true);
+      }
+    } finally {
+      operacionCriticaEnCurso = false;
     }
   };
 

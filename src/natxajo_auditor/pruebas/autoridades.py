@@ -63,7 +63,10 @@ def contexto_para(origen: str, autoridades: dict[str, Path]) -> ssl.SSLContext |
     if ruta is None:
         return None
     try:
-        return ssl.create_default_context(cafile=str(ruta))
+        contexto = ssl.create_default_context(cafile=str(ruta))
+        # Mismo mínimo que el contexto por defecto de las pruebas: TLS 1.2, fijado de forma explícita.
+        contexto.minimum_version = ssl.TLSVersion.TLSv1_2
+        return contexto
     except (ssl.SSLError, OSError):
         raise ValidationError(
             f"la autoridad configurada para {origen} no es un certificado PEM válido"

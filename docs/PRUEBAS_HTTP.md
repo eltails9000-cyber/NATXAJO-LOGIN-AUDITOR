@@ -408,6 +408,9 @@ Un objetivo solo se prueba si sus direcciones están dentro de la política:
 La política se evalúa al registrar el objetivo (si el nombre ya resuelve), antes de cada ejecución y en cada
 petición, sobre la resolución de ese momento. Si el nombre pasa a apuntar a una dirección que la política no
 admite, la ejecución se detiene aunque comparta alguna dirección con las fijadas al inicio.
+Si ninguna de las direcciones actuales coincide con las fijadas, la ejecución también se detiene (cambio de
+DNS). Una coincidencia parcial sí permite continuar, pero la política se aplica al conjunto completo de direcciones actuales, no solo a las que coinciden.
+Cada conexión va a una dirección fijada, así que una respuesta DNS nueva nunca redirige una conexión ya planificada.
 
 Las direcciones públicas exigen dos cosas distintas, que el sistema registra por separado:
 

@@ -43,7 +43,7 @@ from natxajo_auditor.core.contracts import (
     OperationGate,
 )
 from natxajo_auditor.core.exceptions import NatxajoError, StorageError
-from natxajo_auditor.core.utilities import sha256_file, to_iso, utc_now
+from natxajo_auditor.core.utilities import create_private_exclusive, sha256_file, to_iso, utc_now
 from natxajo_auditor.storage.audit import AuditLog
 from natxajo_auditor.storage.backups import BackupManager
 from natxajo_auditor.storage.database import Database
@@ -436,8 +436,9 @@ def _verificar_version(path: Path) -> str | None:
 
 
 def _copiar_sincronizado(origen: Path, destino: Path) -> None:
-    """Copia nueva y exclusiva: nunca sobrescribe. Se sincroniza antes de darla por escrita."""
-    with origen.open("rb") as fuente, destino.open("xb") as salida:
+    """Copia nueva y exclusiva, solo para el propietario: nunca sobrescribe. Se sincroniza antes de
+    darla por escrita. El temporal sustituye a la base viva, así que hereda este modo."""
+    with origen.open("rb") as fuente, create_private_exclusive(destino) as salida:
         shutil.copyfileobj(fuente, salida, 1 << 20)
         salida.flush()
         os.fsync(salida.fileno())

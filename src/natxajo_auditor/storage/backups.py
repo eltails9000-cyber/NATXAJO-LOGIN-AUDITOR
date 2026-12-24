@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import shutil
 import sqlite3
 from pathlib import Path
@@ -20,6 +21,7 @@ from natxajo_auditor.core.exceptions import AuthorizationError, StorageError
 from natxajo_auditor.core.utilities import (
     atomic_write_bytes,
     atomic_write_text,
+    create_private_exclusive,
     sha256_file,
     utc_iso,
     utc_stamp,
@@ -45,6 +47,8 @@ class BackupManager:
                 _copiar_sqlite(source, target)
             else:
                 shutil.copy2(source, target)
+            # copy2 conserva el modo del origen: la copia vuelve a quedar solo para el propietario.
+            os.chmod(target, 0o600)
             manifest: dict[str, Any] = {
                 "source": str(source),
                 "backup": target.name,
@@ -77,12 +81,12 @@ class BackupManager:
                 sufijo = "" if indice == 1 else f"-{indice}"
                 target = self.backup_dir / f"{base}{sufijo}-{nombre_origen}"
                 try:
-                    with target.open("xb"):
+                    with create_private_exclusive(target):
                         pass
                 except FileExistsError:
                     continue
                 try:
-                    with _manifest_path(target).open("xb"):
+                    with create_private_exclusive(_manifest_path(target)):
                         pass
                 except FileExistsError:
                     # Manifiesto huérfano con ese nombre. La copia recién creada es nuestra.

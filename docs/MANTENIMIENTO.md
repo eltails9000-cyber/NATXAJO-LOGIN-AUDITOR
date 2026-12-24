@@ -73,6 +73,17 @@ no se borra y no cuenta como eliminado.
 Una cuenta de empresa, aunque tenga rol de administrador, recibe «acceso denegado» en todas estas
 operaciones. La prueba `test_company_administrators_cannot_diagnose_or_clean` lo cubre.
 
+### Permisos de los archivos (POSIX)
+
+En POSIX, la base de datos nueva, las copias de seguridad (la base y sus manifiestos), los snapshots previos a
+una migración y el temporal de una restauración se crean con modo `0600`, que no depende del umask. Una base
+que ya existe no se modifica: quien la creó decide sus permisos. Las copias de archivos que no son SQLite se
+fuerzan también a `0600`, aunque el origen sea legible. La prueba `tests/test_permisos_archivos_sensibles.py`
+lo comprueba con un umask abierto (`0022`).
+
+En Windows el modo POSIX se ignora y se aplican las ACL heredadas de la carpeta. Esas pruebas se omiten allí:
+no se afirma nada sobre permisos en Windows.
+
 ## Terminal
 
 - Opción 26: diagnóstico general, con el estado de cada comprobación y su detalle.
@@ -138,9 +149,9 @@ la base ni la copia.
   rechaza sin tocar nada (ver «Bloqueo de instancia»).
 - Que ningún otro hilo de esta misma instancia tiene una conexión abierta a la base. Una conexión así seguiría
   escribiendo en el archivo desplazado (en POSIX) o haría fallar la sustitución (en Windows). La restauración la
-  comprueba antes de cerrar la base y, si la encuentra, no sustituye nada. Después del rechazo, la base queda
-  cerrada para el resto de hilos, como en cualquier fallo de restauración anterior a la sustitución: reinicie la
-  plataforma antes de seguir usándola. Las pruebas están en `tests/test_restauracion_otros_hilos.py`.
+  comprueba antes de cerrar la base y, si la encuentra, no sustituye nada. El rechazo deja registrado el intento
+  como fallido, la base vuelve a abrirse y el resto de hilos sigue usándola. Para restaurar, cierre antes esas
+  otras conexiones y repita la operación. Las pruebas están en `tests/test_restauracion_otros_hilos.py`.
 
 **Límites conocidos:**
 
