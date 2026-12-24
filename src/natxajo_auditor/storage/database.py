@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from natxajo_auditor.core.exceptions import StorageError
+from natxajo_auditor.core.utilities import create_private_exclusive
 
 LOG = logging.getLogger(__name__)
 
@@ -48,6 +49,9 @@ class Database:
             return
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            # Una base nueva nace solo para el propietario (POSIX). Si ya existe, no se toca.
+            with suppress(FileExistsError):
+                create_private_exclusive(self.path).close()
         except OSError as exc:
             raise StorageError(f"No se pudo abrir la base de datos: {exc}") from exc
         with self._cerrojo:
@@ -131,6 +135,12 @@ class Database:
         if target.exists():
             raise StorageError(f"la copia ya existe y no se sobrescribe: {target}")
         target.parent.mkdir(parents=True, exist_ok=True)
+        # Reserva exclusiva y solo para el propietario antes de que SQLite escriba: sin esto, la
+        # copia quedaba con el umask (legible por otros usuarios) y podía sobrescribir una existente.
+        try:
+            create_private_exclusive(target).close()
+        except FileExistsError as exc:
+            raise StorageError(f"la copia ya existe y no se sobrescribe: {target}") from exc
         destination = sqlite3.connect(target)
         try:
             connection.backup(destination)
@@ -175,6 +185,24 @@ class Database:
         with self._cerrojo:
             self._abierta = False
         self.cerrar_conexion_del_hilo()
+
+    def cerrar_si_sin_otros_hilos(self) -> bool:
+        """Cierra la base solo si ningún otro hilo tiene una conexión abierta. Comprobación y cierre van con el
+        mismo cerrojo, así que ningún hilo puede abrir una conexión entre ambos.
+
+        Devuelve False sin cambiar nada si otro hilo la tiene. Sustituir el archivo con una conexión viva lo
+        dejaría escribiendo en el archivo desplazado (en POSIX) o fallaría (en Windows).
+        """
+        propia = self._estado.conexion
+        with self._cerrojo:
+            otras = len(self._conexiones) - (
+                1 if propia is not None and propia in self._conexiones else 0
+            )
+            if otras > 0:
+                return False
+            self._abierta = False
+        self.cerrar_conexion_del_hilo()
+        return True
 
     def _conexion_del_hilo(self) -> sqlite3.Connection:
         conexion = self._estado.conexion

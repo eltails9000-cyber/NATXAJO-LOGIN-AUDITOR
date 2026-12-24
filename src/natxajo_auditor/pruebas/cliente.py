@@ -57,6 +57,17 @@ Resolver = Callable[[str, int], frozenset[str]]
 Politica = Callable[[frozenset[str]], None]
 
 
+def _contexto_por_defecto() -> ssl.SSLContext:
+    """Contexto TLS con verificación de certificado y de nombre, y TLS 1.2 como mínimo fijado aquí.
+
+    La versión mínima no depende del valor por defecto de cada versión de Python ni de la política de
+    OpenSSL: en Python 3.13 ya es TLS 1.2, pero no se confía en ese valor implícito.
+    """
+    contexto = ssl.create_default_context()
+    contexto.minimum_version = ssl.TLSVersion.TLSv1_2
+    return contexto
+
+
 class CambioDnsError(ServiceError):
     """El nombre del objetivo apunta a otra dirección durante la ejecución. Se detiene todo."""
 
@@ -120,13 +131,21 @@ class Sesion:
 
 class _ConexionFijada:
     """Mezcla de las conexiones fijadas. `al_abrir` recibe cada socket en cuanto existe, antes de que
-    empiece el handshake TLS: así el plazo total puede cortarlo también durante la negociación."""
+    empiece el handshake TLS: así el plazo total puede cortarlo también durante la negociación.
+
+    `vigilar` vuelve a comprobar la autorización justo antes de abrir la conexión, tras abrirla y, en HTTPS,
+    tras el handshake. Así una revocación confirmada durante la conexión impide enviar la petición."""
 
     al_abrir: Callable[[socket.socket], None] | None = None
+    vigilar: Callable[[], None] | None = None
 
     def _abrir(self, crudo: socket.socket) -> None:
         if self.al_abrir is not None:
             self.al_abrir(crudo)
+
+    def _comprobar(self) -> None:
+        if self.vigilar is not None:
+            self.vigilar()
 
 
 class _HttpFijada(_ConexionFijada, http.client.HTTPConnection):
@@ -137,8 +156,15 @@ class _HttpFijada(_ConexionFijada, http.client.HTTPConnection):
         self._direccion = direccion
 
     def connect(self) -> None:
+        # http.client envía la petición justo después de conectar: esta es la última comprobación antes de eso.
+        self._comprobar()
         crudo = socket.create_connection((self._direccion, self.port), self.timeout)
         self._abrir(crudo)
+        try:
+            self._comprobar()
+        except BaseException:
+            crudo.close()
+            raise
         self.sock = crudo
 
 
@@ -158,13 +184,28 @@ class _HttpsFijada(_ConexionFijada, http.client.HTTPSConnection):
         self._contexto_tls = contexto
 
     def connect(self) -> None:
+        self._comprobar()
         crudo = socket.create_connection((self._direccion, self.port), self.timeout)
         self._abrir(crudo)
         try:
-            self.sock = self._contexto_tls.wrap_socket(crudo, server_hostname=self.host)
+            self._comprobar()
+            # Sin handshake al envolver: el socket TLS se registra en el plazo antes de negociar. Así el plazo
+            # total puede cortar también el handshake. La verificación del certificado se hace en el handshake.
+            tls = self._contexto_tls.wrap_socket(
+                crudo, server_hostname=self.host, do_handshake_on_connect=False
+            )
         except BaseException:
             crudo.close()
             raise
+        try:
+            self._abrir(tls)
+            tls.do_handshake()
+            # Tras el handshake y antes del primer byte de la petición.
+            self._comprobar()
+        except BaseException:
+            tls.close()
+            raise
+        self.sock = tls
 
 
 class _PlazoTotal:
@@ -214,12 +255,19 @@ class _PlazoTotal:
 
 
 def _cortar(sock: socket.socket | None) -> None:
-    """Corta la comunicación de un socket para que la lectura o escritura pendiente falle."""
+    """Corta la comunicación de un socket para que la lectura o escritura pendiente falle.
+
+    Un SSLSocket se corta con el shutdown del socket de transporte. El de SSLSocket anula antes su objeto TLS:
+    un envío concurrente que llegara en ese instante escribiría datos sin cifrar.
+    """
     if sock is None:
         return
     with contextlib.suppress(OSError):
         # Ya cerrado o sin conectar: no hay nada que cortar.
-        sock.shutdown(socket.SHUT_RDWR)
+        if isinstance(sock, ssl.SSLSocket):
+            socket.socket.shutdown(sock, socket.SHUT_RDWR)
+        else:
+            sock.shutdown(socket.SHUT_RDWR)
 
 
 def _motivo_o_plazo(plazo: _PlazoTotal, motivo: str) -> str:
@@ -382,7 +430,7 @@ class ClienteHttp:
             return InformeTls(
                 None, None, None, "el nombre del objetivo no resuelve en este momento"
             )
-        contexto = self._contexto_tls or ssl.create_default_context()
+        contexto = self._contexto_tls or _contexto_por_defecto()
         fuente = "autoridad_propia" if self._contexto_tls is not None else "almacen_sistema"
         # El plazo total cubre la conexión, el handshake y la lectura del certificado. Antes solo había un
         # timeout por operación: un servidor que avanzara despacio podía retener esta comprobación sin límite.
@@ -391,9 +439,16 @@ class ClienteHttp:
         crudo: socket.socket | None = None
         canal: ssl.SSLSocket | None = None
         try:
+            self._comprobar_politica()
             crudo = socket.create_connection((direccion, self._origen.puerto), self._timeout)
             plazo.registrar(crudo)
-            canal = contexto.wrap_socket(crudo, server_hostname=self._origen.host)
+            self._comprobar_politica()
+            # El handshake se hace con el socket ya registrado en el plazo, igual que en las peticiones.
+            canal = contexto.wrap_socket(
+                crudo, server_hostname=self._origen.host, do_handshake_on_connect=False
+            )
+            plazo.registrar(canal)
+            canal.do_handshake()
             protocolo = canal.version()
             datos_cifrado = canal.cipher()
             cifrado = datos_cifrado[0] if datos_cifrado else None
@@ -443,16 +498,32 @@ class ClienteHttp:
             )
         return min(fijadas)
 
+    def _comprobar_politica(self) -> None:
+        """Vuelve a aplicar la política a las direcciones fijadas en el instante de abrir una conexión o de
+        enviar una petición. Una revocación o caducidad ya confirmada lo impide y lanza CambioDnsError, como un
+        cambio de resolución: la ejecución se cancela. Una revocación que se confirme después de esta
+        comprobación no puede detener la petición que ya estaba autorizada en ese instante."""
+        if self._politica is None:
+            return
+        try:
+            self._politica(self.direcciones)
+        except PoliticaDestinoError as exc:
+            raise CambioDnsError(f"la política de destinos ya no se cumple: {exc}") from exc
+
     def _conexion(self, direccion: str) -> _HttpFijada | _HttpsFijada:
+        conexion: _HttpFijada | _HttpsFijada
         if self._origen.https:
-            return _HttpsFijada(
+            conexion = _HttpsFijada(
                 self._origen.host,
                 self._origen.puerto,
                 direccion,
                 self._timeout,
-                self._contexto_tls or ssl.create_default_context(),
+                self._contexto_tls or _contexto_por_defecto(),
             )
-        return _HttpFijada(self._origen.host, self._origen.puerto, direccion, self._timeout)
+        else:
+            conexion = _HttpFijada(self._origen.host, self._origen.puerto, direccion, self._timeout)
+        conexion.vigilar = self._comprobar_politica
+        return conexion
 
 
 def _ruta_de_ubicacion(ruta: str, ubicacion: str | None) -> str | None:

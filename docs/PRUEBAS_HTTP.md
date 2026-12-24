@@ -309,9 +309,14 @@ verificación humana (sus casos restantes no se evaluaron, así que nunca sale c
   queda con el motivo «tiempo máximo de la petición agotado». Antes, cada operación de socket tenía su propio
   plazo, y un servidor que enviaba un byte por intervalo podía retener la conexión mucho más allá del máximo.
   Lo mismo vale para `informe_tls`, que antes solo tenía el timeout por operación. Un socket abierto después del
-  plazo se corta en el acto. Las pruebas usan servidores locales reales de loopback y una conexión retrasada de
-  forma determinista. En Windows no se ha ejecutado: no se afirma que el corte de un socket bloqueado funcione
-  igual allí.
+  plazo se corta en el acto.
+  - El socket TLS se registra en el plazo antes del handshake, que se hace por separado (`do_handshake_on_connect`
+    desactivado). Antes, al envolver el socket, el plazo perdía la referencia y el handshake solo tenía su timeout
+    por operación. Con un plazo de 0,5 s y una conexión de 0,4 s, un handshake mudo tardaba 0,9 s; ahora tarda 0,5 s.
+  - Cortar un socket TLS se hace con el shutdown del socket de transporte. El de `SSLSocket` anula antes su objeto
+    TLS, y un envío concurrente en ese instante habría escrito datos sin cifrar.
+  - Las pruebas usan servidores locales reales de loopback y una conexión retrasada de forma determinista. En
+    Windows no se ha ejecutado: no se afirma que el corte de un socket bloqueado funcione igual allí.
 - **Carpeta de informes**: se crea con permisos 0700 y cada archivo con 0600 (en POSIX). En Windows el modo se
   ignora y no se verifica.
 
@@ -403,6 +408,9 @@ Un objetivo solo se prueba si sus direcciones están dentro de la política:
 La política se evalúa al registrar el objetivo (si el nombre ya resuelve), antes de cada ejecución y en cada
 petición, sobre la resolución de ese momento. Si el nombre pasa a apuntar a una dirección que la política no
 admite, la ejecución se detiene aunque comparta alguna dirección con las fijadas al inicio.
+Si ninguna de las direcciones actuales coincide con las fijadas, la ejecución también se detiene (cambio de
+DNS). Una coincidencia parcial sí permite continuar, pero la política se aplica al conjunto completo de direcciones actuales, no solo a las que coinciden.
+Cada conexión va a una dirección fijada, así que una respuesta DNS nueva nunca redirige una conexión ya planificada.
 
 Las direcciones públicas exigen dos cosas distintas, que el sistema registra por separado:
 
@@ -435,6 +443,14 @@ Reglas de la verificación:
 - Cada intento fallido deja el evento `pruebas.verificacion_fallida`, sin el token.
 
 Revocar detiene las peticiones siguientes: la política se comprueba en cada petición, también dentro de una ejecución en curso. Las direcciones de bucle local y privadas no cambian: se admiten sin declaración.
+
+Ventana entre la comprobación y el envío. La política se vuelve a aplicar en cada petición en estos puntos: antes de resolver el nombre; justo antes de abrir la conexión; tras abrirla, antes de negociar TLS en HTTPS o antes de enviar en HTTP; y, solo en HTTPS, tras el handshake y antes del primer byte de la petición. Así, una revocación o una caducidad confirmada mientras la conexión se establece impide que la petición salga. Límites que se mantienen y se documentan:
+- Una revocación confirmada después de la última comprobación, en el instante previo a escribir los primeros bytes, no se ve en esa petición. Es el mismo límite de cualquier comprobación seguida de una acción.
+- Una petición ya escrita en el socket no se puede recuperar ni cancelar. Lo que se garantiza es que ninguna petición que empiece después de una revocación confirmada llega a enviarse.
+- Las ejecuciones contra destinos públicos siguen abriéndose en una sola transacción que comprueba la autorización. Esa garantía no cambia.
+- La ejecución se cancela con el motivo `cambio_dns`, igual que un cambio de resolución; el motivo describe el tipo de corte, no su causa.
+
+Las pruebas de `tests/test_ventana_autorizacion_http.py` simulan la revocación y la caducidad en mitad de la conexión, antes y después del handshake, y comprueban que el servidor no recibe la petición ni el ClientHello.
 
 Migración: las excepciones públicas de la versión anterior (`http_public_exceptions`) no autorizan nada. Para ejecutar contra esos destinos hay que declararlos de nuevo y verificarlos.
 
