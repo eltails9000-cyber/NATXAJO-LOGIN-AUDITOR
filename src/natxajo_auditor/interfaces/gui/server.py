@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import webbrowser
 from collections.abc import Callable
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast
 
 from natxajo_auditor.interfaces.gui.app import GuiApp
@@ -25,8 +25,13 @@ from natxajo_auditor.kernel.kernel import Kernel
 HOST = "127.0.0.1"
 
 
-class GuiServer(HTTPServer):
+class GuiServer(ThreadingHTTPServer):
+    """Atiende cada petición en un hilo. Así, un cliente lento o parado (un socket abierto sin
+    enviar nada) no bloquea a los demás hasta su tiempo de espera. El estado compartido de la
+    aplicación está protegido en `GuiApp` (sesiones) y en sus servicios (límites, trabajos)."""
+
     allow_reuse_address = False
+    daemon_threads = True
 
     def __init__(
         self,

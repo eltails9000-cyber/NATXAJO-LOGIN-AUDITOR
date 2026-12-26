@@ -9,6 +9,7 @@ de sesión).
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -227,6 +228,10 @@ class GuiApp:
         self._actions = Actions(kernel, navegador)
         self._trabajos = GestorTrabajos(kernel.context.project_root)
         self._sessions: dict[str, WebSession] = {}
+        # El servidor atiende cada petición en su propio hilo: el diccionario de sesiones se lee y se
+        # modifica siempre bajo este cerrojo (las comprobaciones y las iteraciones no son atómicas).
+        self._sesiones_cerrojo = threading.RLock()
+        self._reservas_inicio = 0
         self._routes: dict[tuple[str, str], Route] = {
             ("GET", "/api/sesion"): Route(self._session_state, auth=False),
             ("POST", "/api/sesion/entrar"): Route(self._login, auth=False),
@@ -482,19 +487,22 @@ class GuiApp:
 
     def _web_session(self, request: Request) -> WebSession:
         sid = read_cookie(request, SESSION_COOKIE)
-        if sid is not None and sid in self._sessions:
-            return self._sessions[sid]
+        with self._sesiones_cerrojo:
+            if sid is not None and sid in self._sessions:
+                return self._sessions[sid]
         return self._new_visitor()
 
     def _new_visitor(self) -> WebSession:
-        visitors = [sid for sid, web in self._sessions.items() if web.token is None]
-        for sid in visitors[: max(0, len(visitors) - ANONYMOUS_SESSION_LIMIT + 1)]:
-            del self._sessions[sid]
-        return self._store(WebSession(sid=new_secret(), csrf=new_secret()))
+        with self._sesiones_cerrojo:
+            visitors = [sid for sid, web in self._sessions.items() if web.token is None]
+            for sid in visitors[: max(0, len(visitors) - ANONYMOUS_SESSION_LIMIT + 1)]:
+                del self._sessions[sid]
+            return self._store(WebSession(sid=new_secret(), csrf=new_secret()))
 
     def _store(self, web: WebSession) -> WebSession:
-        self._sessions[web.sid] = web
-        return web
+        with self._sesiones_cerrojo:
+            self._sessions[web.sid] = web
+            return web
 
     def _admit(self, current: WebSession) -> None:
         """Hay sitio para una sesión autenticada más, sin contar la de `current`.
@@ -503,21 +511,31 @@ class GuiApp:
         la contraseña. Antes se borran las fichas que ya no son vigentes, para liberar su sitio.
         """
         sessions = self._kernel.security.sessions
-        for web in self._sessions.values():
-            if web.token is not None and not sessions.is_live(web.token):
-                web.token = None
-        busy = sum(
-            1 for web in self._sessions.values() if web.token is not None and web is not current
-        )
-        if busy >= WEB_SESSION_LIMIT:
-            raise GuiError(
-                503,
-                "capacidad",
-                "La interfaz tiene demasiadas sesiones abiertas. Inténtelo de nuevo más tarde.",
+        with self._sesiones_cerrojo:
+            for web in self._sessions.values():
+                if web.token is not None and not sessions.is_live(web.token):
+                    web.token = None
+            busy = sum(
+                1 for web in self._sessions.values() if web.token is not None and web is not current
             )
+            # Las peticiones de inicio en curso también ocupan plaza: sin esto, varios inicios
+            # simultáneos verían la misma plaza libre y superarían el límite.
+            if busy + self._reservas_inicio >= WEB_SESSION_LIMIT:
+                raise GuiError(
+                    503,
+                    "capacidad",
+                    "La interfaz tiene demasiadas sesiones abiertas. Inténtelo de nuevo más tarde.",
+                )
+            self._reservas_inicio += 1
+
+    def _soltar_plaza(self) -> None:
+        """Libera la plaza reservada por `_admit`. Debe llamarse siempre tras un `_admit` admitido."""
+        with self._sesiones_cerrojo:
+            self._reservas_inicio -= 1
 
     def _forget(self, web: WebSession) -> None:
-        self._sessions.pop(web.sid, None)
+        with self._sesiones_cerrojo:
+            self._sessions.pop(web.sid, None)
 
     def _with_cookie(self, response: Response, ctx: Context) -> Response:
         if read_cookie(ctx.request, SESSION_COOKIE) == ctx.web.sid:
@@ -593,16 +611,19 @@ class GuiApp:
         previous = ctx.web
         self._admit(previous)
         try:
-            token = security.login(usuario, contrasena)
-        except AuthorizationError as exc:
-            # Mensaje único para todo fallo de acceso. Incluye SessionLimitError (límite de
-            # sesiones de la cuenta, subclase de AuthorizationError): otra respuesta revelaría
-            # que la contraseña era correcta. El motivo queda en la auditoría.
-            raise GuiError(401, "credenciales", CREDENTIALS_MESSAGE) from exc
-        if previous.token is not None:
-            security.logout(previous.token)
-        self._forget(previous)
-        ctx.web = self._store(WebSession(sid=new_secret(), csrf=new_secret(), token=token))
+            try:
+                token = security.login(usuario, contrasena)
+            except AuthorizationError as exc:
+                # Mensaje único para todo fallo de acceso. Incluye SessionLimitError (límite de
+                # sesiones de la cuenta, subclase de AuthorizationError): otra respuesta revelaría
+                # que la contraseña era correcta. El motivo queda en la auditoría.
+                raise GuiError(401, "credenciales", CREDENTIALS_MESSAGE) from exc
+            if previous.token is not None:
+                security.logout(previous.token)
+            self._forget(previous)
+            ctx.web = self._store(WebSession(sid=new_secret(), csrf=new_secret(), token=token))
+        finally:
+            self._soltar_plaza()
         return self._session_state(ctx)
 
     def _logout(self, ctx: Context) -> dict[str, object]:
@@ -771,6 +792,7 @@ class GuiApp:
         return self._actions.verify_reports(ctx.token(), self._required_company(ctx))
 
     def _apply_cleanup(self, ctx: Context) -> dict[str, object]:
+        reject_unknown(ctx.params, frozenset({"horas", "confirmado"}))
         return self._actions.apply_cleanup(
             ctx.token(), _hours(ctx.params), confirmed=flag_field(ctx.params, "confirmado")
         )
