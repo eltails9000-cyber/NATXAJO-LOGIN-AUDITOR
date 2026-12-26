@@ -27,9 +27,11 @@ Consecuencias que conviene conocer:
 
 - No es una ventana nativa: necesita un navegador y la pestaña debe seguir abierta mientras
   trabaja.
-- El servidor atiende una petición cada vez, en un único hilo. Cada hilo de un trabajo usa su propia
-  conexión SQLite. Para un único operador local no supone un límite
-  práctico.
+- El servidor atiende cada petición en su propio hilo. Así, un cliente lento o parado no bloquea a los
+  demás hasta que vence su tiempo de espera (10 s). Cada hilo usa su propia conexión SQLite, con espera
+  ante bloqueos y escrituras con `BEGIN IMMEDIATE`. El diccionario de sesiones de la interfaz se protege
+  con un cerrojo, y las plazas de sesión se reservan al iniciar el acceso: dos inicios simultáneos no
+  pueden superar el límite.
 - Todo el tráfico queda dentro de la máquina. No hay acceso desde otros equipos.
 
 ## Alcance
@@ -108,6 +110,10 @@ pantalla de acceso lo indica y pide completarla en la terminal.
   preprocesado de preferencias, la capa HTTP (Host, Origin, CSRF, cuerpos, rutas, cookies y
   sesiones), el alcance por empresa, las acciones con confirmación y reautenticación, el servidor
   y las opciones de arranque.
+- `tests/test_gui_concurrencia.py` cubre el servidor con hilos reales: un cliente parado no bloquea a
+  otro, las peticiones simultáneas de visitantes nuevos no fallan, el límite de sesiones se respeta con
+  inicios simultáneos, y la limpieza rechaza campos desconocidos. `tests/test_mensajes_sin_rutas.py`
+  comprueba que los errores de manifiestos y paquetes no revelan la carpeta de instalación.
 - `tests/test_gui_navegador.py` recorre las once páginas en Chromium y falla ante cualquier
   excepción, error de consola o carga que no termina. Necesita el extra `pruebas-gui` y Chromium:
   sin Playwright, el módulo se omite durante la recogida; sin Chromium, cada prueba se omite con su

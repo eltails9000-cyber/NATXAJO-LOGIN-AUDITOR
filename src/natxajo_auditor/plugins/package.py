@@ -32,7 +32,7 @@ INTEGRITY_FORMAT = 1
 def list_files(root: Path) -> dict[str, Path]:
     """Todos los archivos del paquete, indexados por ruta relativa POSIX."""
     if not root.is_dir():
-        raise ValidationError(f"no es una carpeta de paquete: {root}")
+        raise ValidationError(f"no es una carpeta de paquete: {root.name}")
     found: dict[str, Path] = {}
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         base = Path(dirpath)

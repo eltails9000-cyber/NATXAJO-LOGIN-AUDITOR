@@ -37,7 +37,7 @@ class VerifiedPackage:
 
 def verify_package(root: Path, trust: TrustStore, kernel_version: str) -> VerifiedPackage:
     if not root.is_dir():
-        raise ValidationError(f"no existe el paquete: {root}")
+        raise ValidationError(f"no existe el paquete: {root.name}")
     for name in (PLUGIN_FILE, INTEGRITY_FILE, SIGNATURE_FILE):
         if not (root / name).is_file():
             raise ValidationError(f"el paquete no contiene {name}")

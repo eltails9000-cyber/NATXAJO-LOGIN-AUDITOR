@@ -72,7 +72,7 @@ def load_plugin_manifest(path: Path) -> PluginManifest:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ValidationError(f"{path}: manifiesto ilegible: {exc}") from exc
+        raise ValidationError(f"{path.name}: manifiesto ilegible: {exc}") from exc
     if not isinstance(data, dict):
-        raise ValidationError(f"{path}: el manifiesto debe ser un objeto JSON")
+        raise ValidationError(f"{path.name}: el manifiesto debe ser un objeto JSON")
     return PluginManifest.from_mapping(data, source=str(path))

@@ -17,6 +17,7 @@ import pytest
 
 from natxajo_auditor.core.exceptions import SessionLimitError
 from natxajo_auditor.core.utilities import utc_now
+from natxajo_auditor.interfaces.gui.app import GuiApp
 from natxajo_auditor.interfaces.gui.server import GuiServer
 from natxajo_auditor.kernel.kernel import Kernel
 from natxajo_auditor.security.sessions import IDLE_TIMEOUT, MAX_CONCURRENT_SESSIONS
@@ -59,5 +60,12 @@ def test_is_live_is_false_for_unknown_and_closed_sessions(
     assert sessions.is_live(token) is False
 
 
-def test_the_gui_server_is_single_threaded_as_the_session_pools_assume() -> None:
-    assert not issubclass(GuiServer, ThreadingMixIn)
+def test_the_gui_server_is_threaded_and_protects_its_session_state(kernel: Kernel) -> None:
+    # Antes el servidor era de un solo hilo y el límite de sesiones dependía de ello. Ahora cada
+    # petición tiene su hilo: el estado de sesiones debe estar protegido por un cerrojo y las
+    # plazas de inicio en curso deben reservarse (ver tests/test_gui_concurrencia.py).
+    assert issubclass(GuiServer, ThreadingMixIn)
+    assert GuiServer.daemon_threads is True
+    aplicacion = GuiApp(kernel, 0)
+    assert hasattr(aplicacion, "_sesiones_cerrojo")
+    assert aplicacion._reservas_inicio == 0
