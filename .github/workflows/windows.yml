@@ -90,7 +90,7 @@ jobs:
       - name: Copiar el proyecto a una ruta con espacios
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'Ruta con espacios\NATXAJO'
-          New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dir) | Out-Null
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
           Copy-Item -Path (Join-Path $env:GITHUB_WORKSPACE '*') -Destination $dir -Recurse -Force
           Add-Content -Path $env:GITHUB_ENV -Value "NATXAJO_DIR=$dir"
           [Environment]::GetEnvironmentVariable('Path', 'User') | Set-Content -Path (Join-Path $env:RUNNER_TEMP 'path-antes.txt')
