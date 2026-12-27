@@ -166,15 +166,25 @@ def test_the_matrix_covers_windows_powershell_51_powershell_7_and_cmd() -> None:
 
 
 def test_each_shell_runs_the_suite_and_a_smoke_test_of_its_wrapper() -> None:
-    pasos = _flujo()["jobs"]["pruebas-windows"]["steps"]
+    job = _flujo()["jobs"]["pruebas-windows"]
+    pasos = job["steps"]
     suites = [p for p in pasos if "pytest" in str(p.get("run", ""))]
     humos = {p["if"]: str(p["run"]) for p in pasos if "natxajo" in str(p.get("run", ""))}
 
     assert len(suites) == 1
-    assert suites[0]["shell"] == "${{ matrix.shell }}"
+    assert job["defaults"]["run"]["shell"] == "${{ matrix.shell }}"
+    assert "shell" not in suites[0]  # hereda la consola de la matriz
     assert "natxajo.cmd" in humos["matrix.shell == 'cmd'"]
     assert "natxajo.ps1" in humos["matrix.shell == 'powershell'"]
     assert "natxajo.ps1" in humos["matrix.shell == 'pwsh'"]
+
+
+def test_no_step_uses_an_expression_as_shell() -> None:
+    """GitHub rechaza el workflow entero, sin crear jobs, si `shell` de un paso lleva una expresión."""
+    for nombre, job in _flujo()["jobs"].items():
+        assert job["defaults"]["run"]["shell"] == "${{ matrix.shell }}", nombre
+        for paso in job["steps"]:
+            assert "${{" not in str(paso.get("shell", "")), (nombre, paso.get("name"))
 
 
 def test_the_workflow_has_read_only_permissions_and_no_secrets() -> None:
