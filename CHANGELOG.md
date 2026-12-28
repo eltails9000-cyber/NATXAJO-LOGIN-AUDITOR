@@ -4,6 +4,9 @@
 
 ### Added
 
+- Clave de recuperación para el administrador único: se genera con la sesión abierta, se guarda fuera de la base y
+  sirve una vez, desde la terminal (opción 38) o la CLI (`recuperacion clave`). Añade la migración 22. Ver
+  `docs/CLAVE_RECUPERACION.md`.
 - Recuperación de contraseña con un código de un solo uso que autoriza un administrador, en la GUI, la terminal
   y la CLI (`recuperacion`). Añade la migración 21. Ver `docs/RECUPERACION_CONTRASENA.md`.
 - Pruebas HTTP: descubrimiento de formularios desde una URL de un objetivo registrado (`forms discover`

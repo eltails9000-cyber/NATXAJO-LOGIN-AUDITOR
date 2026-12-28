@@ -603,6 +603,9 @@
           return N.el("div", { class: "acciones-fila" }, ...botones);
         };
         return [
+          datos.aviso_propio
+            ? N.alerta("aviso", `${datos.aviso_propio} Genérela en la terminal de NATXAJO, con la opción 38.`)
+            : null,
           N.panel({
             titulo: "Recuperaciones de contraseña",
             sub: filas.length ? `${filas.length} ${filas.length === 1 ? "abierta" : "abiertas"}` : "",

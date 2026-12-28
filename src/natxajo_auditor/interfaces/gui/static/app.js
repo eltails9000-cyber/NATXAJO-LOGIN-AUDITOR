@@ -494,7 +494,8 @@
         "div",
         null,
         N.el("h1", { id: "recuperar-titulo", text: "Recuperar contraseña" }),
-        N.el("p", { class: "muted", text: "Solicite la recuperación. Cuando un administrador le facilite el código, elija una nueva contraseña." })
+        N.el("p", { class: "muted", text: "Solicite la recuperación. Cuando un administrador le facilite el código, elija una nueva contraseña." }),
+        N.el("p", { class: "muted", text: "Si es el único administrador, use su clave de recuperación en la terminal de NATXAJO, en este equipo: deje el usuario vacío al entrar." })
       ),
       zonaMensaje,
       paso1,

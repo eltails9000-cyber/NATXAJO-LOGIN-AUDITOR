@@ -117,6 +117,7 @@ Versiones probadas, rangos y limitaciones del bloqueo: `docs/DEPENDENCIAS.md`.
 - `docs/MIGRACION_ETAPA_2.md`: plan y resultados de la migración a multiempresa, instalador y bus de eventos.
 - `docs/seguridad.md`: límites de uso, controles implementados y lo que no está implementado.
 - `docs/RECUPERACION_CONTRASENA.md`: recuperar una cuenta con un código autorizado por un administrador, garantías y límites.
+- `docs/CLAVE_RECUPERACION.md`: respaldo y recuperación cuando hay un único administrador.
 - `docs/DEPENDENCIAS.md`: rangos de desarrollo, bloqueo, versiones probadas y lo no verificado.
 - `docs/IMPLEMENTATION_STATUS.md`: estado verificado de cada fase.
 - `docs/AUDITORIA_MOTOR.md`: motor de auditoría, esquema del documento, reglas y perfiles.

@@ -61,10 +61,11 @@ un cambio de contraseña por la ruta pública sin código.
 
 ## 3. Instrucciones exactas
 
-### 3.0 Antes de necesitarlo: dos administradores
+### 3.0 Antes de necesitarlo: dos administradores o una clave de recuperación
 
 Cree una segunda cuenta con el rol `administrador` mientras todavía puede entrar. Si solo hay una y pierde su
-contraseña, nadie puede autorizar la recuperación (ver «Limitaciones»).
+contraseña, nadie puede autorizar la recuperación. Si va a ser el único administrador, genere una clave de
+recuperación: `docs/CLAVE_RECUPERACION.md`.
 
 En la terminal: inicie sesión, reautentique con la opción **17**, elija la opción **14** (**Crear cuenta**), confirme,
 pulse Enter en la empresa para usar `plataforma`, escriba el usuario y la contraseña, y ponga `administrador` como rol.
@@ -150,8 +151,8 @@ Los resultados de la última ejecución se registran en el informe de la fase.
 - **Un solo administrador sin acceso.** Si la única cuenta con permiso de administración pierde su contraseña, este
   mecanismo no puede recuperarla: no hay otro administrador que autorice. No se añadió ninguna puerta trasera.
   Restaurar una copia de seguridad tampoco sirve: la restauración exige iniciar sesión y reautenticarse como
-  administrador, y la copia contiene la contraseña que la cuenta tenía entonces. La única protección es preventiva:
-  tener dos administradores (sección 3.0).
+  administrador, y la copia contiene la contraseña que la cuenta tenía entonces. La protección es preventiva: una clave
+  de recuperación generada antes (`docs/CLAVE_RECUPERACION.md`) o un segundo administrador (sección 3.0).
 - **Tiempo de respuesta.** La solicitud no hace trabajo criptográfico para cuentas inexistentes, así que una diferencia
   de tiempo puede medirse. Las respuestas son idénticas en contenido. El completado sí iguala el coste para cuentas sin
   solicitud.

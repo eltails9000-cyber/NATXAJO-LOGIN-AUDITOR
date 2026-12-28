@@ -29,7 +29,7 @@ from __future__ import annotations
 import secrets
 import sqlite3
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -165,13 +165,17 @@ class RecoveryStore:
         iterations: int,
         accounts: AccountStore,
         sessions: SessionStore,
+        *,
+        al_completar: Callable[[sqlite3.Connection, str], None] | None = None,
     ) -> None:
+        """`al_completar` se ejecuta en la transacción que cambia la contraseña, con la cuenta recuperada."""
         self._database = database
         self._audit = audit
         self._clock = clock
         self._iterations = iterations
         self._accounts = accounts
         self._sessions = sessions
+        self._al_completar = al_completar
         self._dummy_hash: str | None = None
 
     # --- solicitud pública -----------------------------------------------------------------------
@@ -369,6 +373,8 @@ class RecoveryStore:
                     (registro.username,),
                 )
                 self._sessions.close_all(registro.username, connection=connection)
+                if self._al_completar is not None:
+                    self._al_completar(connection, registro.username)
                 cursor = connection.execute(
                     "UPDATE account_recovery_requests SET status = ?, code_hash = NULL, "
                     "code_expires_at = NULL, used_at = ?, closed_at = ? WHERE id = ? AND status = ?",
@@ -385,6 +391,23 @@ class RecoveryStore:
         # Los fallos se lanzan fuera de la transacción: así el contador de intentos queda guardado.
         if fallo:
             raise AuthorizationError(GENERIC_FAILURE)
+
+    def cerrar_abiertas_en(self, connection: sqlite3.Connection, username: str) -> None:
+        """Cierra las solicitudes abiertas de una cuenta que se recuperó por otra vía. Un código ya emitido no
+        debe servir después para cambiar otra vez la contraseña."""
+        now = self._clock()
+        for registro in list(self._filas_abiertas_de(connection, username)):
+            connection.execute(
+                "UPDATE account_recovery_requests SET status = ?, decided_by = ?, decided_at = ?, "
+                "closed_at = ?, code_hash = NULL, code_expires_at = NULL WHERE id = ?",
+                (RECHAZADA, username, to_iso(now), to_iso(now), registro.id),
+            )
+            self._audit.record(
+                "recovery.rejected",
+                {"solicitud": registro.id, "username": username, "decidida_por": username},
+                connection=connection,
+                company_id=registro.company_id,
+            )
 
     # --- lecturas ---------------------------------------------------------------------------------
 

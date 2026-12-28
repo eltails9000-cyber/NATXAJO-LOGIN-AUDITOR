@@ -145,15 +145,15 @@ def test_la_reversion_se_niega_con_solicitudes_y_con_descarte_se_revierte(base: 
         rollback_migrations(base, 20)
     assert TABLA in _objetos(base, "table")
 
-    assert rollback_migrations(base, 20, discard_data=True) == [21]
+    assert rollback_migrations(base, 20, discard_data=True) == [22, 21]
     assert TABLA not in _objetos(base, "table")
 
-    assert apply_migrations(base) == [21]
+    assert apply_migrations(base) == [21, 22]
     assert base.fetchall(f"SELECT COUNT(*) FROM {TABLA}") == [(0,)]
     assert base.fetchall("PRAGMA integrity_check") == [("ok",)]
 
 
 def test_la_reversion_sin_solicitudes_no_pide_descartar_nada(base: Database) -> None:
-    assert rollback_migrations(base, 20) == [21]
+    assert rollback_migrations(base, 20) == [22, 21]
     assert TABLA not in _objetos(base, "table")
-    assert apply_migrations(base) == [21]
+    assert apply_migrations(base) == [21, 22]

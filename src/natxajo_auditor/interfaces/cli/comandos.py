@@ -13,6 +13,7 @@ import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Final, TextIO, cast
 
 from natxajo_auditor.core.contracts import (
@@ -22,6 +23,7 @@ from natxajo_auditor.core.contracts import (
 )
 from natxajo_auditor.core.exceptions import ValidationError
 from natxajo_auditor.core.textos import lista_legible, texto_estado_autorizacion
+from natxajo_auditor.interfaces.archivo_clave import ArchivoReservado, leer_clave
 from natxajo_auditor.interfaces.cli import salida
 from natxajo_auditor.kernel.kernel import Kernel
 
@@ -47,7 +49,7 @@ class Contexto:
     # Solo en el cambio de contraseña propia. No se muestran en representaciones ni en registros.
     contrasena_actual: str = field(default="", repr=False)
     contrasena_nueva: str = field(default="", repr=False)
-    # Solo en las operaciones de recuperación, que no tienen sesión: lectura oculta y entrada estándar.
+    # Solo en las operaciones de recuperación: lectura oculta y entrada estándar.
     leer_secreto: Callable[[str], str] | None = field(default=None, repr=False)
     entrada: TextIO | None = field(default=None, repr=False)
     desde_entrada: bool = False
@@ -582,6 +584,9 @@ MENSAJE_SOLICITUD_RECUPERACION: Final = (
     "facilitará un código de un solo uso por un canal seguro."
 )
 MENSAJE_CONTRASENA_RECUPERADA: Final = "Contraseña cambiada. Inicie sesión con la nueva contraseña."
+AVISO_CLAVE_GASTADA: Final = (
+    "La clave de recuperación ya no sirve: al entrar, genere otra y guárdela fuera del equipo."
+)
 PREGUNTA_CODIGO_RECUPERACION: Final = "Código de recuperación: "
 PREGUNTA_NUEVA_RECUPERACION: Final = "Contraseña nueva: "
 PREGUNTA_REPETIDA_RECUPERACION: Final = "Repita la contraseña nueva: "
@@ -671,18 +676,146 @@ def _usuario_de_recuperacion(args: argparse.Namespace) -> str:
     return usuario
 
 
-def _secretos_de_recuperacion(ctx: Contexto) -> tuple[str, str, str]:
+def _secretos_de_recuperacion(
+    ctx: Contexto,
+    *,
+    pregunta: str = PREGUNTA_CODIGO_RECUPERACION,
+    ya_leido: str | None = None,
+) -> tuple[str, str, str]:
+    """Código o clave, contraseña nueva y su repetición. Con `ya_leido`, el primero no se vuelve a pedir."""
     if ctx.leer_secreto is None or ctx.entrada is None:
         raise ValidationError("la operación no tiene entrada disponible")
     if ctx.desde_entrada:
-        codigo = ctx.entrada.readline().strip()
+        codigo = ya_leido or ctx.entrada.readline().strip()
         nueva = ctx.entrada.readline().rstrip("\r\n")
         repetida = ctx.entrada.readline().rstrip("\r\n")
         recibido = codigo + nueva
         if EN_WINDOWS and (not recibido.isascii() or "?" in recibido):
             raise ValidationError(SECRETO_ALTERADO)
     else:
-        codigo = ctx.leer_secreto(PREGUNTA_CODIGO_RECUPERACION).strip()
+        codigo = ya_leido or ctx.leer_secreto(pregunta).strip()
         nueva = ctx.leer_secreto(PREGUNTA_NUEVA_RECUPERACION).rstrip("\r\n")
         repetida = ctx.leer_secreto(PREGUNTA_REPETIDA_RECUPERACION).rstrip("\r\n")
     return codigo, nueva, repetida
+
+
+# ----- Clave de recuperación de un administrador -------------------------------------------------
+
+PREGUNTA_CLAVE_RECUPERACION: Final = "Clave de recuperación: "
+CONSEJO_CLAVE: Final = (
+    "Se muestra una sola vez. Guárdela fuera de este equipo: quien la tenga y pueda usar el equipo puede tomar "
+    "la cuenta. La clave anterior, si existía, ya no sirve."
+)
+
+
+def clave_generar(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    """Genera la clave de la propia cuenta. Con --archivo se guarda en él y no aparece en la salida."""
+    seguridad = ctx.kernel.security
+    reservado = (
+        ArchivoReservado(Path(args.archivo), ctx.kernel.context.project_root)
+        if args.archivo
+        else None
+    )
+    try:
+        emitida = seguridad.generate_recovery_key(
+            ctx.token, dias=args.vigencia, confirmed=bool(args.confirmar)
+        )
+    except BaseException:
+        if reservado is not None:
+            reservado.descartar()
+        raise
+    caduca = emitida.vence_en.date().isoformat()
+    datos: dict[str, Any] = {
+        "usuario": emitida.username,
+        "identificador": emitida.id,
+        "caduca": caduca,
+    }
+    if reservado is not None:
+        try:
+            reservado.escribir(emitida.clave, emitida.username, emitida.id, caduca)
+        except OSError:
+            # La clave ya existe y la anterior ya no sirve: perderla ahora dejaría la cuenta sin ninguna.
+            datos |= {"clave": emitida.clave, "archivo": None}
+            return Salida(
+                datos,
+                f"No se pudo escribir el archivo. Clave de recuperación de {emitida.username}: "
+                f"{emitida.clave}\nCaduca el {caduca}. {CONSEJO_CLAVE}",
+                CODIGO_TECNICO,
+            )
+        datos["archivo"] = str(reservado.ruta)
+        return Salida(
+            datos,
+            f"Clave de recuperación guardada en {reservado.ruta}\nCaduca el {caduca}. Llévela fuera de este "
+            "equipo y borre el archivo. La clave anterior, si existía, ya no sirve.",
+        )
+    datos["clave"] = emitida.clave
+    return Salida(
+        datos,
+        f"Clave de recuperación de {emitida.username}: {emitida.clave}\nCaduca el {caduca}. {CONSEJO_CLAVE}",
+    )
+
+
+def clave_estado(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    seguridad = ctx.kernel.security
+    estado = seguridad.recovery_key_status(ctx.token)
+    aviso = seguridad.recovery_key_notice(ctx.token)
+    datos: dict[str, Any] = {
+        "activa": estado is not None and estado.vigente,
+        "identificador": None if estado is None else estado.id,
+        "creada": None if estado is None else estado.creada.isoformat(),
+        "caduca": None if estado is None else estado.vence_en.isoformat(),
+        "aviso": aviso,
+    }
+    if estado is None:
+        texto = "No hay ninguna clave de recuperación activa."
+    else:
+        texto = (
+            f"Clave {estado.id}: creada el {estado.creada.date().isoformat()}, "
+            f"{'caduca' if estado.vigente else 'caducó'} el {estado.vence_en.date().isoformat()}."
+        )
+    return Salida(datos, texto if aviso is None else f"{texto}\n{aviso}")
+
+
+def clave_comprobar(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    """Ensayo: dice si la clave serviría, sin gastarla."""
+    clave = _leer_clave(ctx, args)
+    valida = ctx.kernel.security.check_recovery_key(
+        ctx.token, clave, confirmed=bool(args.confirmar)
+    )
+    texto = (
+        "La clave es válida. No se ha gastado."
+        if valida
+        else "Esta clave no sirve: no es la activa de su cuenta, ha caducado o está bloqueada."
+    )
+    return Salida({"valida": valida}, texto, CODIGO_OK if valida else CODIGO_FALLOS)
+
+
+def clave_revocar(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    ctx.kernel.security.revoke_recovery_key(ctx.token, confirmed=bool(args.confirmar))
+    return Salida({"revocada": True}, "Clave de recuperación anulada. Ya no sirve.")
+
+
+def clave_usar(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    """Pone una contraseña nueva con la clave, sin sesión."""
+    usuario = _usuario_de_recuperacion(args)
+    clave = leer_clave(Path(args.archivo)) if args.archivo else None
+    clave, nueva, repetida = _secretos_de_recuperacion(
+        ctx, pregunta=PREGUNTA_CLAVE_RECUPERACION, ya_leido=clave
+    )
+    if nueva != repetida:
+        raise ValidationError("las contraseñas nuevas no coinciden")
+    ctx.kernel.security.recover_with_key(usuario, clave, nueva)
+    return Salida(
+        {"usuario": usuario, "cambiada": True},
+        f"{MENSAJE_CONTRASENA_RECUPERADA} {AVISO_CLAVE_GASTADA}",
+    )
+
+
+def _leer_clave(ctx: Contexto, args: argparse.Namespace) -> str:
+    if args.archivo:
+        return leer_clave(Path(args.archivo))
+    if ctx.leer_secreto is None or ctx.entrada is None:
+        raise ValidationError("la operación no tiene entrada disponible")
+    if ctx.desde_entrada:
+        return ctx.entrada.readline().strip()
+    return ctx.leer_secreto(PREGUNTA_CLAVE_RECUPERACION).strip()

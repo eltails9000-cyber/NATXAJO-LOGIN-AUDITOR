@@ -11,6 +11,7 @@ cambiar roles desde fuera del proceso, usar `change_roles`, que sí pasa por el 
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Callable, Iterable
 from typing import TypeVar
 
@@ -26,6 +27,12 @@ from natxajo_auditor.core.exceptions import AuthorizationError, ValidationError
 from natxajo_auditor.core.utilities import Clock
 from natxajo_auditor.security.accounts import DISABLED, Account, AccountStore
 from natxajo_auditor.security.authorization import Authorizer
+from natxajo_auditor.security.clave_recuperacion import (
+    CONTRASENA_CAMBIADA_POR_OTRO,
+    IssuedKey,
+    KeyStatus,
+    RecoveryKeyStore,
+)
 from natxajo_auditor.security.companies import CompanyStore
 from natxajo_auditor.security.grants import GrantRecord, GrantStore
 from natxajo_auditor.security.guard import OperationGuard
@@ -62,7 +69,23 @@ class SecurityService:
         self.guard = OperationGuard(self.sessions, self.authorizer, audit, self.accounts, database)
         self.installer = Installer(database, audit, clock, password_iterations, self.accounts)
         self.recovery = RecoveryStore(
-            database, audit, clock, password_iterations, self.accounts, self.sessions
+            database,
+            audit,
+            clock,
+            password_iterations,
+            self.accounts,
+            self.sessions,
+            al_completar=lambda conexion, cuenta: self._anular_clave(conexion, cuenta, None),
+        )
+        self.recovery_keys = RecoveryKeyStore(
+            database,
+            audit,
+            clock,
+            password_iterations,
+            self.accounts,
+            self.sessions,
+            puede_recuperarse=self._administra_cuentas,
+            cerrar_solicitudes=self.recovery.cerrar_abiertas_en,
         )
         self.roles.ensure_builtins()
 
@@ -130,6 +153,8 @@ class SecurityService:
                     username, new_password, actor=actor, connection=conexion
                 )
                 self.sessions.close_all(username, connection=conexion)
+                if username != actor:
+                    self._anular_clave(conexion, username, actor)
 
         self.guard.run(
             token,
@@ -334,6 +359,70 @@ class SecurityService:
         except AuthorizationError:
             raise AuthorizationError(RECOVERY_NOT_AVAILABLE) from None
         return registro.company_id
+
+    # --- clave de recuperación de un administrador ----------------------------------------------------
+
+    def generate_recovery_key(self, token: str, *, dias: int, confirmed: bool) -> IssuedKey:
+        """Genera la clave de recuperación de la propia cuenta y anula la anterior. No recibe ninguna cuenta: nadie
+        genera la de otra persona. Es crítica y de plataforma: confirmación y reautenticación reciente."""
+        return self._con_clave_propia(
+            token, lambda cuenta: self.recovery_keys.generar(cuenta, dias), confirmed=confirmed
+        )
+
+    def check_recovery_key(self, token: str, clave: str, *, confirmed: bool) -> bool:
+        """Dice si la clave de la propia cuenta serviría ahora, sin gastarla."""
+        return self._con_clave_propia(
+            token, lambda cuenta: self.recovery_keys.comprobar(cuenta, clave), confirmed=confirmed
+        )
+
+    def revoke_recovery_key(self, token: str, *, confirmed: bool) -> None:
+        """Anula la clave de la propia cuenta."""
+        self._con_clave_propia(token, self.recovery_keys.revocar, confirmed=confirmed)
+
+    def recovery_key_status(self, token: str) -> KeyStatus | None:
+        """Clave activa de la propia cuenta, sin ningún secreto."""
+        return self.recovery_keys.estado(self.guard.username_for(token))
+
+    def recovery_key_notice(self, token: str) -> str | None:
+        """Aviso para quien administra cuentas en la plataforma y no tiene una clave que le sirva, o la tiene a
+        punto de caducar. None si no hay nada que avisar."""
+        actor = self.guard.actor_for(token)
+        if not actor.is_platform or not self._administra_cuentas(actor.username):
+            return None
+        estado = self.recovery_keys.estado(actor.username)
+        if estado is None or not estado.vigente:
+            falta = "no tiene clave de recuperación" if estado is None else "su clave ha caducado"
+            consecuencia = (
+                "Es el único administrador: si olvida la contraseña, nadie podrá recuperar la cuenta."
+                if self.accounts.is_only_platform_administrator(actor.username)
+                else "Si olvida la contraseña, dependerá de otro administrador."
+            )
+            return f"{falta[0].upper()}{falta[1:]}. {consecuencia}"
+        if estado.vence_pronto:
+            return f"Su clave de recuperación caduca el {estado.vence_en.date().isoformat()}."
+        return None
+
+    def recover_with_key(self, username: str, clave: str, nueva: str) -> None:
+        """Cambia la contraseña de un administrador con su clave de recuperación, sin sesión. Solo la ofrecen la
+        terminal y la CLI, en el equipo donde está instalada la plataforma: la interfaz web no tiene esta ruta."""
+        self.recovery_keys.usar(username, clave, nueva)
+
+    def _con_clave_propia(self, token: str, operacion: Callable[[str], T], *, confirmed: bool) -> T:
+        return self.guard.run(
+            token,
+            ACCOUNT_ADMIN_PERMISSION,
+            lambda: operacion(self.guard.username_for(token)),
+            confirmed=confirmed,
+            company_id=None,
+        )
+
+    def _administra_cuentas(self, username: str) -> bool:
+        return self.authorizer.is_allowed(username, ACCOUNT_ADMIN_PERMISSION)
+
+    def _anular_clave(self, conexion: sqlite3.Connection, username: str, actor: str | None) -> None:
+        """Otra cuenta ha cambiado la contraseña: puede ser la respuesta a un robo, y la clave que hubiera pudo
+        generarla el intruso."""
+        self.recovery_keys.revocar_en(conexion, username, CONTRASENA_CAMBIADA_POR_OTRO, actor=actor)
 
     def _empresa_de_solicitud(self, token: str, permission: str, grant_id: int) -> str:
         """Empresa de la solicitud si la cuenta puede verla.
