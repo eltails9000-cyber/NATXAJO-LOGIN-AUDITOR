@@ -68,6 +68,9 @@
 
 ### Fixed
 
+- CI `windows.yml`: GitHub rechazaba el workflow sin crear jobs, porque `shell: ${{ matrix.shell }}` no se admite
+  en los pasos. La consola de la matriz se define ahora en `defaults.run.shell` de cada job.
+
 - Las decisiones sobre permisos temporales (solicitar, aprobar, rechazar y revocar) guardaban la
   cuenta solo en el JSON de la auditoría. La columna `actor` quedaba vacía. Ahora se registra en
   ambas.

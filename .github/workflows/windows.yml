@@ -21,6 +21,11 @@ jobs:
       fail-fast: false
       matrix:
         shell: [powershell, pwsh, cmd]
+    # GitHub no admite expresiones en `shell:` de un paso y rechaza el workflow entero, sin crear jobs.
+    # El contexto `matrix` solo está permitido en `defaults.run` del job.
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
 
     steps:
       - name: Obtener el código
@@ -36,7 +41,6 @@ jobs:
         run: python -m pip install -c requirements-dev.lock -e ".[dev]"
 
       - name: Suite completa (${{ matrix.shell }})
-        shell: ${{ matrix.shell }}
         run: python -m pytest -rs
 
       - name: Humo de natxajo.cmd (CMD)
@@ -68,6 +72,11 @@ jobs:
       fail-fast: false
       matrix:
         shell: [powershell, pwsh]
+    # GitHub no admite expresiones en `shell:` de un paso y rechaza el workflow entero, sin crear jobs.
+    # El contexto `matrix` solo está permitido en `defaults.run` del job.
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
 
     steps:
       - name: Obtener el código
@@ -79,24 +88,21 @@ jobs:
           python-version: "3.11"
 
       - name: Copiar el proyecto a una ruta con espacios
-        shell: ${{ matrix.shell }}
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'Ruta con espacios\NATXAJO'
-          New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dir) | Out-Null
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
           Copy-Item -Path (Join-Path $env:GITHUB_WORKSPACE '*') -Destination $dir -Recurse -Force
           Add-Content -Path $env:GITHUB_ENV -Value "NATXAJO_DIR=$dir"
           [Environment]::GetEnvironmentVariable('Path', 'User') | Set-Content -Path (Join-Path $env:RUNNER_TEMP 'path-antes.txt')
           Write-Host "Copia de trabajo: $dir"
 
       - name: Instalación limpia
-        shell: ${{ matrix.shell }}
         run: |
           Set-Location $env:NATXAJO_DIR
           .\install.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Datos de prueba que la reinstalación debe conservar
-        shell: ${{ matrix.shell }}
         run: |
           Set-Location $env:NATXAJO_DIR
           foreach ($carpeta in 'config', 'storage', 'reports') {
@@ -104,7 +110,6 @@ jobs:
           }
 
       - name: Segunda instalación (idempotente)
-        shell: ${{ matrix.shell }}
         run: |
           Set-Location $env:NATXAJO_DIR
           .\install.ps1
@@ -114,14 +119,12 @@ jobs:
           }
 
       - name: Diagnóstico desde otra carpeta
-        shell: ${{ matrix.shell }}
         run: |
           Set-Location $env:SystemRoot
           & "$env:NATXAJO_DIR\diagnostico.ps1"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Línea de comandos desde otra carpeta
-        shell: ${{ matrix.shell }}
         run: |
           Set-Location $env:SystemRoot
           & "$env:NATXAJO_DIR\cli.ps1" --help
@@ -130,7 +133,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Desinstalar sin perder datos
-        shell: ${{ matrix.shell }}
         run: |
           Set-Location $env:SystemRoot
           & "$env:NATXAJO_DIR\uninstall.ps1" -Confirmar
@@ -141,14 +143,12 @@ jobs:
           }
 
       - name: El PATH del usuario no ha cambiado
-        shell: ${{ matrix.shell }}
         run: |
           $antes = (Get-Content (Join-Path $env:RUNNER_TEMP 'path-antes.txt') -Raw).TrimEnd()
           $despues = ([Environment]::GetEnvironmentVariable('Path', 'User')).TrimEnd()
           if ($antes -ne $despues) { Write-Error 'el PATH del usuario ha cambiado'; exit 1 }
 
       - name: Reinstalar después de desinstalar
-        shell: ${{ matrix.shell }}
         run: |
           Set-Location $env:NATXAJO_DIR
           .\install.ps1
