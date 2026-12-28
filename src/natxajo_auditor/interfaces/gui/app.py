@@ -100,6 +100,7 @@ from natxajo_auditor.interfaces.gui.preferences import (
     REFRESH_SECONDS,
     START_PAGES,
     THEMES,
+    Preferences,
 )
 from natxajo_auditor.interfaces.gui.preferences import (
     from_mapping as preferences_from_mapping,
@@ -389,6 +390,8 @@ class GuiApp:
             return rechazo
         if route.auth and web.token is None:
             return error_response(401, "no_autenticado", "Inicie sesión para continuar")
+        # Lista blanca de campos de la ruta: un campo no previsto se rechaza, no se ignora en silencio.
+        reject_unknown(ctx.params, CAMPOS_POR_RUTA.get((request.method, path), frozenset()))
         try:
             # Un refresco automático valida la sesión sin renovar su actividad, y lo mismo los
             # sondeos de pruebas (decisión aprobada). La decisión la toma el servidor.
@@ -1042,6 +1045,75 @@ def _lista_textos(params: dict[str, object], key: str, *, maximo: int, longitud:
 
 
 _CAMPOS_FORMULARIO_GUARDAR = frozenset({"formulario", "modo", "confirmado"})
+
+# Campos que admite cada ruta, en la consulta o en el cuerpo. Un campo que no figure aquí se rechaza con
+# 422 antes de llegar al manejador, así que un error de escritura (`cuenta` en lugar de `cuentas`) no se
+# ignora. Una ruta que no lee campos figura con un conjunto vacío. tests/test_gui_campos_por_ruta.py exige
+# que cada ruta de la tabla de rutas figure aquí, y que no haya entradas huérfanas.
+CAMPOS_POR_RUTA: Final[dict[tuple[str, str], frozenset[str]]] = {
+    # Lecturas
+    ("GET", "/api/sesion"): frozenset(),
+    ("GET", "/api/panel"): frozenset(),
+    ("GET", "/api/auditoria/eventos"): frozenset(
+        {"categoria", "gravedad", "tipo", "empresa", "limite"}
+    ),
+    ("GET", "/api/auditoria/evaluaciones"): frozenset({"empresa"}),
+    ("GET", "/api/auditoria/evaluacion"): frozenset({"empresa", "id"}),
+    ("GET", "/api/usuarios"): frozenset({"empresa"}),
+    ("GET", "/api/usuarios/detalle"): frozenset({"usuario"}),
+    ("GET", "/api/sesiones"): frozenset({"empresa"}),
+    ("GET", "/api/plugins"): frozenset(),
+    ("GET", "/api/modulos"): frozenset(),
+    ("GET", "/api/informes"): frozenset({"empresa"}),
+    ("GET", "/api/eventos/catalogo"): frozenset({"empresa"}),
+    ("GET", "/api/seguridad"): frozenset({"empresa"}),
+    ("GET", "/api/mantenimiento"): frozenset(),
+    ("GET", "/api/mantenimiento/limpieza"): frozenset({"horas"}),
+    ("GET", "/api/mantenimiento/diagnostico"): frozenset(),
+    ("GET", "/api/empresas"): frozenset(),
+    ("GET", "/api/configuracion"): frozenset(),
+    ("GET", "/api/pruebas"): frozenset(),
+    ("GET", "/api/pruebas/autorizacion"): frozenset({"origen"}),
+    ("GET", "/api/pruebas/ejecucion"): frozenset({"run"}),
+    ("GET", "/api/pruebas/validacion"): frozenset({"formulario"}),
+    ("GET", "/api/pruebas/formulario"): frozenset({"id"}),
+    ("GET", "/api/pruebas/trabajo"): frozenset({"id", "completo"}),
+    ("GET", "/api/pruebas/trabajos/activos"): frozenset(),
+    # Sesión y preferencias
+    ("POST", "/api/sesion/entrar"): frozenset({"usuario", "contrasena"}),
+    ("POST", "/api/sesion/salir"): frozenset(),
+    ("POST", "/api/sesion/reautenticar"): frozenset({"contrasena"}),
+    ("POST", "/api/sesion/contrasena"): CAMPOS_CONTRASENA_PROPIA,
+    ("POST", "/api/preferencias"): frozenset(Preferences.__dataclass_fields__),
+    # Acciones sobre plugins, módulos, informes y mantenimiento
+    ("POST", "/api/acciones/plugins/cuarentena"): frozenset({"plugin_id", "motivo"}),
+    ("POST", "/api/acciones/plugins/liberar"): frozenset({"plugin_id", "confirmado"}),
+    ("POST", "/api/acciones/plugins/actualizar"): frozenset({"carpeta", "confirmado"}),
+    ("POST", "/api/acciones/plugins/revertir"): frozenset({"plugin_id", "confirmado"}),
+    ("POST", "/api/acciones/modulos/habilitar"): frozenset({"modulo_id", "confirmado"}),
+    ("POST", "/api/acciones/modulos/deshabilitar"): frozenset({"modulo_id", "confirmado"}),
+    ("POST", "/api/acciones/informes/exportar"): frozenset({"empresa", "evaluacion", "formato"}),
+    ("POST", "/api/acciones/informes/verificar"): frozenset({"empresa"}),
+    ("POST", "/api/acciones/mantenimiento/limpiar"): frozenset({"horas", "confirmado"}),
+    # Pruebas: trabajos, objetivos, autorizaciones, ejecuciones y formularios
+    ("POST", "/api/pruebas/trabajo/cancelar"): frozenset({"id"}),
+    ("POST", "/api/pruebas/trabajo/decidir"): frozenset({"trabajo", "accion"}),
+    ("POST", "/api/acciones/pruebas/interactiva/iniciar"): _CAMPOS_INTERACTIVA,
+    ("POST", "/api/acciones/pruebas/objetivo"): _CAMPOS_OBJETIVO,
+    ("POST", "/api/acciones/pruebas/objetivo/declarar"): _CAMPOS_DECLARACION,
+    ("POST", "/api/acciones/pruebas/objetivo/revocar"): _CAMPOS_REVOCACION,
+    ("POST", "/api/acciones/pruebas/objetivo/verificacion/iniciar"): _CAMPOS_VERIFICACION_INICIO,
+    ("POST", "/api/acciones/pruebas/objetivo/verificacion/completar"): (
+        _CAMPOS_VERIFICACION_COMPLETAR
+    ),
+    ("POST", "/api/acciones/pruebas/ejecutar"): _CAMPOS_EJECUCION,
+    ("POST", "/api/acciones/pruebas/exportar"): frozenset({"run", "formato"}),
+    ("POST", "/api/acciones/pruebas/verificar"): frozenset(),
+    ("POST", "/api/acciones/pruebas/recuperar"): frozenset({"confirmado"}),
+    ("POST", "/api/acciones/pruebas/formulario/previsualizar"): frozenset({"formulario"}),
+    ("POST", "/api/acciones/pruebas/formulario/guardar"): _CAMPOS_FORMULARIO_GUARDAR,
+    ("POST", "/api/acciones/pruebas/formulario/descubrir"): _CAMPOS_DESCUBRIMIENTO,
+}
 
 
 def _declaracion_de(params: dict[str, object]) -> DeclaracionAutorizacion | None:

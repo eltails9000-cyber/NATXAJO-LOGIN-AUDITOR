@@ -79,7 +79,8 @@ def test_an_empty_v5_database_starts_with_a_pending_installation(tmp_path: Path)
 def test_rolling_back_to_v5_keeps_accounts_and_events(tmp_path: Path) -> None:
     database = _v5_database(tmp_path / "ida.db")
     apply_migrations(database)
-    assert rollback_migrations(database, 5) == [
+    # La reversión quita las columnas de trazabilidad de la migración 8: exige confirmación explícita.
+    assert rollback_migrations(database, 5, discard_data=True) == [
         20,
         19,
         18,
@@ -118,7 +119,23 @@ def test_rolling_back_to_v5_keeps_accounts_and_events(tmp_path: Path) -> None:
 def test_reapplying_the_installation_migration_recomputes_its_state(tmp_path: Path) -> None:
     database = _v5_database(tmp_path / "recalculo.db")
     apply_migrations(database)
-    assert rollback_migrations(database, 6) == [20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7]
+    # Hay eventos de auditoría: la reversión a la 6 exige discard_data=True (ver test_reversion_protegida).
+    assert rollback_migrations(database, 6, discard_data=True) == [
+        20,
+        19,
+        18,
+        17,
+        16,
+        15,
+        14,
+        13,
+        12,
+        11,
+        10,
+        9,
+        8,
+        7,
+    ]
     assert apply_migrations(database) == [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     # Con cuentas existentes, la instalación vuelve a quedar completada y no se reabre.
     assert database.fetchall("SELECT state FROM installation WHERE id = 1") == [("completed",)]
@@ -128,7 +145,7 @@ def test_reapplying_the_installation_migration_recomputes_its_state(tmp_path: Pa
 def test_reapplying_after_a_rollback_restores_the_schema(tmp_path: Path) -> None:
     database = _v5_database(tmp_path / "ida_y_vuelta.db")
     apply_migrations(database)
-    rollback_migrations(database, 5)
+    rollback_migrations(database, 5, discard_data=True)
     assert apply_migrations(database) == [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     assert database.fetchall("SELECT username, company_id FROM accounts") == [
         ("admin_viejo", "plataforma")

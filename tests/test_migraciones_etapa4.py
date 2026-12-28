@@ -170,8 +170,9 @@ def test_the_rollback_checks_the_sqlite_version_before_changing_anything(
     database = _v9_with_data(tmp_path / "version.db")
     apply_migrations(database)
     monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 34, 0))
+    # discard_data=True: la base tiene filas protegidas, y se quiere llegar a la comprobación de versión.
     with pytest.raises(StorageError, match="DROP COLUMN"):
-        rollback_migrations(database, 5)
+        rollback_migrations(database, 5, discard_data=True)
     monkeypatch.undo()
     assert _applied(database) == list(range(1, 21))
     assert NEW_TABLES <= _names(database, "table")

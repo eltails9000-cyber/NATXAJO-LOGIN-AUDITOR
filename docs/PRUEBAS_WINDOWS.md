@@ -421,8 +421,14 @@ ni en PowerShell 7.
 Los tres puntos siguientes vienen de la auditoría de Windows. Cada uno indica si el problema está
 **confirmado en el código**, si es una **hipótesis** o si ya está **corregido**.
 
-- **M2. Desinstalación y puntos de unión (hipótesis).**
-  - Confirmado en el código: `uninstall.ps1` borra la carpeta del proyecto con
+- **M2. Desinstalación y puntos de unión (corregido en código; no ejecutado en Windows).**
+  - Corrección (Fase 12): `scripts\nt-comun.ps1` añade `Test-ArbolSinPuntosDeReparacion`. Recorre el
+    árbol sin `-Recurse` y devuelve falso si encuentra una unión o un enlace simbólico, o si no puede
+    leer algo. `uninstall.ps1` lo comprueba antes de pedir confirmación, en la rama `-EliminarTodo` y en
+    la del entorno `.venv`, y no borra nada si falla. El borrado del entorno también informa de los
+    errores y solo declara la desinstalación si la carpeta ya no existe. Pruebas de texto:
+    `tests/test_desinstalacion_puntos_reparacion.py`. **NOT TESTED** en Windows.
+  - Confirmado en el código (antes de la corrección): `uninstall.ps1` borra la carpeta del proyecto con
     `Remove-Item -LiteralPath $Raiz -Recurse -Force` (opción `-EliminarTodo`, línea 67). El entorno
     se borra con `Remove-Item -LiteralPath $ruta -Recurse -Force` (línea 95), donde `$ruta` es
     `<raíz>\.venv`. Ningún script PowerShell del repositorio comprueba puntos de reparación

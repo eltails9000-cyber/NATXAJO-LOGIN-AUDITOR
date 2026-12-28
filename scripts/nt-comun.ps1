@@ -138,6 +138,31 @@ function Get-RutaVenv([string]$Raiz) {
     return (Join-Path $Raiz '.venv')
 }
 
+function Test-ArbolSinPuntosDeReparacion([string]$Ruta) {
+    # $true solo si la carpeta y todo lo que contiene se recorren sin encontrar puntos de reparacion
+    # (uniones y enlaces simbolicos). Cualquier error de lectura devuelve $false: quien llama no debe
+    # borrar. Windows PowerShell 5.1 sigue las uniones al borrar con -Recurse y puede borrar lo que
+    # hay en su destino, por eso se comprueba antes. No usa Get-ChildItem -Recurse, que tambien
+    # entra en las uniones.
+    try {
+        $raiz = Get-Item -LiteralPath $Ruta -Force -ErrorAction Stop
+        if (($raiz.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+        $pendientes = New-Object System.Collections.Stack
+        $pendientes.Push($raiz.FullName)
+        while ($pendientes.Count -gt 0) {
+            $carpeta = [string]$pendientes.Pop()
+            foreach ($entrada in @(Get-ChildItem -LiteralPath $carpeta -Force -ErrorAction Stop)) {
+                if (($entrada.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+                if ($entrada.PSIsContainer) { $pendientes.Push($entrada.FullName) }
+            }
+        }
+        return $true
+    }
+    catch {
+        return $false
+    }
+}
+
 function Get-EstadoVenv([string]$Raiz) {
     # 'ausente': no hay carpeta. 'valido': su Python funciona. 'roto': la carpeta existe y su Python no funciona.
     $carpeta = Get-RutaVenv $Raiz

@@ -102,6 +102,14 @@ Lo que el sistema hace cuando algo se interrumpe, y dónde está probado:
 | Exportación que falla al registrarse | Se borra el archivo, no queda fila y se registra `report.failed` | `test_a_failed_export_leaves_no_file_and_no_row_and_is_recorded` |
 | Temporal dejado por un corte | `temporales` lo reporta como `aviso`; la limpieza lo borra tras confirmación | `test_a_leftover_temporary_file_is_reported_as_a_warning` |
 | Reversión de migraciones con SQLite antiguo | Se comprueba la versión antes de cambiar nada | `test_the_rollback_checks_the_sqlite_version_before_changing_anything` |
+| Reversión que borraría datos | Se niega sin cambiar nada si hay filas en una tabla protegida (cola de eventos, auditoría, empresas creadas, evaluaciones, informes, etc.). Solo se revierte con `discard_data=True` | `test_rolling_back_to_7_refuses_while_the_outbox_holds_pending_events`, `test_every_table_dropped_by_a_reversion_is_protected_or_derived` |
+
+Revertir la migración 8 (y, por tanto, cualquier versión anterior a ella) exige confirmación siempre que
+la auditoría tenga eventos, porque quita las columnas de trazabilidad (`event_id`, `category`,
+`company_id`, `actor`). La empresa `plataforma` no cuenta como dato del administrador: revertir la 6 solo
+exige confirmación si hay empresas creadas después. `PROTECTED_BY_MIGRATION` y `DERIVED_TABLES` en
+`storage/migrations.py` deciden qué tablas se protegen. Cualquier `DROP TABLE` nuevo de una reversión
+debe figurar en una de las dos listas, y la prueba lo exige.
 
 No existe una herramienta general de reparación automática. Una base dañada se diagnostica con la
 opción 26. La restauración de la base desde una copia está en la opción 35 de la terminal; no existe
