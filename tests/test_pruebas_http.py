@@ -349,7 +349,12 @@ def test_tiempo_maximo_por_peticion_produce_ERROR(arrancar: Callable[..., Kernel
     assert all("tiempo máximo" in r["motivo"] for r in ejecucion["resultados"])
 
 
-def test_servidor_inalcanzable_produce_ERROR_de_conexion(plataforma: Kernel) -> None:
+def test_servidor_inalcanzable_produce_ERROR_de_conexion(
+    arrancar: Callable[..., Kernel],
+) -> None:
+    # Windows reintenta unos 2 s antes de dar por rechazada una conexión: con el límite habitual de las pruebas
+    # (2 s) el motivo dependía de cuál venciera antes.
+    plataforma = arrancar(timeout_s=10)
     with LaboratorioHttp() as lab:
         origen = lab.origen
     token = _admin(plataforma)
@@ -411,12 +416,23 @@ def test_cancelacion_durante_la_ejecucion_conserva_lo_ya_evaluado(
     plataforma: Kernel,
 ) -> None:
     evento = threading.Event()
-    timer = threading.Timer(0.4, evento.set)
+    terminado = threading.Event()
     with LaboratorioHttp(Escenario(retardo_s=0.3)) as lab:
+
+        def cancelar() -> None:
+            # Cada caso pide /login y después lo envía: la tercera visita es del segundo caso, y el primero ya está
+            # evaluado. Un tiempo fijo fallaba en máquinas lentas.
+            while lab.rutas_visitadas.count("/login") < 3:
+                if terminado.wait(0.01):
+                    return
+            evento.set()
+
         token = _objetivo(plataforma, lab)
-        timer.start()
+        vigilante = threading.Thread(target=cancelar, daemon=True)
+        vigilante.start()
         ejecucion = _suite(plataforma, token, lab, "validation", cancelacion=evento)
-    timer.cancel()
+        terminado.set()
+        vigilante.join(5)
 
     estados = _estados(ejecucion)
     assert ejecucion["estado"] == "cancelada"

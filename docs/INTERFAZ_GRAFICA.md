@@ -114,6 +114,11 @@ pantalla de acceso lo indica y pide completarla en la terminal.
   otro, las peticiones simultáneas de visitantes nuevos no fallan, el límite de sesiones se respeta con
   inicios simultáneos, y la limpieza rechaza campos desconocidos. `tests/test_mensajes_sin_rutas.py`
   comprueba que los errores de manifiestos y paquetes no revelan la carpeta de instalación.
+- Lista blanca de campos: `CAMPOS_POR_RUTA` en `interfaces/gui/app.py` declara los campos que admite cada
+  ruta, en la consulta o en el cuerpo. El servidor rechaza con 422 `validacion` cualquier otro campo,
+  antes de llamar al manejador. Una ruta sin entrada no admite ninguno. `tests/test_gui_campos_por_ruta.py`
+  exige que la tabla cubra exactamente las rutas de la aplicación, prueba cada una con un campo ajeno y
+  comprueba los envíos reales de la interfaz.
 - `tests/test_gui_navegador.py` recorre las once páginas en Chromium y falla ante cualquier
   excepción, error de consola o carga que no termina. Necesita el extra `pruebas-gui` y Chromium:
   sin Playwright, el módulo se omite durante la recogida; sin Chromium, cada prueba se omite con su

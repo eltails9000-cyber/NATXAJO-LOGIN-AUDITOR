@@ -11,14 +11,24 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pytest
+
 from natxajo_auditor.core.exceptions import SessionLimitError
 from natxajo_auditor.core.utilities import utc_now
 from natxajo_auditor.security.sessions import MAX_CONCURRENT_SESSIONS, SessionStore
+from natxajo_auditor.storage import database as modulo_base
 from natxajo_auditor.storage.database import Database
 from natxajo_auditor.storage.migrations import apply_migrations
 from tests.apoyo_auditoria import registro_de_auditoria
 
 INTENTOS = 12
+
+
+@pytest.fixture(autouse=True)
+def _espera_amplia(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Aquí se comprueba el límite de sesiones, no la espera por el bloqueo de SQLite. En una máquina lenta, doce
+    escrituras en fila pueden pasar de los 5 segundos habituales."""
+    monkeypatch.setattr(modulo_base, "ESPERA_BLOQUEO_S", 60.0)
 
 
 def _base(path: Path, usuarios: tuple[str, ...]) -> None:

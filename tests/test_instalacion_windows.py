@@ -155,7 +155,7 @@ def test_uninstall_solo_borra_el_entorno_o_el_proyecto_completo_con_eliminartodo
     borrados = re.findall(r"Remove-Item[^\n]*", codigo)
     assert borrados == [
         "Remove-Item -LiteralPath $Raiz -Recurse -Force -ErrorVariable errores -ErrorAction SilentlyContinue",
-        "Remove-Item -LiteralPath $ruta -Recurse -Force",
+        "Remove-Item -LiteralPath $ruta -Recurse -Force -ErrorVariable errores -ErrorAction SilentlyContinue",
     ], borrados
 
 

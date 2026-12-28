@@ -45,6 +45,11 @@ if ($EliminarTodo) {
         Stop-Natxajo "$Raiz no parece la carpeta del proyecto (falta src\natxajo_auditor). No se borra nada."
     }
 
+    # Antes de pedir confirmacion: si hay uniones o enlaces dentro, no se borra nada.
+    if (-not (Test-ArbolSinPuntosDeReparacion $Raiz)) {
+        Stop-Natxajo "$Raiz contiene puntos de reparacion (uniones o enlaces simbolicos), o no se pudo comprobar. No se borra nada. Quite esos enlaces a mano desde el Explorador y vuelva a ejecutar este comando."
+    }
+
     Write-Host 'ATENCION: se borrara TODA la carpeta del proyecto, con sus datos:'
     Write-Host "  $Raiz"
     Write-Host '  codigo, config, storage (base natxajo.db, auditoria y copias), reports, versions, modules y .venv.'
@@ -81,6 +86,10 @@ if (-not (Test-Path -LiteralPath $ruta -PathType Container)) {
 if (-not (Test-Path -LiteralPath (Join-Path $ruta 'pyvenv.cfg') -PathType Leaf)) {
     Stop-Natxajo "$ruta no parece un entorno virtual (falta pyvenv.cfg). No se borra."
 }
+# Antes de pedir confirmacion: un entorno con uniones o enlaces dentro no se borra en automatico.
+if (-not (Test-ArbolSinPuntosDeReparacion $ruta)) {
+    Stop-Natxajo "$ruta contiene puntos de reparacion (uniones o enlaces simbolicos), o no se pudo comprobar. No se borra nada. Quite esos enlaces a mano desde el Explorador y vuelva a ejecutar .\uninstall.ps1."
+}
 
 if (-not $Confirmar) {
     Write-Host "Se borrara el entorno: $ruta"
@@ -92,7 +101,11 @@ if (-not $Confirmar) {
     }
 }
 
-Remove-Item -LiteralPath $ruta -Recurse -Force
+Remove-Item -LiteralPath $ruta -Recurse -Force -ErrorVariable errores -ErrorAction SilentlyContinue
+# Solo se declara desinstalado si la carpeta ya no existe y no hubo errores al borrarla.
+if ((Test-Path -LiteralPath $ruta) -or ($errores.Count -gt 0)) {
+    Stop-Natxajo "No se ha podido borrar todo el entorno $ruta. Cierre los programas que lo usen y vuelva a ejecutar .\uninstall.ps1. Lo que quede puede borrarlo a mano."
+}
 Write-Host 'Entorno desinstalado. Los datos se han conservado.'
 Write-Host 'Para volver a instalarlo: .\install.ps1'
 exit 0

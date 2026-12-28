@@ -352,12 +352,23 @@ def test_una_cancelacion_con_ctrl_c_conserva_lo_evaluado(cli_kernel: Kernel) -> 
     previo = signal.getsignal(signal.SIGINT)
     with LaboratorioHttp(Escenario(retardo_s=0.3)) as lab:
         _registrar(cli_kernel, lab.origen)
-        disparo = threading.Timer(0.5, lambda: signal.raise_signal(signal.SIGINT))
+        terminado = threading.Event()
+
+        def interrumpir() -> None:
+            # Con la segunda petición en curso, la ejecución existe y la primera ya se respondió. Un tiempo fijo
+            # fallaba en máquinas lentas: llegaba antes de que la ejecución empezara.
+            while lab.peticiones < 2:
+                if terminado.wait(0.01):
+                    return
+            signal.raise_signal(signal.SIGINT)
+
+        disparo = threading.Thread(target=interrumpir, daemon=True)
         disparo.start()
         try:
             resultado = _cli(cli_kernel, "forms", "test", "--suite", "validation", "--confirmar")
         finally:
-            disparo.cancel()
+            terminado.set()
+            disparo.join(5)
 
     assert resultado.codigo == 4
     assert signal.getsignal(signal.SIGINT) == previo

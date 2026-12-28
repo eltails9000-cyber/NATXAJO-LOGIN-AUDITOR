@@ -113,7 +113,8 @@ def test_an_empty_v5_database_starts_with_a_pending_installation(tmp_path: Path)
 def test_rolling_back_to_v5_keeps_accounts_and_events(tmp_path: Path) -> None:
     database = _v5_database(tmp_path / "ida.db")
     apply_migrations(database)
-    assert rollback_migrations(database, 5) == [
+    # La reversión quita las columnas de trazabilidad de la migración 8: exige confirmación explícita.
+    assert rollback_migrations(database, 5, discard_data=True) == [
         21,
         20,
         19,
@@ -153,7 +154,8 @@ def test_rolling_back_to_v5_keeps_accounts_and_events(tmp_path: Path) -> None:
 def test_reapplying_the_installation_migration_recomputes_its_state(tmp_path: Path) -> None:
     database = _v5_database(tmp_path / "recalculo.db")
     apply_migrations(database)
-    assert rollback_migrations(database, 6) == [
+    # Hay eventos de auditoría: la reversión a la 6 exige discard_data=True (ver test_reversion_protegida).
+    assert rollback_migrations(database, 6, discard_data=True) == [
         21,
         20,
         19,
@@ -179,7 +181,7 @@ def test_reapplying_the_installation_migration_recomputes_its_state(tmp_path: Pa
 def test_reapplying_after_a_rollback_restores_the_schema(tmp_path: Path) -> None:
     database = _v5_database(tmp_path / "ida_y_vuelta.db")
     apply_migrations(database)
-    rollback_migrations(database, 5)
+    rollback_migrations(database, 5, discard_data=True)
     assert apply_migrations(database) == [
         6,
         7,

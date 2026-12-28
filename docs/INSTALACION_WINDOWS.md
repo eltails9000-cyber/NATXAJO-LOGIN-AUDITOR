@@ -143,6 +143,11 @@ Para ver la dirección sin abrir el navegador:
 `targets` y `accounts`). Para ver las acciones de un grupo: `.\cli.ps1 forms --help`.
 La contraseña se pide sin mostrarla en pantalla.
 
+Desde el Símbolo del sistema (CMD) use `natxajo.cmd` con los mismos argumentos. CMD interpreta los
+caracteres `&`, `|`, `<`, `>` y `^` que aparezcan sin comillas en un argumento, antes de que llegue al
+programa. Entrecomille siempre esos argumentos, por ejemplo `natxajo.cmd forms list --usuario "a&b"`.
+Esto no se ha comprobado en Windows todavía (vea la sección 16).
+
 ## 10. Comprobar el estado de la instalación
 
 ```powershell
@@ -191,6 +196,10 @@ ni sobrescriba** `config`, `storage` ni `reports`. Después ejecute `.\install.p
 El script pide escribir `SI` antes de borrar nada. Borra solo la carpeta `.venv`. Conserva `config`,
 `storage`, `reports`, `versions`, `modules` y el código del proyecto. Para desinstalar sin preguntar:
 `.\uninstall.ps1 -Confirmar`.
+
+Si `.venv` o la carpeta del proyecto contienen una unión o un enlace simbólico, el script no borra nada
+y lo indica. Quite esos enlaces a mano desde el Explorador y vuelva a ejecutarlo. Si el borrado falla
+por un archivo en uso, el script lo dice y no declara la desinstalación completa.
 
 Para volver a usarla después: `.\install.ps1`.
 
@@ -244,3 +253,10 @@ No hay un archivo de registro de texto: la auditoría está en `storage\natxajo.
   todos los equipos. Vea el estado en `docs/PRUEBAS_WINDOWS.md`.
 - La primera instalación necesita Internet.
 - La GUI se abre en el navegador predeterminado de Windows: no está probado con todos los navegadores.
+- `natxajo.cmd` pasa sus argumentos tal cual a `launcher.ps1`. Los caracteres de CMD sin comillas
+  (`&`, `|`, `<`, `>`, `^`) no se escapan automáticamente. El entrecomillado de argumentos con comillas
+  dobles dentro de Windows PowerShell 5.1 tampoco se ha comprobado. Ninguno de los dos casos se ha
+  ejecutado en Windows.
+- `uninstall.ps1` no borra a través de uniones ni enlaces simbólicos. El flujo `windows` de GitHub lo ejecuta
+  con una unión real dentro de `.venv` (vea `docs/PRUEBAS_WINDOWS.md`, M2). `-EliminarTodo` usa la misma
+  comprobación, pero solo se ha revisado su texto.

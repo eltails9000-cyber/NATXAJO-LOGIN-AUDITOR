@@ -979,6 +979,10 @@ MIGRATIONS: tuple[Migration, ...] = (
 # Tablas cuyas filas se pierden al revertir una migración. Con filas dentro, la reversión se niega
 # salvo que se pida explícitamente con discard_data=True.
 PROTECTED_BY_MIGRATION: dict[int, tuple[str, ...]] = {
+    # Empresas creadas por el administrador, y la cola de eventos con evidencia de entrega y la
+    # trazabilidad de auditoría (event_id, categoría, empresa, actor) que la migración 8 añade.
+    6: ("companies",),
+    8: ("event_outbox", "event_deliveries", "audit_events"),
     10: ("audit_runs", "audit_findings", "report_exports"),
     17: ("http_public_exceptions",),
     18: ("http_authorizations", "http_authorization_revocations", "http_verifications"),
@@ -990,6 +994,20 @@ PROTECTED_BY_MIGRATION: dict[int, tuple[str, ...]] = {
     14: ("http_targets", "http_runs", "http_results", "http_exports"),
     15: ("http_runs",),
 }
+
+# Tablas que una migración reversible borra sin que haga falta confirmarlo: no guardan evidencia ni
+# trabajo pendiente, y al volver a aplicar la migración se reconstruyen. Cada DROP TABLE de una
+# reversión debe figurar aquí o en PROTECTED_BY_MIGRATION; tests/test_reversion_protegida lo comprueba.
+DERIVED_TABLES: dict[int, tuple[str, ...]] = {
+    # El estado de instalación se recalcula a partir de las cuentas al reaplicar la migración.
+    7: ("installation",),
+    # Los arrendamientos caducan solos: son control operativo, no evidencia.
+    16: ("http_run_leases",),
+}
+
+# Filas que cuentan como datos protegidos. La migración 6 siembra la empresa 'plataforma', que no
+# crea el administrador: revertir la 6 solo exige confirmación si hay empresas creadas después.
+PROTECTED_FILTER: dict[str, str] = {"companies": "id <> 'plataforma'"}
 
 _BOOKKEEPING = (
     "CREATE TABLE IF NOT EXISTS schema_migrations ("
@@ -1070,7 +1088,7 @@ def rollback_migrations(
     if not discard_data:
         for version in to_revert:
             for table in PROTECTED_BY_MIGRATION.get(version, ()):
-                count = int(database.fetchall(f"SELECT COUNT(*) FROM {table}")[0][0])
+                count = _filas_protegidas(database, table)
                 if count:
                     raise StorageError(
                         f"revertir la migración {version} borraría {count} fila(s) de {table}; "
@@ -1107,6 +1125,18 @@ MIN_SQLITE_DROP_COLUMN: tuple[int, int, int] = (3, 35, 0)
 
 def _needs_drop_column(migration: Migration) -> bool:
     return any("DROP COLUMN" in statement.upper() for statement in migration.down)
+
+
+def _filas_protegidas(database: Database, tabla: str) -> int:
+    # Una base que nunca llegó a crear la tabla no tiene nada que proteger.
+    existe = database.fetchall(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (tabla,)
+    )
+    if not existe:
+        return 0
+    filtro = PROTECTED_FILTER.get(tabla)
+    where = f" WHERE {filtro}" if filtro else ""
+    return int(database.fetchall(f"SELECT COUNT(*) FROM {tabla}{where}")[0][0])
 
 
 def _format_version(version: tuple[int, ...]) -> str:
