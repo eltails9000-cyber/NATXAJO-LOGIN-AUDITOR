@@ -16,7 +16,8 @@ jobs:
   pruebas-windows:
     name: Windows · ${{ matrix.shell }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    # En Windows la suite tarda bastante más que en Linux: con 30 minutos se cancelaba al 60-70 %.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -41,7 +42,7 @@ jobs:
         run: python -m pip install -c requirements-dev.lock -e ".[dev]"
 
       - name: Suite completa (${{ matrix.shell }})
-        run: python -m pytest -rs
+        run: python -m pytest -rs --durations=15
 
       - name: Humo de natxajo.cmd (CMD)
         if: matrix.shell == 'cmd'
