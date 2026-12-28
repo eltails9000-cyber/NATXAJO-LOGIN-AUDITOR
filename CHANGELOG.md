@@ -21,6 +21,8 @@
   salvo con `discard_data=True`.
 - GUI: cada ruta declara los campos que admite y rechaza con 422 cualquier otro.
 - `uninstall.ps1` no borra nada si encuentra uniones o enlaces simbólicos.
+- Pruebas HTTP: en Windows, el plazo total también corta a tiempo un handshake TLS sin respuesta, y el informe TLS
+  lo describe siempre como tiempo máximo agotado.
 - CLI de pruebas HTTP: una ejecución detenida por verificación humana sale con código `4` (antes `0`), y
   `requests inspect` hace lo mismo con esa ejecución guardada. Los casos no evaluados no cuentan como éxito.
 

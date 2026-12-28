@@ -349,7 +349,12 @@ def test_tiempo_maximo_por_peticion_produce_ERROR(arrancar: Callable[..., Kernel
     assert all("tiempo máximo" in r["motivo"] for r in ejecucion["resultados"])
 
 
-def test_servidor_inalcanzable_produce_ERROR_de_conexion(plataforma: Kernel) -> None:
+def test_servidor_inalcanzable_produce_ERROR_de_conexion(
+    arrancar: Callable[..., Kernel],
+) -> None:
+    # Windows reintenta unos 2 s antes de dar por rechazada una conexión: con el límite habitual de las pruebas
+    # (2 s) el motivo dependía de cuál venciera antes.
+    plataforma = arrancar(timeout_s=10)
     with LaboratorioHttp() as lab:
         origen = lab.origen
     token = _admin(plataforma)

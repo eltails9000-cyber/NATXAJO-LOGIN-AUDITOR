@@ -215,6 +215,10 @@ class _PlazoTotal:
     cualquier espera bloqueada termina con error. Un socket que se registra después de la expiración se
     corta en el acto. El cerrojo cubre registro, expiración y cierre: el temporizador nunca toca un socket
     que el dueño ya ha cerrado, porque el descriptor podría haberse reutilizado.
+
+    En Windows, cortar un socket no despierta una espera que ya está en curso en otro hilo. Por eso, al
+    registrarlo, su tiempo de espera se reduce a lo que queda del plazo: el handshake termina a tiempo aunque
+    el corte no tenga efecto.
     """
 
     def __init__(self, segundos: float, conexion: object | None = None) -> None:
@@ -223,10 +227,13 @@ class _PlazoTotal:
         self._sockets: list[socket.socket] = []
         self._cerrado = False
         self._cerrojo = threading.Lock()
+        self._segundos = segundos
+        self._limite: float | None = None
         self._temporizador = threading.Timer(segundos, self._expirar)
         self._temporizador.daemon = True
 
     def iniciar(self) -> None:
+        self._limite = time.monotonic() + self._segundos
         self._temporizador.start()
 
     def registrar(self, sock: socket.socket) -> None:
@@ -234,6 +241,9 @@ class _PlazoTotal:
             if self._cerrado:
                 return
             self._sockets.append(sock)
+            if self._limite is not None:
+                # Nunca 0: pondría el socket en modo no bloqueante.
+                sock.settimeout(max(self._limite - time.monotonic(), 0.001))
             if self.expirado.is_set():
                 _cortar(sock)
 
@@ -459,7 +469,10 @@ class ClienteHttp:
         except ssl.SSLError as exc:
             motivo = f"error TLS ({exc.reason or type(exc).__name__})"
             return InformeTls(None, None, None, _motivo_o_plazo(plazo, motivo))
-        except (OSError, TimeoutError) as exc:
+        except TimeoutError:
+            # El tiempo de espera del socket puede vencer un instante antes que el temporizador: es el mismo plazo.
+            return InformeTls(None, None, None, MOTIVO_PLAZO_AGOTADO, fuente)
+        except OSError as exc:
             motivo = f"error de conexión ({type(exc).__name__})"
             return InformeTls(None, None, None, _motivo_o_plazo(plazo, motivo))
         finally:

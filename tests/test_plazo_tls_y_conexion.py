@@ -19,6 +19,9 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, Self
 
+import pytest
+
+from natxajo_auditor.pruebas import cliente as modulo_cliente
 from natxajo_auditor.pruebas.cliente import MOTIVO_PLAZO_AGOTADO, ClienteHttp, Sesion, _PlazoTotal
 from natxajo_auditor.pruebas.objetivos import normalizar_origen
 
@@ -122,6 +125,28 @@ def test_el_informe_tls_termina_al_cumplirse_el_plazo_con_el_servidor_mudo() -> 
     assert transcurrido < 2.0
 
 
+@pytest.mark.parametrize("operacion", ["informe", "peticion"])
+def test_el_plazo_corta_el_handshake_aunque_cortar_el_socket_no_despierte_la_espera(
+    operacion: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """En Windows, `shutdown` desde otro hilo no despierta una espera en curso. Se imita anulando el corte."""
+    monkeypatch.setattr(modulo_cliente, "_cortar", lambda _sock: None)
+    with (
+        _Servidor("mudo_tls") as servidor,
+        _cliente_hacia(servidor, https=True) as cliente,
+        _conexion_lenta(0.4),
+    ):
+        inicio = time.perf_counter()
+        if operacion == "informe":
+            motivo = cliente.informe_tls().motivo
+        else:
+            motivo = cliente.enviar("GET", "/", None, Sesion()).error
+        transcurrido = time.perf_counter() - inicio
+
+    assert motivo == MOTIVO_PLAZO_AGOTADO
+    assert transcurrido < 0.8
+
+
 def test_el_informe_tls_no_suma_la_conexion_y_el_handshake_por_encima_del_plazo() -> None:
     # Con la conexión retrasada 1 s, el plazo de 0,5 s ya se ha cumplido al establecerse. Sin registro
     # previo, el handshake tendría otros 0,5 s y el total pasaría de 1,5 s.
@@ -180,6 +205,9 @@ def test_el_informe_tls_no_deja_temporizadores_vivos() -> None:
 class _SocketFalso:
     def __init__(self) -> None:
         self.cortado = False
+
+    def settimeout(self, segundos: float) -> None:
+        assert segundos > 0
 
     def shutdown(self, _como: int) -> None:
         self.cortado = True
