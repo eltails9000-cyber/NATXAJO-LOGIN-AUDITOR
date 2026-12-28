@@ -247,3 +247,27 @@ def test_una_auditoria_fallida_no_da_por_registrada_la_denegacion(
         registro.levelno == logging.ERROR and "NO registrada" in registro.getMessage()
         for registro in caplog.records
     )
+
+
+def test_una_base_ocupada_da_un_error_de_la_plataforma_y_no_cambia_nada(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Visto en Windows con una máquina lenta: el error de SQLite salía en bruto y la CLI mostraba una traza."""
+    monkeypatch.setattr(modulo_base, "ESPERA_BLOQUEO_S", 0.05)
+    base = Database(tmp_path / "ocupada.db")
+    base.open()
+    base.execute("CREATE TABLE datos (valor INTEGER)")
+    otra = sqlite3.connect(tmp_path / "ocupada.db", isolation_level=None)
+    try:
+        otra.execute("BEGIN IMMEDIATE")
+        with pytest.raises(StorageError, match="ocupada") as caso, base.transaction() as conexion:
+            conexion.execute("INSERT INTO datos VALUES (1)")
+        assert isinstance(caso.value.__cause__, sqlite3.OperationalError)
+        otra.execute("ROLLBACK")
+        # La conexión queda utilizable en cuanto se libera la base.
+        with base.transaction() as conexion:
+            conexion.execute("INSERT INTO datos VALUES (2)")
+        assert base.fetchall("SELECT valor FROM datos") == [(2,)]
+    finally:
+        otra.close()
+        base.close()

@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from natxajo_auditor.core.events import Event
+from natxajo_auditor.core.exceptions import StorageError
 from natxajo_auditor.storage.database import Database
 from natxajo_auditor.storage.migrations import apply_migrations
 from natxajo_auditor.storage.outbox import (
@@ -176,7 +177,7 @@ def test_otra_instancia_no_escribe_entre_la_lectura_y_la_escritura_del_fallo(
     def otra_instancia_registra() -> None:
         try:
             bus_b._record_failure(evento, ("contador", RuntimeError("y")))
-        except sqlite3.OperationalError as exc:
+        except StorageError as exc:
             resultado["error"] = exc
         else:
             resultado["error"] = None
@@ -203,7 +204,8 @@ def test_otra_instancia_no_escribe_entre_la_lectura_y_la_escritura_del_fallo(
     hilo_b.join(ESPERA_S)
     assert not hilo_b.is_alive()
     error = resultado.get("error")
-    assert isinstance(error, sqlite3.OperationalError), "la otra instancia debía esperar"
+    assert isinstance(error, StorageError), "la otra instancia debía esperar"
+    assert isinstance(error.__cause__, sqlite3.OperationalError)
     assert "locked" in str(error)
     assert _estado(base, evento)[1] == 1
 

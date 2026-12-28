@@ -95,7 +95,14 @@ class Database:
         connection = self.connection
         if connection.in_transaction:
             raise StorageError("no se puede abrir una transacción dentro de otra")
-        connection.execute("BEGIN IMMEDIATE")
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            # Otra escritura retuvo la base más de ESPERA_BLOQUEO_S. Aún no se ha cambiado nada. Se envuelve para
+            # que la CLI y la terminal lo muestren como un error de la plataforma, no como una traza.
+            raise StorageError(
+                f"la base de datos está ocupada o no está disponible; inténtelo de nuevo ({exc})"
+            ) from exc
         estado.despues_de_confirmar = []
         try:
             yield connection

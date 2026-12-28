@@ -23,6 +23,8 @@
 - `uninstall.ps1` no borra nada si encuentra uniones o enlaces simbólicos.
 - Pruebas HTTP: en Windows, el plazo total también corta a tiempo un handshake TLS sin respuesta, y el informe TLS
   lo describe siempre como tiempo máximo agotado.
+- Base de datos ocupada: si otra escritura la retiene demasiado, la operación termina con un mensaje claro en lugar
+  de un error interno de SQLite. No se cambia nada y puede repetirse.
 - CLI de pruebas HTTP: una ejecución detenida por verificación humana sale con código `4` (antes `0`), y
   `requests inspect` hace lo mismo con esa ejecución guardada. Los casos no evaluados no cuentan como éxito.
 
