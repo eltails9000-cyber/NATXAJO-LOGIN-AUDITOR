@@ -8,6 +8,7 @@ comprueban si aparece, y el mensaje de fallo indica dónde.
 from __future__ import annotations
 
 import logging
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -16,6 +17,7 @@ import pytest
 from natxajo_auditor.kernel.composition import DATABASE
 from natxajo_auditor.kernel.context import RuntimeContext
 from natxajo_auditor.kernel.kernel import Kernel
+from natxajo_auditor.storage.instancia import NOMBRE_BLOQUEO
 from tests.conftest import ADMIN_PASSWORD, ADMIN_USER, install_administrator
 from tests.laboratorio_http import (
     CLAVE_A,
@@ -59,6 +61,11 @@ def _todo_el_contenido(kernel: Kernel, registros: str) -> dict[str, str]:
     """Todo lo que la plataforma deja en disco: archivos del proyecto, filas de la base y registros."""
     contenido: dict[str, str] = {"registros de logging": registros}
     for ruta in kernel.context.project_root.rglob("*"):
+        # Windows no deja leer el archivo de bloqueo mientras la plataforma está en marcha. No guarda datos:
+        # solo se admite sin leer si está vacío.
+        if sys.platform == "win32" and ruta.name == NOMBRE_BLOQUEO:
+            assert ruta.stat().st_size == 0
+            continue
         if ruta.is_file():
             contenido[f"archivo {ruta.relative_to(kernel.context.project_root)}"] = (
                 ruta.read_bytes().decode("latin-1")

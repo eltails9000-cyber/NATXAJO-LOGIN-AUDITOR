@@ -507,19 +507,144 @@
     ];
   }
 
+  /* Recuperaciones de contraseña. Autorizarlas exige permiso de administración de cuentas, confirmación y
+     reautenticación. El código se muestra una sola vez en su propia zona: la lista se recarga sin borrarlo. */
+  const MINUTOS_CODIGO = [5, 15, 30, 60];
+  const MINUTOS_POR_DEFECTO = 15;
+
+  function mostrarCodigoRecuperacion(zona, emitido) {
+    const copiar = async () => {
+      try {
+        await navigator.clipboard.writeText(emitido.codigo);
+        N.aviso("ok", "Código copiado", "");
+      } catch (_fallo) {
+        N.aviso("aviso", "No se pudo copiar", "Seleccione el código y cópielo a mano.");
+      }
+    };
+    N.pintar(zona, [
+      N.el(
+        "section",
+        { class: "codigo-recuperacion", "aria-labelledby": "codigo-recuperacion-titulo", role: "status" },
+        N.el("h3", { id: "codigo-recuperacion-titulo", text: `Código para ${emitido.usuario}` }),
+        N.el("p", {
+          class: "muted",
+          text: `Caduca el ${N.fecha(emitido.caduca)}. Se muestra una sola vez: entréguelo ahora, solo a esa persona. Si se pierde, rechace la solicitud y pida otra.`,
+        }),
+        N.el("code", { class: "codigo-valor mono", text: emitido.codigo }),
+        N.el(
+          "div",
+          { class: "acciones-fila" },
+          N.el("button", { class: "btn", type: "button", text: "Copiar código", onclick: copiar }),
+          N.el("button", { class: "btn", type: "button", text: "Ocultar código", onclick: () => N.pintar(zona, []) })
+        )
+      ),
+    ]);
+  }
+
+  function cargarRecuperaciones(zona, zonaCodigo, empresa) {
+    const recargar = () => cargarRecuperaciones(zona, zonaCodigo, empresa);
+
+    const autorizar = async (fila, minutos) => {
+      let emitido = null;
+      const hecho = await ejecutarSeguro(
+        async () => {
+          emitido = await N.accionCritica(
+            (confirmado) =>
+              N.api("POST", "/api/acciones/recuperaciones/aprobar", {
+                cuerpo: { solicitud: fila.solicitud, minutos, confirmado },
+              }),
+            {
+              titulo: `Autorizar la recuperación de ${fila.usuario}`,
+              texto: "Se creará un código de un solo uso para esta cuenta. Quedará registrado quién lo autorizó. Entréguelo por un canal seguro y solo a la persona titular.",
+              etiqueta: "Autorizar recuperación",
+            }
+          );
+          return emitido;
+        },
+        { exito: { titulo: "Recuperación autorizada", detalle: () => fila.usuario }, titulo: "No se autorizó la recuperación" }
+      );
+      if (hecho && emitido) mostrarCodigoRecuperacion(zonaCodigo, emitido);
+      if (hecho) recargar();
+    };
+
+    const revocar = async (fila) => {
+      const hecho = await ejecutarSeguro(
+        () =>
+          N.accionCritica(
+            (confirmado) => N.api("POST", "/api/acciones/recuperaciones/rechazar", { cuerpo: { solicitud: fila.solicitud, confirmado } }),
+            {
+              titulo: `Cerrar la solicitud de ${fila.usuario}`,
+              texto: "El código deja de valer y la solicitud queda cerrada. No se puede reabrir: habrá que pedir otra.",
+              etiqueta: "Cerrar solicitud",
+            }
+          ),
+        { exito: { titulo: "Solicitud cerrada", detalle: () => fila.usuario }, titulo: "No se pudo cerrar la solicitud" }
+      );
+      if (hecho) recargar();
+    };
+
+    cargarEn(
+      zona,
+      () => N.api("GET", "/api/recuperaciones", { query: { empresa } }),
+      (datos) => {
+        const filas = datos.solicitudes;
+        const acciones = (fila) => {
+          const selector = N.el("select", { "aria-label": `Caducidad del código para ${fila.usuario}` },
+            ...MINUTOS_CODIGO.map((minutos) => N.el("option", { value: String(minutos), text: `${minutos} min` })));
+          selector.value = String(MINUTOS_POR_DEFECTO);
+          const botones = [];
+          // La caducidad se elige al autorizar: con el código ya emitido, el selector no haría nada.
+          if (fila.estado === "pendiente") {
+            botones.push(selector, N.el("button", { class: "btn btn-primario", type: "button", text: "Autorizar (crítica)", onclick: () => autorizar(fila, Number(selector.value)) }));
+          }
+          if (fila.estado === "pendiente" || fila.estado === "aprobada") {
+            botones.push(N.el("button", { class: "btn btn-peligro", type: "button", text: fila.estado === "aprobada" ? "Revocar código (crítica)" : "Rechazar (crítica)", onclick: () => revocar(fila) }));
+          }
+          return N.el("div", { class: "acciones-fila" }, ...botones);
+        };
+        return [
+          N.panel({
+            titulo: "Recuperaciones de contraseña",
+            sub: filas.length ? `${filas.length} ${filas.length === 1 ? "abierta" : "abiertas"}` : "",
+            sinRelleno: true,
+            cuerpo: filas.length
+              ? N.el("div", { class: "recuperaciones-lista" }, N.tabla({
+                  id: "recuperaciones-abiertas",
+                  columnas: [
+                    { clave: "usuario", titulo: "Usuario" },
+                    { clave: "estado", titulo: "Estado", render: (f) => N.badge(f.estado, f.estado === "aprobada" ? "ok" : "aviso") },
+                    { clave: "solicitada", titulo: "Solicitada", texto: (f) => f.solicitada, render: (f) => N.fecha(f.solicitada) },
+                    { clave: "aprobada_por", titulo: "Autorizada por", texto: (f) => f.aprobada_por || "", render: (f) => f.aprobada_por || "—" },
+                    { clave: "decision", titulo: "Decisión", texto: () => "", render: acciones },
+                  ],
+                  filas,
+                  vacio: N.vacio({ icono: "candado", titulo: "Sin solicitudes", texto: "No hay recuperaciones abiertas en el ámbito elegido." }),
+                }))
+              : N.vacio({ icono: "candado", titulo: "Sin solicitudes", texto: "Cuando un usuario pida recuperar su contraseña, aparecerá aquí." }),
+          }),
+        ];
+      }
+    );
+  }
+
   registrar("usuarios", {
     titulo: "Usuarios",
     icono: "usuarios",
-    descripcion: "Cuentas, roles y permisos efectivos. Solo lectura: las altas y los cambios se hacen desde la terminal.",
+    descripcion: "Cuentas, roles y permisos efectivos. Las altas y los cambios se hacen desde la terminal; aquí se autorizan las recuperaciones de contraseña.",
     render(main, ctx) {
       const zonaLista = N.el("div", { class: "columna" });
       const zonaDetalle = N.el("div", { class: "columna" });
+      const zonaRecuperaciones = N.el("div", { class: "columna" });
+      const zonaCodigo = N.el("div");
       const seleccion = N.estado.seleccion || (N.estado.seleccion = {});
       N.pintar(main, [
         cabecera("Usuarios y permisos", "Cuentas de la plataforma y de cada empresa, con sus roles y permisos efectivos.", botonRefrescar(ctx)),
+        zonaCodigo,
+        zonaRecuperaciones,
         zonaLista,
       ]);
       const empresaElegida = ctx.query.empresa || "";
+      cargarRecuperaciones(zonaRecuperaciones, zonaCodigo, empresaElegida);
       cargarEn(
         zonaLista,
         async () => {

@@ -17,6 +17,7 @@ import json
 
 from natxajo_auditor import ESTADO_PRERELEASE, IDENTIFICACION_PRERELEASE, __version__
 from natxajo_auditor.core.contracts import (
+    ACCOUNT_ADMIN_PERMISSION,
     APPROVE_PERMISSION,
     AUDIT_READ_PERMISSION,
     AUDIT_RUN_PERMISSION,
@@ -40,6 +41,7 @@ from natxajo_auditor.core.exceptions import (
     ValidationError,
 )
 from natxajo_auditor.interfaces.terminal.console import (
+    CONFIRMATIONS,
     SCOPE_OWN,
     SCOPE_PLATFORM,
     Console,
@@ -181,9 +183,25 @@ def _install(console: Console) -> bool:
 LOGIN_REFUSED = "credenciales no válidas"
 
 
+MENSAJE_SOLICITUD_RECUPERACION = (
+    "Si la cuenta puede recuperarse, se ha registrado una solicitud. Un administrador la revisará y le "
+    "facilitará un código de un solo uso por un canal seguro."
+)
+MENSAJE_CONTRASENA_RECUPERADA = "Contraseña cambiada. Inicie sesión con la nueva contraseña."
+
+
 def _login(console: Console) -> bool:
-    for _ in range(MAX_LOGIN_ATTEMPTS):
-        username = console.read("Usuario: ").strip()
+    intentos = 0
+    while intentos < MAX_LOGIN_ATTEMPTS:
+        username = console.read("Usuario (intro vacío si olvidó su contraseña): ").strip()
+        if not username:
+            # Un usuario vacío no es un intento de acceso: abre la recuperación y vuelve a preguntar.
+            try:
+                _recover_password(console)
+            except NatxajoError as exc:
+                console.write(f"Error: {exc}")
+            continue
+        intentos += 1
         password = console.read_secret("Contraseña: ")
         try:
             console.token = console.kernel.security.login(username, password)
@@ -200,6 +218,72 @@ def _login(console: Console) -> bool:
         console.sesion_cerrada = False
         return True
     return False
+
+
+def _recover_password(console: Console) -> None:
+    """Recuperación sin sesión. Pide la cuenta y registra la solicitud, que responde igual exista la cuenta o
+    no. Si ya tiene el código del administrador, lo pide junto con la nueva contraseña, en lectura oculta."""
+    security = console.kernel.security
+    usuario = console.read("Cuenta a recuperar: ").strip()
+    if not usuario:
+        console.write("Operación cancelada")
+        return
+    security.request_recovery(usuario)
+    console.write(MENSAJE_SOLICITUD_RECUPERACION)
+    if (
+        console.read("¿Ya tiene el código del administrador? (sí/no): ").strip().lower()
+        not in CONFIRMATIONS
+    ):
+        console.write("Vuelva cuando tenga el código.")
+        return
+    codigo = console.read_secret("Código de recuperación: ").strip()
+    nueva = console.read_secret("Contraseña nueva: ")
+    repetida = console.read_secret("Repita la contraseña nueva: ")
+    if nueva != repetida:
+        raise ValidationError("las contraseñas nuevas no coinciden")
+    security.complete_recovery(usuario, codigo, nueva)
+    console.write(MENSAJE_CONTRASENA_RECUPERADA)
+
+
+def _authorize_recovery(console: Console) -> None:
+    """Autoriza o rechaza recuperaciones de contraseña. Las decide el servicio con el guardián; aquí se pide
+    confirmación y se comprueba la reautenticación antes de leer nada, igual que las aprobaciones de permisos.
+    El código se muestra una sola vez, en esta pantalla."""
+    security = console.kernel.security
+    if not confirm(console):
+        console.write("Operación cancelada")
+        return
+    scope = None if console.company == PLATFORM_COMPANY else console.company
+    security.guard.check(console.token, ACCOUNT_ADMIN_PERMISSION, confirmed=True, company_id=scope)
+    abiertas = security.list_recoveries(console.token, company_id=scope)
+    if not abiertas:
+        console.write("No hay solicitudes de recuperación abiertas")
+        return
+    for fila in abiertas:
+        console.write(
+            f"- {fila.id} | {fila.username} | {fila.status} | solicitada {fila.requested_at}"
+        )
+    solicitud = console.read("Identificador de la solicitud: ").strip()
+    decision = console.read("Autorizar (a) o rechazar (r): ").strip().lower()
+    if decision == "a":
+        texto = console.read("Caducidad del código en minutos (5 a 60, intro para 15): ").strip()
+        try:
+            minutos = int(texto) if texto else 15
+        except ValueError as exc:
+            raise ValidationError("la caducidad debe ser un número entero de minutos") from exc
+        emitido = security.approve_recovery(
+            console.token, solicitud, minutos=minutos, confirmed=True
+        )
+        console.write(f"Código de recuperación para {emitido.username}: {emitido.codigo}")
+        console.write(
+            f"Caduca el {emitido.vence_en.isoformat(timespec='seconds')}. Se muestra una sola vez: "
+            "entréguelo solo a su titular."
+        )
+    elif decision == "r":
+        security.reject_recovery(console.token, solicitud, confirmed=True)
+        console.write("Solicitud cerrada")
+    else:
+        raise ValidationError("decisión no válida: use a o r")
 
 
 def _session(console: Console) -> str:
@@ -830,5 +914,15 @@ _OPTIONS: dict[str, Option] = {
         ),
         # Sin permiso: cualquier sesión cambia su propia contraseña. La acción pide su confirmación.
         Option("36", "Cambiar mi contraseña", None, True, _change_own_password),
+        # Autorizar recuperaciones de contraseña: la decisión la aplica el servicio, por el guardián.
+        Option(
+            "37",
+            "Autorizar recuperaciones de contraseña",
+            ACCOUNT_ADMIN_PERMISSION,
+            True,
+            _authorize_recovery,
+            scope=SCOPE_OWN,
+            guarded=True,
+        ),
     )
 }

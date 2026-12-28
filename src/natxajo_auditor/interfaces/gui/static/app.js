@@ -345,10 +345,165 @@
         : null,
       avisoPrerelease(datos.pre_release),
       formulario,
+      pendiente
+        ? null
+        : N.el("button", {
+            class: "enlace-acceso",
+            type: "button",
+            text: "¿Olvidaste tu contraseña?",
+            onclick: () => mostrarRecuperacion(datos),
+          }),
       N.el("p", { class: "muted mono", text: `Versión ${datos.version || "—"}${etiquetaPrerelease(datos.pre_release)}` })
     );
     N.pintar(raiz, N.el("main", { class: "acceso" }, tarjeta));
     if (!pendiente) usuarioEl.focus();
+  }
+
+  /* Recuperación de contraseña sin sesión. El paso 1 pide solo el nombre de cuenta y responde igual exista
+     la cuenta o no. El paso 2 pide el código que facilita un administrador y la nueva contraseña. Este
+     flujo nunca cambia una contraseña sin ese código. */
+  function mostrarRecuperacion(datos) {
+    document.title = "Recuperar contraseña · NATXAJO";
+    const zonaMensaje = N.el("div", { "aria-live": "polite" });
+    const zonaFinal = N.el("div");
+    const mostrar = (tono, texto) => N.pintar(zonaMensaje, [N.alerta(tono, texto, tono === "peligro" ? "alerta" : "ok")]);
+    const limpiar = () => N.pintar(zonaMensaje, []);
+    const pieVolver = N.el(
+      "div",
+      { class: "acceso-pie" },
+      N.el("button", { class: "btn", type: "button", text: "Volver al inicio de sesión", onclick: () => mostrarAcceso(datos) })
+    );
+
+    const campoUsuario1 = N.campo({ id: "recuperar-usuario", etiqueta: "Usuario", autocomplete: "username", maxlength: "40", required: true });
+    const usuarioEl1 = campoUsuario1.querySelector("input");
+    const botonSolicitar = N.el("button", { class: "btn btn-primario", type: "submit", text: "Solicitar recuperación" });
+    const paso1 = N.el(
+      "form",
+      {
+        class: "acceso-form",
+        onsubmit: async (evento) => {
+          evento.preventDefault();
+          limpiar();
+          const usuario = usuarioEl1.value.trim();
+          if (!usuario) {
+            mostrar("peligro", "Escriba el nombre de su cuenta.");
+            return;
+          }
+          botonSolicitar.disabled = true;
+          try {
+            const respuesta = await N.api("POST", "/api/sesion/recuperacion/solicitar", { cuerpo: { usuario } });
+            usuarioEl2.value = usuario;
+            paso2.hidden = false;
+            mostrar("aviso", respuesta.mensaje);
+            codigoEl.focus();
+          } catch (fallo) {
+            mostrar("peligro", fallo.message);
+          } finally {
+            botonSolicitar.disabled = false;
+          }
+        },
+      },
+      campoUsuario1,
+      botonSolicitar
+    );
+
+    const campoUsuario2 = N.campo({ id: "recuperar-usuario-2", etiqueta: "Usuario", autocomplete: "username", maxlength: "40", required: true });
+    const usuarioEl2 = campoUsuario2.querySelector("input");
+    const campoCodigo = N.campo({
+      id: "recuperar-codigo",
+      etiqueta: "Código de recuperación",
+      autocomplete: "one-time-code",
+      maxlength: "64",
+      required: true,
+      ayuda: "Lo facilita un administrador de NATXAJO. Es de un solo uso y caduca.",
+    });
+    const codigoEl = campoCodigo.querySelector("input");
+    const campoNueva = N.campo({
+      id: "recuperar-nueva",
+      etiqueta: "Nueva contraseña",
+      tipo: "password",
+      autocomplete: "new-password",
+      maxlength: "256",
+      required: true,
+      ayuda: "Mínimo 12 caracteres. Use una contraseña que no haya usado en otra cuenta.",
+    });
+    const nuevaEl = campoNueva.querySelector("input");
+    const campoRepetida = N.campo({ id: "recuperar-repetida", etiqueta: "Repita la nueva contraseña", tipo: "password", autocomplete: "new-password", maxlength: "256", required: true });
+    const repetidaEl = campoRepetida.querySelector("input");
+    const botonCambiar = N.el("button", { class: "btn btn-primario", type: "submit", text: "Cambiar contraseña" });
+    const paso2 = N.el(
+      "form",
+      {
+        class: "acceso-form",
+        hidden: true,
+        onsubmit: async (evento) => {
+          evento.preventDefault();
+          limpiar();
+          const usuario = usuarioEl2.value.trim();
+          const codigo = codigoEl.value.trim();
+          const nueva = nuevaEl.value;
+          const repetida = repetidaEl.value;
+          if (!usuario || !codigo || !nueva) {
+            mostrar("peligro", "Complete el usuario, el código y la nueva contraseña.");
+            return;
+          }
+          if (nueva !== repetida) {
+            mostrar("peligro", "Las contraseñas nuevas no coinciden.");
+            repetidaEl.focus();
+            return;
+          }
+          botonCambiar.disabled = true;
+          try {
+            const respuesta = await N.api("POST", "/api/sesion/recuperacion/completar", { cuerpo: { usuario, codigo, nueva } });
+            codigoEl.value = "";
+            nuevaEl.value = "";
+            repetidaEl.value = "";
+            paso1.hidden = true;
+            paso2.hidden = true;
+            pieVolver.hidden = true;
+            mostrar("ok", respuesta.mensaje);
+            N.pintar(zonaFinal, [N.el("button", { class: "btn btn-primario", type: "button", text: "Ir al inicio de sesión", onclick: () => mostrarAcceso(datos) })]);
+          } catch (fallo) {
+            codigoEl.value = "";
+            nuevaEl.value = "";
+            repetidaEl.value = "";
+            mostrar("peligro", fallo.message);
+            codigoEl.focus();
+          } finally {
+            botonCambiar.disabled = false;
+          }
+        },
+      },
+      campoUsuario2,
+      campoCodigo,
+      campoNueva,
+      campoRepetida,
+      botonCambiar
+    );
+
+    const tarjeta = N.el(
+      "section",
+      { class: "acceso-tarjeta", "aria-labelledby": "recuperar-titulo" },
+      N.el(
+        "div",
+        { class: "marca" },
+        N.el("div", { class: "marca-logo", "aria-hidden": "true", text: "N" }),
+        N.el("div", { class: "marca-texto" }, N.el("strong", { text: "NATXAJO" }), N.el("span", { text: "Auditor de autenticación" }))
+      ),
+      N.el(
+        "div",
+        null,
+        N.el("h1", { id: "recuperar-titulo", text: "Recuperar contraseña" }),
+        N.el("p", { class: "muted", text: "Solicite la recuperación. Cuando un administrador le facilite el código, elija una nueva contraseña." })
+      ),
+      zonaMensaje,
+      paso1,
+      paso2,
+      zonaFinal,
+      pieVolver
+    );
+    N.pintar(raiz, N.el("main", { class: "acceso" }, tarjeta));
+    usuarioEl1.focus();
   }
 
   function iniciarSesion(datos) {

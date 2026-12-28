@@ -43,6 +43,7 @@ def test_migrations_apply_once(database: Database) -> None:
         18,
         19,
         20,
+        21,
     ]
     assert apply_migrations(database) == []
     assert _applied(database) == [
@@ -66,6 +67,7 @@ def test_migrations_apply_once(database: Database) -> None:
         18,
         19,
         20,
+        21,
     ]
 
 

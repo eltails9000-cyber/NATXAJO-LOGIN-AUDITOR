@@ -4,6 +4,8 @@
 
 ### Added
 
+- Recuperación de contraseña con un código de un solo uso que autoriza un administrador, en la GUI, la terminal
+  y la CLI (`recuperacion`). Añade la migración 21. Ver `docs/RECUPERACION_CONTRASENA.md`.
 - Pruebas HTTP: descubrimiento de formularios desde una URL de un objetivo registrado (`forms discover`
   en la CLI y panel en la GUI). Una única petición GET; describe método, destino, campos, cabeceras,
   cookies y desafíos. No muestra ni guarda valores de campos ni de cookies.

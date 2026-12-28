@@ -52,6 +52,15 @@ def _nombre_para_autenticar(username: str) -> str | None:
     return limpio.lower()
 
 
+def nombre_canonico(username: str) -> str | None:
+    """Nombre con el que se guarda y se busca una cuenta, o None si no puede coincidir con ninguna.
+
+    La recuperación de contraseña usa la misma regla que el inicio de sesión, para que ambos
+    encuentren la misma cuenta.
+    """
+    return _nombre_para_autenticar(username)
+
+
 def _texto_seguro(texto: str, limite: int = 40) -> str:
     """Texto para un mensaje de error: ASCII imprimible, '?' en lo demás, y acotado."""
     seguro = "".join(
