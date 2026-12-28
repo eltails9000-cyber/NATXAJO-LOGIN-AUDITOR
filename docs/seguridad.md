@@ -354,8 +354,9 @@ Estos límites vienen del documento maestro y no se relajan:
   sesión, crear y listar empresas (solo la plataforma), y solicitar, aprobar o rechazar permisos
   temporales dentro del ámbito de la empresa. Revocar permisos, deshabilitar cuentas, cambiar roles
   y cambiar contraseñas solo están en la API (`kernel.security`).
-- **Recuperación de acceso.** No hay recuperación de contraseñas ni borrado de cuentas. Una cuenta
-  solo se deshabilita.
+- **Recuperación de acceso.** Un administrador puede autorizar la recuperación de otra cuenta con un código
+  de un solo uso (`docs/RECUPERACION_CONTRASENA.md`). Nadie autoriza la suya: si solo hay un administrador
+  y pierde su contraseña, no hay forma de recuperarla. No hay borrado de cuentas; solo se deshabilitan.
 - **Desbloqueo.** No hay desbloqueo manual. Una cuenta bloqueada vuelve a estar disponible cuando
   caduca el bloqueo. El bloqueo es por cuenta: cualquiera con acceso a la terminal puede bloquear
   una cuenta conocida provocando cinco fallos.

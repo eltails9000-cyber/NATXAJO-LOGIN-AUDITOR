@@ -898,6 +898,82 @@ MIGRATIONS: tuple[Migration, ...] = (
             "DROP TABLE http_authorization_expirations",
         ),
     ),
+    Migration(
+        version=21,
+        name="recuperacion_contrasena",
+        # Solicitudes de recuperación de contraseña. Sin correo verificado, un administrador autoriza
+        # cada recuperación con un código de un solo uso (solo se guarda su hash). Una solicitud cerrada
+        # no se modifica ni se borra. Una cuenta tiene como máximo una solicitud abierta: el índice único
+        # parcial lo garantiza aunque lleguen peticiones simultáneas. Nadie puede aprobar la recuperación
+        # de su propia cuenta: la restricción CHECK lo impone aunque se escriba la tabla directamente.
+        statements=(
+            """
+            CREATE TABLE account_recovery_requests (
+                id TEXT PRIMARY KEY CHECK (length(id) = 36),
+                username TEXT NOT NULL REFERENCES accounts (username),
+                company_id TEXT NOT NULL REFERENCES companies (id),
+                status TEXT NOT NULL CHECK (status IN (
+                    'pendiente', 'aprobada', 'usada', 'bloqueada', 'caducada', 'rechazada'
+                )),
+                requested_at TEXT NOT NULL,
+                request_expires_at TEXT NOT NULL,
+                approved_by TEXT CHECK (approved_by IS NULL OR length(approved_by) BETWEEN 3 AND 40),
+                approved_at TEXT,
+                code_hash TEXT,
+                code_expires_at TEXT,
+                code_failed_attempts INTEGER NOT NULL DEFAULT 0 CHECK (code_failed_attempts >= 0),
+                decided_by TEXT CHECK (decided_by IS NULL OR length(decided_by) BETWEEN 3 AND 40),
+                decided_at TEXT,
+                used_at TEXT,
+                closed_at TEXT,
+                CHECK (approved_by IS NULL OR approved_by <> username),
+                CHECK (status <> 'aprobada' OR (
+                    approved_by IS NOT NULL AND code_hash IS NOT NULL AND code_expires_at IS NOT NULL
+                )),
+                CHECK (status <> 'usada' OR (code_hash IS NULL AND used_at IS NOT NULL)),
+                CHECK ((status IN ('pendiente', 'aprobada')) = (closed_at IS NULL))
+            )
+            """,
+            (
+                "CREATE UNIQUE INDEX account_recovery_one_open ON account_recovery_requests (username) "
+                "WHERE status IN ('pendiente', 'aprobada')"
+            ),
+            (
+                "CREATE INDEX account_recovery_company_status "
+                "ON account_recovery_requests (company_id, status)"
+            ),
+            (
+                "CREATE INDEX account_recovery_username_requested "
+                "ON account_recovery_requests (username, requested_at)"
+            ),
+            (
+                "CREATE TRIGGER account_recovery_cannot_be_deleted "
+                "BEFORE DELETE ON account_recovery_requests "
+                "BEGIN SELECT RAISE(ABORT, 'las solicitudes de recuperación no se borran'); END"
+            ),
+            (
+                "CREATE TRIGGER account_recovery_closed_is_final "
+                "BEFORE UPDATE ON account_recovery_requests "
+                "WHEN OLD.status NOT IN ('pendiente', 'aprobada') "
+                "BEGIN SELECT RAISE(ABORT, 'una solicitud de recuperación cerrada no se modifica'); END"
+            ),
+            (
+                "CREATE TRIGGER account_recovery_used_only_after_approval "
+                "BEFORE UPDATE OF status ON account_recovery_requests "
+                "WHEN NEW.status = 'usada' AND OLD.status <> 'aprobada' "
+                "BEGIN SELECT RAISE(ABORT, 'una recuperación solo se usa después de aprobarse'); END"
+            ),
+        ),
+        down=(
+            "DROP TRIGGER account_recovery_used_only_after_approval",
+            "DROP TRIGGER account_recovery_closed_is_final",
+            "DROP TRIGGER account_recovery_cannot_be_deleted",
+            "DROP INDEX account_recovery_username_requested",
+            "DROP INDEX account_recovery_company_status",
+            "DROP INDEX account_recovery_one_open",
+            "DROP TABLE account_recovery_requests",
+        ),
+    ),
 )
 
 # Tablas cuyas filas se pierden al revertir una migración. Con filas dentro, la reversión se niega
@@ -908,6 +984,7 @@ PROTECTED_BY_MIGRATION: dict[int, tuple[str, ...]] = {
     18: ("http_authorizations", "http_authorization_revocations", "http_verifications"),
     19: ("http_verification_challenges", "http_verification_results"),
     20: ("http_authorization_expirations",),
+    21: ("account_recovery_requests",),
     11: ("plugin_quarantine", "plugin_history"),
     12: ("plugin_reviews",),
     14: ("http_targets", "http_runs", "http_results", "http_exports"),

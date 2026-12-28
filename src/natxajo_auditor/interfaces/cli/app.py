@@ -36,6 +36,7 @@ GRUPOS: Final[tuple[str, ...]] = (
     "test",
     "targets",
     "accounts",
+    "recuperacion",
 )
 PREGUNTA_USUARIO: Final = "Usuario: "
 PREGUNTA_CONTRASENA: Final = "Contraseña: "
@@ -296,6 +297,42 @@ def construir_parser() -> argparse.ArgumentParser:
         [comunes],
     )
     arbol.hoja(
+        ("recuperacion", "solicitar"),
+        "pide la recuperación de una contraseña olvidada; no necesita sesión y responde igual exista la cuenta o no",
+        c.recuperacion_solicitar,
+        [comunes],
+        sin_sesion=True,
+    )
+    arbol.hoja(
+        ("recuperacion", "completar"),
+        "cambia la contraseña con el código que facilitó un administrador; el código y las contraseñas se piden en entrada oculta",
+        c.recuperacion_completar,
+        [comunes],
+        sin_sesion=True,
+    )
+    arbol.hoja(
+        ("recuperacion", "pendientes"),
+        "lista las solicitudes de recuperación que todavía pueden tramitarse",
+        c.recuperacion_pendientes,
+        [comunes],
+    )
+    arbol.hoja(
+        ("recuperacion", "aprobar"),
+        "autoriza una recuperación y muestra su código de un solo uso (crítica: exige --confirmar)",
+        c.recuperacion_aprobar,
+        [comunes],
+        critico=True,
+        extra=_argumentos_aprobar_recuperacion,
+    )
+    arbol.hoja(
+        ("recuperacion", "rechazar"),
+        "cierra una solicitud de recuperación o revoca su código (crítica: exige --confirmar)",
+        c.recuperacion_rechazar,
+        [comunes],
+        critico=True,
+        extra=_argumento_solicitud_recuperacion,
+    )
+    arbol.hoja(
         ("accounts", "password", "change"),
         "cambia la contraseña de la propia cuenta: pide la actual, la nueva y su repetición",
         c.cuentas_cambiar_contrasena,
@@ -341,7 +378,10 @@ def ejecutar_cli(
             "esta operación es crítica: añada --confirmar para continuar",
         )
     try:
-        resultado = _con_sesion(kernel, args, errores, entrada, leer_contrasena, manejador)
+        if args.sin_sesion:
+            resultado = _sin_sesion(kernel, args, errores, entrada, leer_contrasena, manejador)
+        else:
+            resultado = _con_sesion(kernel, args, errores, entrada, leer_contrasena, manejador)
     except ValidationError as exc:
         return _fallo(args, salida, errores, c.CODIGO_USO, str(exc))
     except AuthorizationError as exc:
@@ -352,6 +392,31 @@ def ejecutar_cli(
         return _fallo(args, salida, errores, c.CODIGO_TECNICO, str(exc))
     _emitir(resultado, salida, bool(args.json))
     return resultado.codigo
+
+
+def _sin_sesion(
+    kernel: Kernel,
+    args: argparse.Namespace,
+    avisos: TextIO,
+    entrada: TextIO,
+    leer_contrasena: Callable[[str], str],
+    manejador: Manejador,
+) -> Salida:
+    """Operaciones públicas de la recuperación: no hay sesión, así que no se pide contraseña. Si falta el
+    usuario, se pregunta igual que en el resto de comandos, por la corriente de avisos."""
+    if not args.usuario:
+        avisos.write(PREGUNTA_USUARIO)
+        avisos.flush()
+        args.usuario = entrada.readline().strip()
+    ctx = c.Contexto(
+        kernel=kernel,
+        token="",
+        cancelacion=threading.Event(),
+        leer_secreto=leer_contrasena,
+        entrada=entrada,
+        desde_entrada=bool(args.contrasena_desde_entrada),
+    )
+    return manejador(ctx, args)
 
 
 def _con_sesion(
@@ -410,6 +475,26 @@ def _leer_contrasena_nueva(
     if nueva != repetida:
         raise ValidationError("las contraseñas nuevas no coinciden")
     return nueva
+
+
+def _argumento_solicitud_recuperacion(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--solicitud",
+        required=True,
+        metavar="ID",
+        help="identificador de la solicitud, tal como lo muestra «recuperacion pendientes»",
+    )
+
+
+def _argumentos_aprobar_recuperacion(parser: argparse.ArgumentParser) -> None:
+    _argumento_solicitud_recuperacion(parser)
+    parser.add_argument(
+        "--minutos",
+        type=int,
+        default=15,
+        metavar="N",
+        help="caducidad del código, de 5 a 60 minutos (por defecto, 15)",
+    )
 
 
 @contextlib.contextmanager
@@ -493,6 +578,8 @@ class _Arbol:
         metodo_verificacion: bool = False,
         desafio: bool = False,
         cambio_contrasena: bool = False,
+        sin_sesion: bool = False,
+        extra: Callable[[argparse.ArgumentParser], None] | None = None,
     ) -> None:
         parser = self._nivel(ruta[:-1]).add_parser(ruta[-1], help=ayuda, parents=padres)
         for nombre in posicional:
@@ -589,10 +676,13 @@ class _Arbol:
                 choices=c.FORMATOS,
                 help="formato del informe",
             )
+        if extra is not None:
+            extra(parser)
         # Una ejecución de pruebas es siempre crítica y además atiende a Ctrl+C con cancelación.
         parser.set_defaults(
             manejador=manejador,
             critico=critico or ejecuta,
             ejecuta=ejecuta,
             cambio_contrasena=cambio_contrasena,
+            sin_sesion=sin_sesion,
         )

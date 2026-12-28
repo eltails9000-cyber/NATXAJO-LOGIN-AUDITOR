@@ -204,8 +204,8 @@ Windows no está verificado (ver `docs/PRUEBAS_WINDOWS.md`).
 
 - **Gestión desde la terminal.** Revocar permisos, deshabilitar cuentas, cambiar roles y cambiar
   contraseñas solo están en la API (`kernel.security`).
-- **Recuperación de acceso.** No hay recuperación de contraseñas, borrado de cuentas ni desbloqueo
-  manual.
+- **Recuperación de acceso.** La recuperación de contraseñas necesita otro administrador
+  (`docs/RECUPERACION_CONTRASENA.md`). No hay borrado de cuentas ni desbloqueo manual.
 - **Integridad de la auditoría.** Los eventos no están encadenados ni firmados.
 - **Cifrado.** La base de datos y las copias están en texto plano; solo las contraseñas van como
   hash.

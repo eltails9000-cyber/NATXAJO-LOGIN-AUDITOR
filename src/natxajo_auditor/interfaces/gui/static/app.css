@@ -1447,3 +1447,122 @@ table.tabla {
 .casilla { display: flex; align-items: center; gap: 8px; }
 .codigo { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85em; background: var(--fondo);
   border: 1px solid var(--borde); border-radius: 6px; padding: 12px; max-height: 320px; overflow: auto; }
+
+/* Recuperación de contraseña: enlace de la pantalla de acceso, código de un solo uso y decisiones. */
+.enlace-acceso {
+  align-self: center;
+  min-height: 44px;
+  padding: 0 var(--pad);
+  border: 0;
+  background: none;
+  color: var(--acento);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.enlace-acceso:focus-visible {
+  outline: 2px solid var(--acento);
+  outline-offset: 2px;
+  border-radius: var(--radio);
+}
+
+.acceso-pie {
+  display: flex;
+  justify-content: center;
+}
+
+.codigo-recuperacion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap);
+  padding: var(--pad);
+  border: 1px solid var(--borde-fuerte);
+  border-radius: var(--radio);
+  background: var(--panel);
+}
+
+.codigo-recuperacion h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.codigo-valor {
+  display: block;
+  padding: var(--pad);
+  border-radius: var(--radio);
+  background: var(--fondo);
+  font-size: 1.1rem;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.acciones-fila {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap);
+}
+
+.acciones-fila select {
+  height: 34px;
+  padding: 0 28px 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--borde-fuerte);
+  background: var(--fondo-2);
+}
+
+/* --texto-3 no llega a 4,5:1 sobre el panel de acceso, y aquí la ayuda explica qué código pedir. */
+.acceso-tarjeta .campo .ayuda,
+.acceso-tarjeta .marca-texto span {
+  color: var(--texto-2);
+}
+
+/* En pantallas estrechas cada solicitud pasa a ser una ficha: en la tabla, la decisión quedaba fuera de la
+   pantalla, a la derecha, y no se veía sin desplazarla. */
+@media (max-width: 760px) {
+  .recuperaciones-lista thead {
+    display: none;
+  }
+
+  .recuperaciones-lista table,
+  .recuperaciones-lista tbody {
+    display: block;
+  }
+
+  .recuperaciones-lista tbody tr {
+    display: grid;
+    gap: 6px;
+    padding: var(--pad);
+    border-bottom: 1px solid var(--borde);
+  }
+
+  .recuperaciones-lista tbody td {
+    padding: 0;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .recuperaciones-lista tbody td:nth-child(1) {
+    font-weight: 600;
+  }
+
+  .recuperaciones-lista tbody td:nth-child(3)::before {
+    content: "Solicitada: ";
+    color: var(--texto-2);
+  }
+
+  .recuperaciones-lista tbody td:nth-child(4)::before {
+    content: "Autorizada por: ";
+    color: var(--texto-2);
+  }
+
+  .acciones-fila .btn,
+  .acciones-fila select {
+    flex: 1 1 100%;
+    height: 44px;
+  }
+}

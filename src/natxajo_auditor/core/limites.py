@@ -55,6 +55,12 @@ AMBITO_INICIO: Final = "inicio"
 AMBITO_ANONIMO: Final = "anonimo"
 AMBITO_PETICIONES: Final = "peticiones"
 AMBITO_SONDEOS: Final = "sondeos"
+# Recuperación de contraseña: solicitar y completar comparten ámbito. Por cuenta, 5 por minuto frena el
+# tanteo del código; en total, 30 por minuto frena el barrido de cuentas. El código tiene 128 bits y cada
+# solicitud admite 5 intentos, así que un uso legítimo no se acerca a estos límites.
+AMBITO_RECUPERACION: Final = "recuperacion"
+LIMITE_RECUPERACION_USUARIO: Final = 5
+LIMITE_RECUPERACION_TOTAL: Final = 30
 
 # Aprobados: inicio de sesión y peticiones autenticadas. No se reducen.
 LIMITE_INICIO_USUARIO: Final = 10
