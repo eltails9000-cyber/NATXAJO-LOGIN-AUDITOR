@@ -68,7 +68,7 @@ def test_rolling_back_to_7_refuses_while_the_outbox_holds_pending_events(base: D
     with pytest.raises(StorageError, match="event_outbox"):
         rollback_migrations(base, 7)
     # Nada ha cambiado: la tabla, su fila y la versión siguen ahí.
-    assert _version_maxima(base) == 21
+    assert _version_maxima(base) == 22
     assert _existe(base, "event_outbox")
     assert base.fetchall("SELECT COUNT(*) FROM event_outbox")[0][0] == 1
 
@@ -76,7 +76,7 @@ def test_rolling_back_to_7_refuses_while_the_outbox_holds_pending_events(base: D
 def test_discard_data_allows_the_outbox_rollback_and_the_schema_comes_back(base: Database) -> None:
     _evento_pendiente(base)
     revertidas = rollback_migrations(base, 7, discard_data=True)
-    assert revertidas == [21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8]
+    assert revertidas == [22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8]
     assert not _existe(base, "event_outbox")
     apply_migrations(base)
     assert _existe(base, "event_outbox")
@@ -87,7 +87,7 @@ def test_rolling_back_to_7_refuses_while_the_audit_trail_has_events(base: Databa
     _auditoria(base)
     with pytest.raises(StorageError, match="audit_events"):
         rollback_migrations(base, 7)
-    assert _version_maxima(base) == 21
+    assert _version_maxima(base) == 22
     # La trazabilidad que añade la migración 8 sigue en su sitio.
     columnas = {row[1] for row in base.fetchall("PRAGMA table_info(audit_events)")}
     assert {"event_id", "category", "company_id", "actor"} <= columnas
@@ -97,13 +97,14 @@ def test_rolling_back_to_5_refuses_while_companies_exist(base: Database) -> None
     base.execute("INSERT INTO companies (id, name) VALUES ('empresa-a', 'Empresa A')")
     with pytest.raises(StorageError, match="companies"):
         rollback_migrations(base, 5)
-    assert _version_maxima(base) == 21
+    assert _version_maxima(base) == 22
     assert base.fetchall("SELECT name FROM companies WHERE id = 'empresa-a'") == [("Empresa A",)]
 
 
 def test_the_seeded_platform_company_alone_does_not_block_the_rollback(base: Database) -> None:
     # Sin empresas creadas por el administrador, solo queda la fila que siembra la migración 6.
     assert rollback_migrations(base, 5) == [
+        22,
         21,
         20,
         19,

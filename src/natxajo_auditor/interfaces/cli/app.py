@@ -333,6 +333,43 @@ def construir_parser() -> argparse.ArgumentParser:
         extra=_argumento_solicitud_recuperacion,
     )
     arbol.hoja(
+        ("recuperacion", "clave", "generar"),
+        "genera la clave de recuperación de la propia cuenta de administrador y anula la anterior (crítica: exige --confirmar)",
+        c.clave_generar,
+        [comunes],
+        critico=True,
+        extra=_argumentos_generar_clave,
+    )
+    arbol.hoja(
+        ("recuperacion", "clave", "estado"),
+        "muestra si la propia cuenta tiene clave de recuperación y cuándo caduca",
+        c.clave_estado,
+        [comunes],
+    )
+    arbol.hoja(
+        ("recuperacion", "clave", "comprobar"),
+        "ensaya la clave de la propia cuenta sin gastarla (crítica: exige --confirmar)",
+        c.clave_comprobar,
+        [comunes],
+        critico=True,
+        extra=_argumento_leer_archivo,
+    )
+    arbol.hoja(
+        ("recuperacion", "clave", "revocar"),
+        "anula la clave de recuperación de la propia cuenta (crítica: exige --confirmar)",
+        c.clave_revocar,
+        [comunes],
+        critico=True,
+    )
+    arbol.hoja(
+        ("recuperacion", "clave", "usar"),
+        "pone una contraseña nueva a un administrador con su clave de recuperación; no necesita sesión",
+        c.clave_usar,
+        [comunes],
+        sin_sesion=True,
+        extra=_argumento_leer_archivo,
+    )
+    arbol.hoja(
         ("accounts", "password", "change"),
         "cambia la contraseña de la propia cuenta: pide la actual, la nueva y su repetición",
         c.cuentas_cambiar_contrasena,
@@ -452,6 +489,9 @@ def _con_sesion(
             cancelacion=threading.Event(),
             contrasena_actual=contrasena if args.cambio_contrasena else "",
             contrasena_nueva=nueva,
+            leer_secreto=leer_contrasena,
+            entrada=entrada,
+            desde_entrada=bool(args.contrasena_desde_entrada),
         )
         with _interrupcion(ctx.cancelacion, activa=args.ejecuta):
             return manejador(ctx, args)
@@ -494,6 +534,31 @@ def _argumentos_aprobar_recuperacion(parser: argparse.ArgumentParser) -> None:
         default=15,
         metavar="N",
         help="caducidad del código, de 5 a 60 minutos (por defecto, 15)",
+    )
+
+
+def _argumentos_generar_clave(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--vigencia",
+        type=int,
+        default=365,
+        metavar="N",
+        help="días que sirve la clave, de 30 a 1825 (por defecto, 365)",
+    )
+    parser.add_argument(
+        "--archivo",
+        default=None,
+        metavar="RUTA",
+        help="guarda la clave en un archivo nuevo, fuera de la carpeta de la plataforma, en vez de mostrarla",
+    )
+
+
+def _argumento_leer_archivo(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--archivo",
+        default=None,
+        metavar="RUTA",
+        help="lee la clave de este archivo en vez de pedirla",
     )
 
 

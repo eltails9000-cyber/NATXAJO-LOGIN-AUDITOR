@@ -974,6 +974,61 @@ MIGRATIONS: tuple[Migration, ...] = (
             "DROP TABLE account_recovery_requests",
         ),
     ),
+    Migration(
+        version=22,
+        name="clave_recuperacion",
+        # Claves de recuperación de los administradores. Solo se guarda el hash, y solo mientras la clave está
+        # activa. Una cuenta tiene como máximo una activa. Las filas no se borran, una clave cerrada no vuelve
+        # a abrirse, y ni su cuenta ni sus fechas ni su hash pueden cambiarse por otros.
+        statements=(
+            """
+            CREATE TABLE account_recovery_keys (
+                id TEXT PRIMARY KEY CHECK (length(id) = 36),
+                username TEXT NOT NULL REFERENCES accounts (username),
+                status TEXT NOT NULL CHECK (status IN ('activa', 'usada', 'revocada', 'caducada')),
+                key_hash TEXT,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL CHECK (expires_at > created_at),
+                failed_attempts INTEGER NOT NULL DEFAULT 0 CHECK (failed_attempts >= 0),
+                locked_until TEXT,
+                closed_at TEXT,
+                close_reason TEXT,
+                CHECK ((status = 'activa') = (key_hash IS NOT NULL)),
+                CHECK ((status = 'activa') = (closed_at IS NULL)),
+                CHECK ((status = 'activa') = (close_reason IS NULL))
+            )
+            """,
+            (
+                "CREATE UNIQUE INDEX account_recovery_keys_one_active "
+                "ON account_recovery_keys (username) WHERE status = 'activa'"
+            ),
+            (
+                "CREATE TRIGGER account_recovery_keys_cannot_be_deleted "
+                "BEFORE DELETE ON account_recovery_keys "
+                "BEGIN SELECT RAISE(ABORT, 'las claves de recuperación no se borran'); END"
+            ),
+            (
+                "CREATE TRIGGER account_recovery_keys_closed_is_final "
+                "BEFORE UPDATE ON account_recovery_keys WHEN OLD.status <> 'activa' "
+                "BEGIN SELECT RAISE(ABORT, 'una clave de recuperación cerrada no se modifica'); END"
+            ),
+            (
+                "CREATE TRIGGER account_recovery_keys_identity_is_immutable "
+                "BEFORE UPDATE ON account_recovery_keys "
+                "WHEN NEW.id IS NOT OLD.id OR NEW.username IS NOT OLD.username "
+                "OR NEW.created_at IS NOT OLD.created_at OR NEW.expires_at IS NOT OLD.expires_at "
+                "OR (NEW.key_hash IS NOT NULL AND NEW.key_hash IS NOT OLD.key_hash) "
+                "BEGIN SELECT RAISE(ABORT, 'los datos de una clave de recuperación no cambian'); END"
+            ),
+        ),
+        down=(
+            "DROP TRIGGER account_recovery_keys_identity_is_immutable",
+            "DROP TRIGGER account_recovery_keys_closed_is_final",
+            "DROP TRIGGER account_recovery_keys_cannot_be_deleted",
+            "DROP INDEX account_recovery_keys_one_active",
+            "DROP TABLE account_recovery_keys",
+        ),
+    ),
 )
 
 # Tablas cuyas filas se pierden al revertir una migración. Con filas dentro, la reversión se niega
@@ -989,6 +1044,7 @@ PROTECTED_BY_MIGRATION: dict[int, tuple[str, ...]] = {
     19: ("http_verification_challenges", "http_verification_results"),
     20: ("http_authorization_expirations",),
     21: ("account_recovery_requests",),
+    22: ("account_recovery_keys",),
     11: ("plugin_quarantine", "plugin_history"),
     12: ("plugin_reviews",),
     14: ("http_targets", "http_runs", "http_results", "http_exports"),

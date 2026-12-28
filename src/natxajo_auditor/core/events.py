@@ -102,6 +102,13 @@ CATALOG: Mapping[str, EventSpec] = {
     "recovery.code_rejected": _spec(_SEC, "solicitud username intentos"),
     "recovery.blocked": _spec(_SEC, "solicitud username"),
     "recovery.completed": _spec(_SEC, "solicitud username"),
+    # Clave de recuperación de un administrador. Los nombres de campo no llevan «clave»: el catálogo los rechaza.
+    "recovery_key.issued": _spec(_SEC, "username identificador vence_en"),
+    "recovery_key.checked": _spec(_SEC, "username valida"),
+    "recovery_key.revoked": _spec(_SEC, "username identificador motivo"),
+    "recovery_key.expired": _spec(_SEC, "username identificador"),
+    "recovery_key.rejected": _spec(_SEC, "motivo", "username"),
+    "recovery_key.used": _spec(_SEC, "username identificador"),
     "company.created": _spec(_SEC, "empresa nombre"),
     "audit.run_recorded": _spec(_OP, "run_id profile passed failed not_evaluable risk"),
     "report.exported": _spec(_OP, "run_id report_id format"),

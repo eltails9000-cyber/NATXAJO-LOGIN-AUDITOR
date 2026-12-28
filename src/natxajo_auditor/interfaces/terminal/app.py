@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import getpass
 import json
+from pathlib import Path
 
 from natxajo_auditor import ESTADO_PRERELEASE, IDENTIFICACION_PRERELEASE, __version__
+from natxajo_auditor.core.clave_recuperacion import parece_clave
 from natxajo_auditor.core.contracts import (
     ACCOUNT_ADMIN_PERMISSION,
     APPROVE_PERMISSION,
@@ -40,6 +42,7 @@ from natxajo_auditor.core.exceptions import (
     SessionError,
     ValidationError,
 )
+from natxajo_auditor.interfaces.archivo_clave import ArchivoReservado
 from natxajo_auditor.interfaces.terminal.console import (
     CONFIRMATIONS,
     SCOPE_OWN,
@@ -231,18 +234,103 @@ def _recover_password(console: Console) -> None:
     security.request_recovery(usuario)
     console.write(MENSAJE_SOLICITUD_RECUPERACION)
     if (
-        console.read("¿Ya tiene el código del administrador? (sí/no): ").strip().lower()
+        console.read(
+            "¿Ya tiene el código del administrador, o su propia clave de recuperación? (sí/no): "
+        )
+        .strip()
+        .lower()
         not in CONFIRMATIONS
     ):
         console.write("Vuelva cuando tenga el código.")
         return
-    codigo = console.read_secret("Código de recuperación: ").strip()
+    codigo = console.read_secret("Código o clave de recuperación: ").strip()
     nueva = console.read_secret("Contraseña nueva: ")
     repetida = console.read_secret("Repita la contraseña nueva: ")
     if nueva != repetida:
         raise ValidationError("las contraseñas nuevas no coinciden")
+    if parece_clave(codigo):
+        security.recover_with_key(usuario, codigo, nueva)
+        console.write(MENSAJE_CONTRASENA_RECUPERADA)
+        console.write(
+            "La clave de recuperación ya no sirve: al entrar, genere otra y guárdela fuera del equipo."
+        )
+        return
     security.complete_recovery(usuario, codigo, nueva)
     console.write(MENSAJE_CONTRASENA_RECUPERADA)
+
+
+def _recovery_key(console: Console) -> None:
+    """Clave de recuperación de la propia cuenta. El servicio aplica el guardián a cada operación; aquí se pide
+    confirmación y se comprueba la reautenticación antes de preguntar nada."""
+    security = console.kernel.security
+    estado = security.recovery_key_status(console.token)
+    if estado is None:
+        console.write("No tiene ninguna clave de recuperación activa.")
+    else:
+        console.write(
+            f"Clave {estado.id}: {'caduca' if estado.vigente else 'caducó'} el "
+            f"{estado.vence_en.date().isoformat()}."
+        )
+    accion = console.read("Generar (g), comprobar (c), anular (a) o volver (intro): ")
+    accion = accion.strip().lower()
+    if not accion:
+        return
+    if accion not in ("g", "c", "a"):
+        raise ValidationError("acción no válida: use g, c o a")
+    if accion == "g" and estado is not None:
+        console.write("La clave actual dejará de servir.")
+    if not confirm(console):
+        console.write("Operación cancelada")
+        return
+    security.guard.check(console.token, ACCOUNT_ADMIN_PERMISSION, confirmed=True)
+    if accion == "a":
+        security.revoke_recovery_key(console.token, confirmed=True)
+        console.write("Clave de recuperación anulada. Ya no sirve.")
+    elif accion == "c":
+        clave = console.read_secret("Clave de recuperación: ").strip()
+        valida = security.check_recovery_key(console.token, clave, confirmed=True)
+        console.write(
+            "La clave es válida. No se ha gastado."
+            if valida
+            else "Esta clave no sirve: no es la activa de su cuenta, ha caducado o está bloqueada."
+        )
+    else:
+        _generate_recovery_key(console)
+
+
+def _generate_recovery_key(console: Console) -> None:
+    security = console.kernel.security
+    texto = console.read("Días de vigencia (30 a 1825, intro para 365): ").strip()
+    try:
+        dias = int(texto) if texto else 365
+    except ValueError as exc:
+        raise ValidationError("la vigencia debe ser un número entero de días") from exc
+    ruta = console.read(
+        "Archivo donde guardarla, fuera de la carpeta de NATXAJO (intro para mostrarla aquí): "
+    ).strip()
+    reservado = ArchivoReservado(Path(ruta), console.kernel.context.project_root) if ruta else None
+    try:
+        emitida = security.generate_recovery_key(console.token, dias=dias, confirmed=True)
+    except BaseException:
+        if reservado is not None:
+            reservado.descartar()
+        raise
+    caduca = emitida.vence_en.date().isoformat()
+    guardada = False
+    if reservado is not None:
+        try:
+            reservado.escribir(emitida.clave, emitida.username, emitida.id, caduca)
+            guardada = True
+        except OSError:
+            # La clave anterior ya no sirve: si no se muestra, la cuenta se queda sin ninguna.
+            console.write("No se pudo escribir el archivo. Copie la clave ahora:")
+    if guardada and reservado is not None:
+        console.write(f"Clave de recuperación guardada en {reservado.ruta}")
+        console.write("Llévela fuera de este equipo y borre el archivo.")
+    else:
+        console.write(f"Clave de recuperación de {emitida.username}: {emitida.clave}")
+        console.write("Se muestra una sola vez. Guárdela fuera de este equipo.")
+    console.write(f"Caduca el {caduca}. Sirve una sola vez. Las claves anteriores ya no sirven.")
 
 
 def _authorize_recovery(console: Console) -> None:
@@ -288,6 +376,9 @@ def _authorize_recovery(console: Console) -> None:
 
 def _session(console: Console) -> str:
     _show_menu(console)
+    aviso = console.kernel.security.recovery_key_notice(console.token)
+    if aviso is not None:
+        console.write(f"\nAviso: {aviso} Use la opción 38.")
     while True:
         try:
             choice = console.read("\nSeleccione una opción: ").strip().lower()
@@ -922,6 +1013,15 @@ _OPTIONS: dict[str, Option] = {
             True,
             _authorize_recovery,
             scope=SCOPE_OWN,
+            guarded=True,
+        ),
+        Option(
+            "38",
+            "Mi clave de recuperación",
+            ACCOUNT_ADMIN_PERMISSION,
+            True,
+            _recovery_key,
+            scope=SCOPE_PLATFORM,
             guarded=True,
         ),
     )

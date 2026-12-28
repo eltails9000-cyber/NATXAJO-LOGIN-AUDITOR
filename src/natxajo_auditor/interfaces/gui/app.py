@@ -836,7 +836,12 @@ class GuiApp:
         viewer = self._reads.viewer(ctx.token())
         scope = self._reads.scope(viewer, _optional(ctx.params, "empresa"))
         rows = self._kernel.security.list_recoveries(ctx.token(), company_id=scope)
-        return {"solicitudes": [_recovery_view(row) for row in rows], "empresa": scope}
+        return {
+            "solicitudes": [_recovery_view(row) for row in rows],
+            "empresa": scope,
+            # Solo un aviso. La clave se genera y se usa desde la terminal o la CLI, nunca por la web.
+            "aviso_propio": self._kernel.security.recovery_key_notice(ctx.token()),
+        }
 
     def _recovery_approve(self, ctx: Context) -> Response:
         """Devuelve el código una sola vez. Sin caché: la respuesta contiene el secreto."""

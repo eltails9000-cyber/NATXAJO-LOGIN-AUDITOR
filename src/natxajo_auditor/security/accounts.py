@@ -372,6 +372,16 @@ class AccountStore:
     def _role_exists(self, role: str) -> bool:
         return bool(self._database.fetchall("SELECT 1 FROM roles WHERE name = ?", (role,)))
 
+    def is_only_platform_administrator(self, username: str) -> bool:
+        """Si ningún otro administrador activo de la plataforma podría autorizar la recuperación de la cuenta. Un
+        administrador de empresa no cuenta: su ámbito no llega a las cuentas de la plataforma."""
+        rows = self._database.fetchall(
+            "SELECT COUNT(*) FROM account_roles ar JOIN accounts a ON a.username = ar.username "
+            "WHERE ar.role_name = ? AND a.status = ? AND a.company_id = ? AND ar.username <> ?",
+            (ADMINISTRATOR, ACTIVE, PLATFORM_COMPANY, username),
+        )
+        return int(rows[0][0]) == 0
+
     def _ensure_another_administrator(self, username: str) -> None:
         """Impide dejar la plataforma sin ningún administrador activo distinto de username."""
         rows = self._database.fetchall(
