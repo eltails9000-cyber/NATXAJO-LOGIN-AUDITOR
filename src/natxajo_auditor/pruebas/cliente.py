@@ -208,6 +208,11 @@ class _HttpsFijada(_ConexionFijada, http.client.HTTPSConnection):
         self.sock = tls
 
 
+# Formas en que Python avisa de que venció el tiempo de espera de un socket. Los sockets de este módulo siempre
+# tienen tiempo de espera, y en uno TLS el aviso es SSLWant* si vence justo entre dos lecturas o escrituras.
+_ESPERA_AGOTADA: Final = (TimeoutError, ssl.SSLWantReadError, ssl.SSLWantWriteError)
+
+
 class _PlazoTotal:
     """Plazo total de una operación de red: conexión, handshake TLS, cabeceras y cuerpo.
 
@@ -399,7 +404,7 @@ class ClienteHttp:
             cookies = _procesar_cookies(respuesta.headers.get_all("Set-Cookie") or [], sesion)
             seguridad = _cabeceras_de_seguridad(respuesta.getheaders())
             tipo_contenido = _tipo_de_contenido(respuesta.getheader("Content-Type"))
-        except TimeoutError:
+        except _ESPERA_AGOTADA:
             error = MOTIVO_PLAZO_AGOTADO
         except ConnectionRefusedError:
             error = "conexión rechazada por el objetivo"
@@ -463,15 +468,15 @@ class ClienteHttp:
             datos_cifrado = canal.cipher()
             cifrado = datos_cifrado[0] if datos_cifrado else None
             certificado = canal.getpeercert() or {}
+        except _ESPERA_AGOTADA:
+            # El tiempo de espera del socket puede vencer un instante antes que el temporizador: es el mismo plazo.
+            return InformeTls(None, None, None, MOTIVO_PLAZO_AGOTADO, fuente)
         except ssl.SSLCertVerificationError as exc:
             motivo = f"certificado no verificado: {_causa_tls(exc)}"
             return InformeTls(None, None, None, _motivo_o_plazo(plazo, motivo), fuente)
         except ssl.SSLError as exc:
             motivo = f"error TLS ({exc.reason or type(exc).__name__})"
             return InformeTls(None, None, None, _motivo_o_plazo(plazo, motivo))
-        except TimeoutError:
-            # El tiempo de espera del socket puede vencer un instante antes que el temporizador: es el mismo plazo.
-            return InformeTls(None, None, None, MOTIVO_PLAZO_AGOTADO, fuente)
         except OSError as exc:
             motivo = f"error de conexión ({type(exc).__name__})"
             return InformeTls(None, None, None, _motivo_o_plazo(plazo, motivo))

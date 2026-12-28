@@ -147,6 +147,26 @@ def test_el_plazo_corta_el_handshake_aunque_cortar_el_socket_no_despierte_la_esp
     assert transcurrido < 0.8
 
 
+@pytest.mark.parametrize("operacion", ["informe", "peticion"])
+@pytest.mark.parametrize("aviso", [ssl.SSLWantReadError, ssl.SSLWantWriteError, TimeoutError])
+def test_todas_las_formas_de_avisar_del_tiempo_agotado_dan_el_mismo_motivo(
+    aviso: type[OSError], operacion: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Visto en Windows con una máquina lenta: el plazo vencido llegaba como «error TLS (SSLWantReadError)»."""
+
+    def agotado(*_args: object, **_kwargs: object) -> None:
+        raise aviso("tiempo agotado")
+
+    monkeypatch.setattr(ssl.SSLSocket, "do_handshake", agotado)
+    with _Servidor("mudo_tls") as servidor, _cliente_hacia(servidor, https=True) as cliente:
+        if operacion == "informe":
+            motivo = cliente.informe_tls().motivo
+        else:
+            motivo = cliente.enviar("GET", "/", None, Sesion()).error
+
+    assert motivo == MOTIVO_PLAZO_AGOTADO
+
+
 def test_el_informe_tls_no_suma_la_conexion_y_el_handshake_por_encima_del_plazo() -> None:
     # Con la conexión retrasada 1 s, el plazo de 0,5 s ya se ha cumplido al establecerse. Sin registro
     # previo, el handshake tendría otros 0,5 s y el total pasaría de 1,5 s.
