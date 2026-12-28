@@ -61,13 +61,13 @@ def _insertar(database: Database, autorizacion_id: str) -> None:
 
 
 def test_la_migracion_20_se_revierte_y_se_vuelve_a_aplicar_sin_residuos(base: Database) -> None:
-    assert rollback_migrations(base, 19) == [20]
+    assert rollback_migrations(base, 19) == [21, 20]
 
     assert TABLA not in _tablas(base)
     assert not (set(DISPARADORES) & _disparadores(base))
 
-    assert pending_versions(base) == [20]
-    assert apply_migrations(base) == [20]
+    assert pending_versions(base) == [20, 21]
+    assert apply_migrations(base) == [20, 21]
     assert TABLA in _tablas(base)
     assert set(DISPARADORES) <= _disparadores(base)
     assert base.fetchall("PRAGMA integrity_check") == [("ok",)]
@@ -87,10 +87,10 @@ def test_la_reversion_se_niega_si_hay_caducidades_registradas(base: Database) ->
 def test_con_discard_data_la_reversion_borra_la_tabla_y_se_puede_reaplicar(base: Database) -> None:
     _insertar(base, "AUT-DESCARTE")
 
-    assert rollback_migrations(base, 19, discard_data=True) == [20]
+    assert rollback_migrations(base, 19, discard_data=True) == [21, 20]
     assert TABLA not in _tablas(base)
 
-    assert apply_migrations(base) == [20]
+    assert apply_migrations(base) == [20, 21]
     assert base.fetchall(f"SELECT COUNT(*) FROM {TABLA}") == [(0,)]
 
 

@@ -257,5 +257,6 @@ No hay un archivo de registro de texto: la auditoría está en `storage\natxajo.
   (`&`, `|`, `<`, `>`, `^`) no se escapan automáticamente. El entrecomillado de argumentos con comillas
   dobles dentro de Windows PowerShell 5.1 tampoco se ha comprobado. Ninguno de los dos casos se ha
   ejecutado en Windows.
-- `uninstall.ps1` no borra a través de uniones ni enlaces simbólicos. Esa comprobación está escrita y
-  revisada, pero no se ha ejecutado en Windows (vea `docs/PRUEBAS_WINDOWS.md`, M2).
+- `uninstall.ps1` no borra a través de uniones ni enlaces simbólicos. El flujo `windows` de GitHub lo ejecuta
+  con una unión real dentro de `.venv` (vea `docs/PRUEBAS_WINDOWS.md`, M2). `-EliminarTodo` usa la misma
+  comprobación, pero solo se ha revisado su texto.

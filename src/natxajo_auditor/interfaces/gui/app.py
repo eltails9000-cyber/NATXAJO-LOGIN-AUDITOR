@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, Protocol
 from urllib.parse import parse_qs
 
 from natxajo_auditor import (
@@ -53,10 +53,13 @@ from natxajo_auditor.core.limites import (
     AMBITO_ANONIMO,
     AMBITO_INICIO,
     AMBITO_PETICIONES,
+    AMBITO_RECUPERACION,
     AMBITO_SONDEOS,
     LIMITE_ANONIMO_TOTAL,
     LIMITE_INICIO_TOTAL,
     LIMITE_INICIO_USUARIO,
+    LIMITE_RECUPERACION_TOTAL,
+    LIMITE_RECUPERACION_USUARIO,
     LIMITE_SONDEO_TOTAL,
     LIMITE_SONDEO_USUARIO,
     LIMITE_TOTAL,
@@ -130,6 +133,24 @@ PASSWORD_CHANGE_REFUSED = "No se pudo cambiar la contraseña. Revise la contrase
 CAMPOS_CONTRASENA_PROPIA: Final = frozenset(
     {"contrasena_actual", "contrasena_nueva", "contrasena_repetida", "confirmado"}
 )
+# Recuperación de contraseña. La solicitud responde igual exista la cuenta o no: el mensaje es fijo.
+MENSAJE_SOLICITUD_RECUPERACION: Final = (
+    "Si la cuenta puede recuperarse, se ha registrado una solicitud. Un administrador de NATXAJO la "
+    "revisará y le facilitará un código de un solo uso por un canal seguro."
+)
+MENSAJE_CODIGO_NO_VALIDO: Final = (
+    "El código no es válido o ha caducado. Si lo necesita, vuelva a solicitar la recuperación."
+)
+MENSAJE_CONTRASENA_RECUPERADA: Final = (
+    "La contraseña se ha cambiado. Inicie sesión con la nueva contraseña."
+)
+RUTAS_RECUPERACION: Final = frozenset(
+    {"/api/sesion/recuperacion/solicitar", "/api/sesion/recuperacion/completar"}
+)
+CAMPOS_SOLICITAR_RECUPERACION: Final = frozenset({"usuario"})
+CAMPOS_COMPLETAR_RECUPERACION: Final = frozenset({"usuario", "codigo", "nueva"})
+CAMPOS_APROBAR_RECUPERACION: Final = frozenset({"solicitud", "minutos", "confirmado"})
+CAMPOS_RECHAZAR_RECUPERACION: Final = frozenset({"solicitud", "confirmado"})
 REPORT_FORMATS = ("json", "csv", "html", "txt")
 DEFAULT_EVENT_LIMIT = 200
 MAX_HOURS = 720
@@ -239,6 +260,12 @@ class GuiApp:
             ("POST", "/api/sesion/salir"): Route(self._logout, auth=False),
             ("POST", "/api/sesion/reautenticar"): Route(self._reauthenticate),
             ("POST", "/api/sesion/contrasena"): Route(self._change_own_password),
+            ("POST", "/api/sesion/recuperacion/solicitar"): Route(
+                self._recovery_request, auth=False
+            ),
+            ("POST", "/api/sesion/recuperacion/completar"): Route(
+                self._recovery_complete, auth=False
+            ),
             ("GET", "/api/panel"): Route(lambda c: self._reads.dashboard(c.token())),
             ("GET", "/api/auditoria/eventos"): Route(self._events),
             ("GET", "/api/auditoria/evaluaciones"): Route(
@@ -253,6 +280,7 @@ class GuiApp:
                     c.token(), text_field(c.params, "usuario", maximum=40)
                 )
             ),
+            ("GET", "/api/recuperaciones"): Route(self._recovery_list),
             ("GET", "/api/sesiones"): Route(
                 lambda c: self._reads.sessions(c.token(), _optional(c.params, "empresa"))
             ),
@@ -284,6 +312,8 @@ class GuiApp:
             ("POST", "/api/acciones/informes/exportar"): Route(self._export_report),
             ("POST", "/api/acciones/informes/verificar"): Route(self._verify_reports),
             ("POST", "/api/acciones/mantenimiento/limpiar"): Route(self._apply_cleanup),
+            ("POST", "/api/acciones/recuperaciones/aprobar"): Route(self._recovery_approve),
+            ("POST", "/api/acciones/recuperaciones/rechazar"): Route(self._recovery_reject),
             ("GET", "/api/pruebas"): Route(lambda c: self._reads.pruebas(c.token())),
             ("GET", "/api/pruebas/autorizacion"): Route(
                 lambda c: self._reads.pruebas_autorizacion(
@@ -415,7 +445,20 @@ class GuiApp:
         - Autenticado: peticiones de la API por usuario y en total.
         - Sondeos (SONDEOS): consultas de progreso por usuario y en total. No consumen los otros.
         """
-        if request.method == "POST" and path == "/api/sesion/entrar":
+        if request.method == "POST" and path in RUTAS_RECUPERACION:
+            usuario = ctx.params.get("usuario")
+            nombre = (
+                normalizar_usuario(usuario)
+                if isinstance(usuario, str) and usuario.strip()
+                else None
+            )
+            rechazo = self._limitador.admitir(
+                AMBITO_RECUPERACION,
+                nombre,
+                por_usuario=LIMITE_RECUPERACION_USUARIO,
+                total=LIMITE_RECUPERACION_TOTAL,
+            )
+        elif request.method == "POST" and path == "/api/sesion/entrar":
             usuario = ctx.params.get("usuario")
             nombre = (
                 normalizar_usuario(usuario)
@@ -770,6 +813,50 @@ class GuiApp:
             confirmed=flag_field(ctx.params, "confirmado"),
         )
 
+    def _recovery_request(self, ctx: Context) -> dict[str, object]:
+        """Solicitud pública. Responde igual exista la cuenta o no, y no admite nada más que el nombre."""
+        reject_unknown(ctx.params, CAMPOS_SOLICITAR_RECUPERACION)
+        self._kernel.security.request_recovery(text_field(ctx.params, "usuario", maximum=40))
+        return {"mensaje": MENSAJE_SOLICITUD_RECUPERACION}
+
+    def _recovery_complete(self, ctx: Context) -> dict[str, object]:
+        """Cambia la contraseña con el código. Todo fallo del código llega como 422 con un texto fijo."""
+        reject_unknown(ctx.params, CAMPOS_COMPLETAR_RECUPERACION)
+        usuario = text_field(ctx.params, "usuario", maximum=40)
+        codigo = text_field(ctx.params, "codigo", maximum=64)
+        nueva = secret_field(ctx.params, "nueva")
+        try:
+            self._kernel.security.complete_recovery(usuario, codigo, nueva)
+        except AuthorizationError as exc:
+            # Mismo texto para código erróneo, caducado, usado, bloqueado o cuenta no válida.
+            raise GuiError(422, "recuperacion", MENSAJE_CODIGO_NO_VALIDO) from exc
+        return {"mensaje": MENSAJE_CONTRASENA_RECUPERADA}
+
+    def _recovery_list(self, ctx: Context) -> dict[str, object]:
+        viewer = self._reads.viewer(ctx.token())
+        scope = self._reads.scope(viewer, _optional(ctx.params, "empresa"))
+        rows = self._kernel.security.list_recoveries(ctx.token(), company_id=scope)
+        return {"solicitudes": [_recovery_view(row) for row in rows], "empresa": scope}
+
+    def _recovery_approve(self, ctx: Context) -> Response:
+        """Devuelve el código una sola vez. Sin caché: la respuesta contiene el secreto."""
+        reject_unknown(ctx.params, CAMPOS_APROBAR_RECUPERACION)
+        payload = self._actions.approve_recovery(
+            ctx.token(),
+            text_field(ctx.params, "solicitud", maximum=36),
+            _minutos(ctx.params),
+            confirmed=flag_field(ctx.params, "confirmado"),
+        )
+        return json_response(200, payload, (("Cache-Control", "no-store"),))
+
+    def _recovery_reject(self, ctx: Context) -> dict[str, object]:
+        reject_unknown(ctx.params, CAMPOS_RECHAZAR_RECUPERACION)
+        return self._actions.reject_recovery(
+            ctx.token(),
+            text_field(ctx.params, "solicitud", maximum=36),
+            confirmed=flag_field(ctx.params, "confirmado"),
+        )
+
     def _enable_module(self, ctx: Context) -> dict[str, object]:
         return self._actions.enable_module(
             ctx.token(),
@@ -981,6 +1068,59 @@ def _optional(params: dict[str, object], key: str) -> str | None:
     return text_field(params, key, required=False, maximum=120) or None
 
 
+def _minutos(params: Mapping[str, object]) -> int:
+    valor = params.get("minutos")
+    if not isinstance(valor, int) or isinstance(valor, bool):
+        raise GuiError(422, "validacion", "Indique la caducidad del código en minutos")
+    return valor
+
+
+class _SolicitudRecuperacion(Protocol):
+    """Lo que la interfaz lee de una solicitud. Así la GUI no depende de la capa de seguridad."""
+
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def username(self) -> str: ...
+
+    @property
+    def company_id(self) -> str: ...
+
+    @property
+    def status(self) -> str: ...
+
+    @property
+    def requested_at(self) -> str: ...
+
+    @property
+    def request_expires_at(self) -> str: ...
+
+    @property
+    def approved_by(self) -> str | None: ...
+
+    @property
+    def code_expires_at(self) -> str | None: ...
+
+    @property
+    def failed_attempts(self) -> int: ...
+
+
+def _recovery_view(row: _SolicitudRecuperacion) -> dict[str, object]:
+    """Solo metadatos de la solicitud. Nunca el código ni su hash."""
+    return {
+        "solicitud": row.id,
+        "usuario": row.username,
+        "empresa": row.company_id,
+        "estado": row.status,
+        "solicitada": row.requested_at,
+        "plazo_solicitud": row.request_expires_at,
+        "aprobada_por": row.approved_by,
+        "codigo_caduca": row.code_expires_at,
+        "intentos_fallidos": row.failed_attempts,
+    }
+
+
 _CAMPOS_INTERACTIVA: Final = frozenset(
     {
         "objetivo",
@@ -1061,6 +1201,7 @@ CAMPOS_POR_RUTA: Final[dict[tuple[str, str], frozenset[str]]] = {
     ("GET", "/api/auditoria/evaluacion"): frozenset({"empresa", "id"}),
     ("GET", "/api/usuarios"): frozenset({"empresa"}),
     ("GET", "/api/usuarios/detalle"): frozenset({"usuario"}),
+    ("GET", "/api/recuperaciones"): frozenset({"empresa"}),
     ("GET", "/api/sesiones"): frozenset({"empresa"}),
     ("GET", "/api/plugins"): frozenset(),
     ("GET", "/api/modulos"): frozenset(),
@@ -1084,6 +1225,10 @@ CAMPOS_POR_RUTA: Final[dict[tuple[str, str], frozenset[str]]] = {
     ("POST", "/api/sesion/salir"): frozenset(),
     ("POST", "/api/sesion/reautenticar"): frozenset({"contrasena"}),
     ("POST", "/api/sesion/contrasena"): CAMPOS_CONTRASENA_PROPIA,
+    ("POST", "/api/sesion/recuperacion/solicitar"): CAMPOS_SOLICITAR_RECUPERACION,
+    ("POST", "/api/sesion/recuperacion/completar"): CAMPOS_COMPLETAR_RECUPERACION,
+    ("POST", "/api/acciones/recuperaciones/aprobar"): CAMPOS_APROBAR_RECUPERACION,
+    ("POST", "/api/acciones/recuperaciones/rechazar"): CAMPOS_RECHAZAR_RECUPERACION,
     ("POST", "/api/preferencias"): frozenset(Preferences.__dataclass_fields__),
     # Acciones sobre plugins, módulos, informes y mantenimiento
     ("POST", "/api/acciones/plugins/cuarentena"): frozenset({"plugin_id", "motivo"}),

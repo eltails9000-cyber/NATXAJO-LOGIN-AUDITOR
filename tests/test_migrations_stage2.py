@@ -45,7 +45,24 @@ def _v5_database(path: Path) -> Database:
 
 def test_upgrade_from_v5_keeps_every_row_and_classifies_existing_events(tmp_path: Path) -> None:
     database = _v5_database(tmp_path / "v5.db")
-    assert apply_migrations(database) == [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    assert apply_migrations(database) == [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+    ]
     # Estrategia explícita: las cuentas previas pertenecen a la plataforma, que existía antes
     # de las empresas. Los eventos previos no reciben empresa: solo los ve la plataforma.
     assert database.fetchall("SELECT username, company_id FROM accounts") == [
@@ -71,7 +88,24 @@ def test_an_empty_v5_database_starts_with_a_pending_installation(tmp_path: Path)
     database = Database(tmp_path / "vacia.db")
     database.open()
     apply_migrations(database, V5)
-    assert apply_migrations(database) == [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    assert apply_migrations(database) == [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+    ]
     assert database.fetchall("SELECT state FROM installation WHERE id = 1") == [("pending",)]
     database.close()
 
@@ -81,6 +115,7 @@ def test_rolling_back_to_v5_keeps_accounts_and_events(tmp_path: Path) -> None:
     apply_migrations(database)
     # La reversión quita las columnas de trazabilidad de la migración 8: exige confirmación explícita.
     assert rollback_migrations(database, 5, discard_data=True) == [
+        21,
         20,
         19,
         18,
@@ -121,6 +156,7 @@ def test_reapplying_the_installation_migration_recomputes_its_state(tmp_path: Pa
     apply_migrations(database)
     # Hay eventos de auditoría: la reversión a la 6 exige discard_data=True (ver test_reversion_protegida).
     assert rollback_migrations(database, 6, discard_data=True) == [
+        21,
         20,
         19,
         18,
@@ -136,7 +172,7 @@ def test_reapplying_the_installation_migration_recomputes_its_state(tmp_path: Pa
         8,
         7,
     ]
-    assert apply_migrations(database) == [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    assert apply_migrations(database) == [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
     # Con cuentas existentes, la instalación vuelve a quedar completada y no se reabre.
     assert database.fetchall("SELECT state FROM installation WHERE id = 1") == [("completed",)]
     database.close()
@@ -146,7 +182,24 @@ def test_reapplying_after_a_rollback_restores_the_schema(tmp_path: Path) -> None
     database = _v5_database(tmp_path / "ida_y_vuelta.db")
     apply_migrations(database)
     rollback_migrations(database, 5, discard_data=True)
-    assert apply_migrations(database) == [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    assert apply_migrations(database) == [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+    ]
     assert database.fetchall("SELECT username, company_id FROM accounts") == [
         ("admin_viejo", "plataforma")
     ]

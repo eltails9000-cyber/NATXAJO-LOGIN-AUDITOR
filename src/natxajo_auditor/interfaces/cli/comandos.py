@@ -9,10 +9,11 @@ una operación crítica: un objetivo ambiguo o una cuenta sin configurar se rech
 from __future__ import annotations
 
 import argparse
+import sys
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Final, cast
+from typing import Any, Final, TextIO, cast
 
 from natxajo_auditor.core.contracts import (
     MOTIVO_DETENCION_POR_DESAFIO,
@@ -46,6 +47,10 @@ class Contexto:
     # Solo en el cambio de contraseña propia. No se muestran en representaciones ni en registros.
     contrasena_actual: str = field(default="", repr=False)
     contrasena_nueva: str = field(default="", repr=False)
+    # Solo en las operaciones de recuperación, que no tienen sesión: lectura oculta y entrada estándar.
+    leer_secreto: Callable[[str], str] | None = field(default=None, repr=False)
+    entrada: TextIO | None = field(default=None, repr=False)
+    desde_entrada: bool = False
 
 
 @dataclass(frozen=True)
@@ -568,3 +573,116 @@ def _exigir_suite(suite: str, permitidas: Sequence[str], comando: str) -> None:
     if suite not in permitidas:
         opciones = ", ".join(permitidas)
         raise ValidationError(f"«{comando}» acepta: {opciones}")
+
+
+# ----- Recuperación de contraseña -----------------------------------------------------------------
+
+MENSAJE_SOLICITUD_RECUPERACION: Final = (
+    "Si la cuenta puede recuperarse, se ha registrado una solicitud. Un administrador la revisará y le "
+    "facilitará un código de un solo uso por un canal seguro."
+)
+MENSAJE_CONTRASENA_RECUPERADA: Final = "Contraseña cambiada. Inicie sesión con la nueva contraseña."
+PREGUNTA_CODIGO_RECUPERACION: Final = "Código de recuperación: "
+PREGUNTA_NUEVA_RECUPERACION: Final = "Contraseña nueva: "
+PREGUNTA_REPETIDA_RECUPERACION: Final = "Repita la contraseña nueva: "
+# En Windows, lo que llega por una tubería puede no ser lo que se escribió: PowerShell 5.1 cambia por «?» cada
+# letra con tilde o eñe, y otras codificaciones añaden una marca inicial o alteran esas letras. Las dos copias de
+# la contraseña se alteran igual, así que compararlas no lo detecta y la cuenta quedaría con otra contraseña.
+EN_WINDOWS: Final[bool] = sys.platform == "win32"
+SECRETO_ALTERADO: Final = (
+    "la entrada contiene «?» o caracteres no ASCII, y Windows puede alterarlos en una tubería: no se ha "
+    "cambiado nada y el código sigue valiendo. Repita el comando sin --contrasena-desde-entrada y escriba "
+    "los datos cuando se los pida"
+)
+
+
+def recuperacion_solicitar(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    """Pide la recuperación. No necesita sesión y responde igual exista la cuenta o no."""
+    ctx.kernel.security.request_recovery(_usuario_de_recuperacion(args))
+    return Salida({"mensaje": MENSAJE_SOLICITUD_RECUPERACION}, MENSAJE_SOLICITUD_RECUPERACION)
+
+
+def recuperacion_completar(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    """Cambia la contraseña con el código. El código y las contraseñas se piden por entrada oculta, o por la
+    entrada estándar con --contrasena-desde-entrada (código, nueva y repetición, una por línea)."""
+    usuario = _usuario_de_recuperacion(args)
+    codigo, nueva, repetida = _secretos_de_recuperacion(ctx)
+    if nueva != repetida:
+        raise ValidationError("las contraseñas nuevas no coinciden")
+    ctx.kernel.security.complete_recovery(usuario, codigo, nueva)
+    return Salida({"usuario": usuario, "cambiada": True}, MENSAJE_CONTRASENA_RECUPERADA)
+
+
+def recuperacion_pendientes(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    actor = ctx.kernel.security.guard.actor_for(ctx.token)
+    empresa = None if actor.is_platform else actor.company_id
+    filas = ctx.kernel.security.list_recoveries(ctx.token, company_id=empresa)
+    datos = [
+        {
+            "solicitud": fila.id,
+            "usuario": fila.username,
+            "empresa": fila.company_id,
+            "estado": fila.status,
+            "solicitada": fila.requested_at,
+            "plazo_solicitud": fila.request_expires_at,
+        }
+        for fila in filas
+    ]
+    if not filas:
+        return Salida(datos, "No hay solicitudes de recuperación abiertas.")
+    lineas = [
+        f"{fila.id}  {fila.username}  {fila.status}  solicitada {fila.requested_at}"
+        for fila in filas
+    ]
+    return Salida(datos, "\n".join(lineas))
+
+
+def recuperacion_aprobar(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    """Autoriza la recuperación y muestra el código una sola vez, por la salida estándar. No se guarda."""
+    emitido = ctx.kernel.security.approve_recovery(
+        ctx.token, args.solicitud, minutos=args.minutos, confirmed=bool(args.confirmar)
+    )
+    caduca = emitido.vence_en.isoformat(timespec="seconds")
+    datos = {
+        "solicitud": emitido.solicitud,
+        "usuario": emitido.username,
+        "codigo": emitido.codigo,
+        "caduca": caduca,
+    }
+    texto = (
+        f"Código de recuperación para {emitido.username}: {emitido.codigo}\n"
+        f"Caduca el {caduca}. Se muestra una sola vez: entréguelo solo a su titular."
+    )
+    return Salida(datos, texto)
+
+
+def recuperacion_rechazar(ctx: Contexto, args: argparse.Namespace) -> Salida:
+    ctx.kernel.security.reject_recovery(ctx.token, args.solicitud, confirmed=bool(args.confirmar))
+    return Salida(
+        {"solicitud": args.solicitud, "rechazada": True},
+        "Solicitud de recuperación cerrada. Su código, si existía, ya no sirve.",
+    )
+
+
+def _usuario_de_recuperacion(args: argparse.Namespace) -> str:
+    usuario = str(args.usuario or "").strip()
+    if not usuario:
+        raise ValidationError("indique la cuenta con --usuario")
+    return usuario
+
+
+def _secretos_de_recuperacion(ctx: Contexto) -> tuple[str, str, str]:
+    if ctx.leer_secreto is None or ctx.entrada is None:
+        raise ValidationError("la operación no tiene entrada disponible")
+    if ctx.desde_entrada:
+        codigo = ctx.entrada.readline().strip()
+        nueva = ctx.entrada.readline().rstrip("\r\n")
+        repetida = ctx.entrada.readline().rstrip("\r\n")
+        recibido = codigo + nueva
+        if EN_WINDOWS and (not recibido.isascii() or "?" in recibido):
+            raise ValidationError(SECRETO_ALTERADO)
+    else:
+        codigo = ctx.leer_secreto(PREGUNTA_CODIGO_RECUPERACION).strip()
+        nueva = ctx.leer_secreto(PREGUNTA_NUEVA_RECUPERACION).rstrip("\r\n")
+        repetida = ctx.leer_secreto(PREGUNTA_REPETIDA_RECUPERACION).rstrip("\r\n")
+    return codigo, nueva, repetida

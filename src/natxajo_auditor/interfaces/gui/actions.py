@@ -22,6 +22,7 @@ from natxajo_auditor.core.contracts import (
     PLATFORM_COMPANY,
     DeclaracionAutorizacion,
 )
+from natxajo_auditor.core.utilities import to_iso
 from natxajo_auditor.interfaces.gui.trabajos import (
     FASE_CONFIRMACION,
     ControlInteractivo,
@@ -65,6 +66,25 @@ class Actions:
             company_id=PLATFORM_COMPANY,
         )
         return {"modulo": module_id, "habilitados": list(changed)}
+
+    def approve_recovery(
+        self, token: str, solicitud: str, minutos: int, *, confirmed: bool
+    ) -> dict[str, object]:
+        """Aprueba una recuperación y devuelve el código para entregarlo una sola vez. El código no se
+        vuelve a mostrar ni se guarda en claro: si se pierde, hay que rechazar la solicitud y pedir otra."""
+        emitido = self._kernel.security.approve_recovery(
+            token, solicitud, minutos=minutos, confirmed=confirmed
+        )
+        return {
+            "solicitud": emitido.solicitud,
+            "usuario": emitido.username,
+            "codigo": emitido.codigo,
+            "caduca": to_iso(emitido.vence_en),
+        }
+
+    def reject_recovery(self, token: str, solicitud: str, *, confirmed: bool) -> dict[str, object]:
+        self._kernel.security.reject_recovery(token, solicitud, confirmed=confirmed)
+        return {"solicitud": solicitud, "rechazada": True}
 
     def disable_module(self, token: str, module_id: str, *, confirmed: bool) -> dict[str, object]:
         modules = self._kernel.modules

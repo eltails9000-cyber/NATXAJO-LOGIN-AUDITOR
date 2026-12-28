@@ -287,7 +287,11 @@ def test_symbolic_links_are_never_planned_or_followed(
     except (OSError, NotImplementedError):
         pytest.skip("este sistema no permite crear enlaces simbólicos")
     past = time.time() - HOURS_AGO
-    os.utime(link, (past, past), follow_symlinks=False)
+    os.utime(target, (past, past))
+    # Windows no permite fechar el enlace en sí. El destino ya es antiguo, así que seguir el enlace lo
+    # delataría igual: entraría en el plan.
+    if os.utime in os.supports_follow_symlinks:
+        os.utime(link, (past, past), follow_symlinks=False)
 
     planned = world.maintenance.plan_cleanup(platform_token, older_than_hours=1)
     assert str(link) not in planned

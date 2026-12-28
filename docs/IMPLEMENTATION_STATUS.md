@@ -37,7 +37,7 @@ tabla está verificado en Windows: eso se indica en cada fila donde corresponde.
 | Diagnóstico `eventos` con alertas | VERIFICADO | pruebas de diagnóstico en `tests/test_outbox_fase_b.py` | Las alertas de errores persistentes viven solo en memoria del proceso. |
 | Script de validación `scripts/validacion-windows.ps1` | IMPLEMENTADO | `tests/test_instalacion_windows.py` (forma y codificación del script) | No se ha ejecutado en Windows. El análisis con PowerShell no está disponible aquí. |
 | Instalación nativa de Windows y lanzadores | IMPLEMENTADO | `tests/test_instalacion_windows.py`, `tests/test_lanzador.py` (estáticas) | Sin ejecutar en Windows. Ver `docs/PRUEBAS_WINDOWS.md`, sección 11. |
-| CI `.github/workflows/windows.yml` | IMPLEMENTADO | El archivo existe y es YAML válido | Sin resultado válido: las ejecuciones registradas terminan en `failure` en 0 s y sin jobs. Causa no determinada. |
+| CI `.github/workflows/windows.yml` | IMPLEMENTADO | El archivo existe y es YAML válido | Sin resultado válido: las ejecuciones registradas terminan en `failure` en 0 s y sin jobs. Causa corregida: expresión no admitida en `shell` de los pasos. Pendiente de una ejecución válida. |
 | A. Motor de automatización | PENDIENTE | Ninguna | Requiere decisiones de ejecución sin autorización, RBAC y trazabilidad aún no diseñados. Fase 8 de este documento. |
 | B. Centro de analítica | PENDIENTE | Ninguna | Requiere una consulta multiempresa de estadísticas sobre evaluaciones existentes. Fase 11. |
 | C. Perfiles de auditoría personalizados | PENDIENTE | Ninguna | Hoy solo existen los perfiles fijos `completo` y `critico`. Requiere migración y validación de reglas. |
@@ -204,8 +204,8 @@ Windows no está verificado (ver `docs/PRUEBAS_WINDOWS.md`).
 
 - **Gestión desde la terminal.** Revocar permisos, deshabilitar cuentas, cambiar roles y cambiar
   contraseñas solo están en la API (`kernel.security`).
-- **Recuperación de acceso.** No hay recuperación de contraseñas, borrado de cuentas ni desbloqueo
-  manual.
+- **Recuperación de acceso.** La recuperación de contraseñas necesita otro administrador
+  (`docs/RECUPERACION_CONTRASENA.md`). No hay borrado de cuentas ni desbloqueo manual.
 - **Integridad de la auditoría.** Los eventos no están encadenados ni firmados.
 - **Cifrado.** La base de datos y las copias están en texto plano; solo las contraseñas van como
   hash.

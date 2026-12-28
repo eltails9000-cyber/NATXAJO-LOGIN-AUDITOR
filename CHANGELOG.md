@@ -4,6 +4,8 @@
 
 ### Added
 
+- Recuperación de contraseña con un código de un solo uso que autoriza un administrador, en la GUI, la terminal
+  y la CLI (`recuperacion`). Añade la migración 21. Ver `docs/RECUPERACION_CONTRASENA.md`.
 - Pruebas HTTP: descubrimiento de formularios desde una URL de un objetivo registrado (`forms discover`
   en la CLI y panel en la GUI). Una única petición GET; describe método, destino, campos, cabeceras,
   cookies y desafíos. No muestra ni guarda valores de campos ni de cookies.
@@ -15,6 +17,10 @@
 
 ### Changed
 
+- Reversión de migraciones: se niega si borraría empresas, la cola de eventos o la trazabilidad de auditoría,
+  salvo con `discard_data=True`.
+- GUI: cada ruta declara los campos que admite y rechaza con 422 cualquier otro.
+- `uninstall.ps1` no borra nada si encuentra uniones o enlaces simbólicos.
 - CLI de pruebas HTTP: una ejecución detenida por verificación humana sale con código `4` (antes `0`), y
   `requests inspect` hace lo mismo con esa ejecución guardada. Los casos no evaluados no cuentan como éxito.
 
@@ -67,6 +73,9 @@
   Las copias `.bak` no se borran automáticamente.
 
 ### Fixed
+
+- CI `windows.yml`: GitHub rechazaba el workflow sin crear jobs, porque `shell: ${{ matrix.shell }}` no se admite
+  en los pasos. La consola de la matriz se define ahora en `defaults.run.shell` de cada job.
 
 - Las decisiones sobre permisos temporales (solicitar, aprobar, rechazar y revocar) guardaban la
   cuenta solo en el JSON de la auditoría. La columna `actor` quedaba vacía. Ahora se registra en

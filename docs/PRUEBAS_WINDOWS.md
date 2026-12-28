@@ -255,7 +255,8 @@ Incidencias y capturas de los mensajes exactos:
 El repositorio contiene `.github/workflows/windows.yml`, con los jobs `pruebas-windows` (PowerShell,
 PowerShell 7 y CMD sobre `windows-latest`) e `instalacion`. Estado observado: las ejecuciones
 registradas en GitHub el 9 de diciembre de 2026 terminan en `failure` en 0 segundos y sin jobs, así que
-no hay un resultado válido que citar. La causa no está determinada. Hasta que una ejecución de la CI
+no hay un resultado válido que citar. Causa: `shell: ${{ matrix.shell }}` en los pasos, donde GitHub no
+admite expresiones; el workflow se rechazaba entero. Ahora está en `defaults.run.shell` de cada job. Hasta que una ejecución de la CI
 pase, las comprobaciones de Windows de este documento siguen pendientes.
 
 El bloque siguiente es la plantilla original, conservada como referencia; el archivo real es
@@ -355,7 +356,8 @@ Estado de la CI, consultado en solo lectura el 17 de diciembre de 2026: la últi
 `windows.yml` en la rama (`9491923`, ejecución `50168272475`) y en `main` (`4108417`, ejecución `50168577001`)
 terminaron en `failure` sin ningún job, sin check runs y sin anotaciones. El workflow es idéntico en ambas ramas
 (mismo blob, `641c136`). Desde el repositorio no se puede ver la causa: el propietario debe revisar en GitHub la
-página de la ejecución, la política de Actions de la cuenta u organización y la facturación. Hasta entonces, el
+página de la ejecución, la política de Actions de la cuenta u organización y la facturación. (Resuelto el 27 de
+diciembre de 2026: era un error del workflow, ver la sección 7.) Hasta entonces, el
 workflow no ha ejecutado ninguna prueba de Windows.
 
 Comprobaciones de la CI del job `instalacion`, cuando se ejecute:
@@ -416,18 +418,21 @@ ni en PowerShell 7.
   hay resultado de CI para Windows. La ejecución `48883047956`, de `0c6f97d`, tiene el mismo
   resultado. El endpoint de permisos de Actions devuelve 403 a través del proxy, así que la
   configuración no puede consultarse desde aquí. El YAML del workflow se ha leído localmente y es
-  válido, con los trabajos `pruebas-windows` e `instalacion`.
+  válido, con los trabajos `pruebas-windows` e `instalacion`. Corrección posterior: el YAML era válido,
+  pero el workflow no; la causa está en la sección 7 y no en la configuración de GitHub Actions.
 
 Los tres puntos siguientes vienen de la auditoría de Windows. Cada uno indica si el problema está
 **confirmado en el código**, si es una **hipótesis** o si ya está **corregido**.
 
-- **M2. Desinstalación y puntos de unión (corregido en código; no ejecutado en Windows).**
+- **M2. Desinstalación y puntos de unión (corregido).**
   - Corrección (Fase 12): `scripts\nt-comun.ps1` añade `Test-ArbolSinPuntosDeReparacion`. Recorre el
     árbol sin `-Recurse` y devuelve falso si encuentra una unión o un enlace simbólico, o si no puede
     leer algo. `uninstall.ps1` lo comprueba antes de pedir confirmación, en la rama `-EliminarTodo` y en
     la del entorno `.venv`, y no borra nada si falla. El borrado del entorno también informa de los
-    errores y solo declara la desinstalación si la carpeta ya no existe. Pruebas de texto:
-    `tests/test_desinstalacion_puntos_reparacion.py`. **NOT TESTED** en Windows.
+    errores y solo declara la desinstalación si la carpeta ya no existe.
+    `tests/test_desinstalacion_puntos_reparacion.py` ejecuta `uninstall.ps1 -Confirmar` con una unión real
+    dentro de `.venv` y comprueba que no se borra nada; lo hace el flujo `windows`. La rama `-EliminarTodo`
+    solo tiene pruebas de texto: **NOT TESTED**.
   - Confirmado en el código (antes de la corrección): `uninstall.ps1` borra la carpeta del proyecto con
     `Remove-Item -LiteralPath $Raiz -Recurse -Force` (opción `-EliminarTodo`, línea 67). El entorno
     se borra con `Remove-Item -LiteralPath $ruta -Recurse -Force` (línea 95), donde `$ruta` es

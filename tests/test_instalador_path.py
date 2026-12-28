@@ -25,19 +25,24 @@ def script_bytes() -> bytes:
     return SCRIPT.read_bytes()
 
 
+def _leer(ruta: Path, codificacion: str = "utf-8") -> str:
+    """Texto con fin de línea «\\n»: en Windows, Git puede descargar los scripts con «\\r\\n»."""
+    return ruta.read_bytes().decode(codificacion).replace("\r\n", "\n")
+
+
 @pytest.fixture(scope="module")
 def script() -> str:
-    return SCRIPT.read_bytes().decode("utf-8-sig")
+    return _leer(SCRIPT, "utf-8-sig")
 
 
 @pytest.fixture(scope="module")
 def helper() -> str:
-    return HELPER.read_bytes().decode("utf-8")
+    return _leer(HELPER)
 
 
 @pytest.fixture(scope="module")
 def comun() -> str:
-    return COMUN.read_bytes().decode("utf-8")
+    return _leer(COMUN)
 
 
 def _sin_comentarios(texto: str) -> str:

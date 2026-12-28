@@ -1,15 +1,15 @@
 """uninstall.ps1 no borra a través de uniones ni enlaces simbólicos, y no declara éxito si el borrado falla.
 
-Windows no está disponible en este entorno: estas pruebas comprueban el texto de los scripts y su
-orden de ejecución. No demuestran el comportamiento real de Windows PowerShell 5.1; eso sigue
-pendiente en docs/PRUEBAS_WINDOWS.md (M2). Si PowerShell está instalado, además se comprueba que el
-analizador acepte los archivos.
+La mayoría comprueba el texto de los scripts y su orden de ejecución. Las últimas ejecutan uninstall.ps1 de
+verdad sobre una carpeta temporal: con una unión en Windows y un enlace simbólico en los demás sistemas. Solo
+corren si hay PowerShell instalado.
 """
 
 from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,11 +22,11 @@ HELPER = "Test-ArbolSinPuntosDeReparacion"
 
 
 def _uninstall() -> str:
-    return UNINSTALL.read_bytes().decode("utf-8-sig")
+    return UNINSTALL.read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
 
 
 def _comun() -> str:
-    return COMUN.read_bytes().decode("utf-8")
+    return COMUN.read_bytes().decode("utf-8").replace("\r\n", "\n")
 
 
 def _cuerpo_del_helper() -> str:
@@ -128,3 +128,75 @@ def test_powershell_accepts_the_changed_scripts() -> None:
             timeout=120,
         )
         assert resultado.returncode == 0, resultado.stdout + resultado.stderr
+
+
+# --- ejecución real -----------------------------------------------------------------------------------
+
+POWERSHELLS = [nombre for nombre in ("powershell", "pwsh") if shutil.which(nombre)]
+
+
+def _proyecto_temporal(tmp_path: Path) -> Path:
+    """Copia mínima que uninstall.ps1 reconoce, con un entorno y datos que debe conservar."""
+    raiz = tmp_path / "Proyecto con espacios"
+    (raiz / "scripts").mkdir(parents=True)
+    (raiz / "src" / "natxajo_auditor").mkdir(parents=True)
+    (raiz / "storage").mkdir()
+    (raiz / ".venv" / "Lib").mkdir(parents=True)
+    shutil.copy2(UNINSTALL, raiz / "uninstall.ps1")
+    shutil.copy2(COMUN, raiz / "scripts" / "nt-comun.ps1")
+    (raiz / ".venv" / "pyvenv.cfg").write_text("home = prueba\n", encoding="utf-8")
+    (raiz / ".venv" / "Lib" / "modulo.py").write_text("x = 1\n", encoding="utf-8")
+    (raiz / "storage" / "natxajo.db").write_bytes(b"datos de prueba")
+    return raiz
+
+
+def _enlazar(enlace: Path, destino: Path) -> None:
+    if sys.platform == "win32":
+        # Una unión no necesita permisos de administrador, a diferencia de un enlace simbólico.
+        orden = ["cmd", "/c", "mklink", "/J", str(enlace), str(destino)]
+        subprocess.run(orden, check=True, capture_output=True, timeout=60)
+    else:
+        enlace.symlink_to(destino, target_is_directory=True)
+
+
+def _desinstalar(powershell: str, raiz: Path) -> subprocess.CompletedProcess[bytes]:
+    orden = [powershell, "-NoProfile"]
+    if sys.platform == "win32":
+        orden += ["-ExecutionPolicy", "Bypass"]
+    orden += ["-File", str(raiz / "uninstall.ps1"), "-Confirmar"]
+    return subprocess.run(
+        orden, capture_output=True, timeout=120, check=False, stdin=subprocess.DEVNULL
+    )
+
+
+@pytest.mark.skipif(not POWERSHELLS, reason="PowerShell no está disponible en este sistema")
+@pytest.mark.parametrize("powershell", POWERSHELLS)
+def test_a_link_inside_the_environment_stops_the_uninstall_and_nothing_is_deleted(
+    powershell: str, tmp_path: Path
+) -> None:
+    raiz = _proyecto_temporal(tmp_path)
+    ajena = tmp_path / "carpeta ajena"
+    ajena.mkdir()
+    (ajena / "importante.txt").write_text("no borrar", encoding="utf-8")
+    _enlazar(raiz / ".venv" / "Lib" / "enlace", ajena)
+
+    resultado = _desinstalar(powershell, raiz)
+
+    assert resultado.returncode != 0
+    assert (ajena / "importante.txt").read_text(encoding="utf-8") == "no borrar"
+    assert (raiz / ".venv" / "Lib" / "modulo.py").is_file()
+    assert (raiz / "storage" / "natxajo.db").read_bytes() == b"datos de prueba"
+
+
+@pytest.mark.skipif(not POWERSHELLS, reason="PowerShell no está disponible en este sistema")
+@pytest.mark.parametrize("powershell", POWERSHELLS)
+def test_without_links_the_environment_is_removed_and_the_data_is_kept(
+    powershell: str, tmp_path: Path
+) -> None:
+    raiz = _proyecto_temporal(tmp_path)
+
+    resultado = _desinstalar(powershell, raiz)
+
+    assert resultado.returncode == 0, resultado.stderr
+    assert not (raiz / ".venv").exists()
+    assert (raiz / "storage" / "natxajo.db").read_bytes() == b"datos de prueba"

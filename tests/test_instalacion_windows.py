@@ -463,13 +463,16 @@ def test_la_gui_escribe_su_direccion_sin_bufer_y_responde_a_la_pagina_y_al_scrip
     try:
         limite = time.time() + 60
         while time.time() < limite and proceso.poll() is None:
-            texto = salida.read_text(encoding="utf-8") if salida.exists() else ""
+            # En Windows, la salida redirigida va en la codificación ANSI. La dirección es ASCII en las dos.
+            texto = salida.read_text(encoding="utf-8", errors="replace") if salida.exists() else ""
             encontrado = re.search(r"http://127\.0\.0\.1:\d+/", texto)
             if encontrado:
                 url = encontrado.group(0)
                 break
             time.sleep(0.3)
-        assert url, f"la GUI no indicó su direccion: {errores.read_text(encoding='utf-8')[:300]}"
+        assert url, (
+            f"la GUI no indicó su direccion: {errores.read_text(encoding='utf-8', errors='replace')[:300]}"
+        )
         abridor = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with abridor.open(url, timeout=10) as pagina:
             assert pagina.status == 200

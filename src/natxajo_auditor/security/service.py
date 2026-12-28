@@ -12,9 +12,11 @@ cambiar roles desde fuera del proceso, usar `change_roles`, que sí pasa por el 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from typing import TypeVar
 
 from natxajo_auditor.core.contracts import (
     ACCOUNT_ADMIN_PERMISSION,
+    ACCOUNT_READ_PERMISSION,
     APPROVE_PERMISSION,
     GRANT_NOT_AVAILABLE,
     PLATFORM_COMPANY,
@@ -28,10 +30,18 @@ from natxajo_auditor.security.companies import CompanyStore
 from natxajo_auditor.security.grants import GrantRecord, GrantStore
 from natxajo_auditor.security.guard import OperationGuard
 from natxajo_auditor.security.installer import Installer
+from natxajo_auditor.security.recuperacion import (
+    RECOVERY_NOT_AVAILABLE,
+    IssuedCode,
+    RecoveryRequest,
+    RecoveryStore,
+)
 from natxajo_auditor.security.roles import RoleStore
 from natxajo_auditor.security.sessions import SessionStore
 from natxajo_auditor.storage.audit import AuditLog
 from natxajo_auditor.storage.database import Database
+
+T = TypeVar("T")
 
 
 class SecurityService:
@@ -51,6 +61,9 @@ class SecurityService:
         self.authorizer = Authorizer(database, self.roles, self.grants)
         self.guard = OperationGuard(self.sessions, self.authorizer, audit, self.accounts, database)
         self.installer = Installer(database, audit, clock, password_iterations, self.accounts)
+        self.recovery = RecoveryStore(
+            database, audit, clock, password_iterations, self.accounts, self.sessions
+        )
         self.roles.ensure_builtins()
 
     def has_accounts(self) -> bool:
@@ -241,6 +254,86 @@ class SecurityService:
             confirmed=confirmed,
             company_id=company,
         )
+
+    # --- recuperación de contraseña ---------------------------------------------------------------
+
+    def request_recovery(self, username: str) -> None:
+        """Solicitud pública de recuperación. Responde igual exista o no la cuenta."""
+        self.recovery.solicitar(username)
+
+    def complete_recovery(self, username: str, codigo: str, nueva: str) -> None:
+        """Cambia la contraseña sin sesión, pero solo con un código que un administrador emitió y que
+        todavía no se ha usado ni caducado."""
+        self.recovery.completar(username, codigo, nueva)
+
+    def list_recoveries(self, token: str, *, company_id: str | None) -> list[RecoveryRequest]:
+        """Solicitudes que aún pueden tramitarse. Con company_id, solo las de esa empresa: quien llama
+        calcula el ámbito, igual que en el resto de listados."""
+        return self.guard.run(
+            token,
+            ACCOUNT_READ_PERMISSION,
+            lambda: self.recovery.pendientes(company_id),
+            company_id=company_id,
+        )
+
+    def approve_recovery(
+        self, token: str, solicitud: str, *, minutos: int, confirmed: bool
+    ) -> IssuedCode:
+        """Aprueba una recuperación y devuelve el código para entregarlo una sola vez. Es crítica:
+        exige confirmación y reautenticación reciente, y la aprobación de la propia cuenta queda
+        prohibida en RecoveryStore."""
+        return self._decidir_recuperacion(
+            token,
+            ACCOUNT_ADMIN_PERMISSION,
+            solicitud,
+            confirmed=confirmed,
+            operacion=lambda actor: self.recovery.aprobar(actor, solicitud, minutos),
+        )
+
+    def reject_recovery(self, token: str, solicitud: str, *, confirmed: bool) -> None:
+        """Cierra una solicitud abierta, o revoca el código de una ya aprobada."""
+        self._decidir_recuperacion(
+            token,
+            ACCOUNT_ADMIN_PERMISSION,
+            solicitud,
+            confirmed=confirmed,
+            operacion=lambda actor: self.recovery.rechazar(actor, solicitud),
+        )
+
+    def _decidir_recuperacion(
+        self,
+        token: str,
+        permission: str,
+        solicitud: str,
+        *,
+        confirmed: bool,
+        operacion: Callable[[str], T],
+    ) -> T:
+        """Mismo orden que `_decidir` de las solicitudes de permiso: primero autoridad sin ámbito, después
+        empresa de la solicitud (la misma respuesta si no existe o es ajena) y por último el guardián completo."""
+        actor = self.guard.actor_for(token)
+        self.guard.check_authority(token, permission, confirmed=confirmed)
+        company = self._empresa_de_recuperacion(token, permission, solicitud)
+        return self.guard.run(
+            token,
+            permission,
+            lambda: operacion(actor.username),
+            confirmed=confirmed,
+            company_id=company,
+        )
+
+    def _empresa_de_recuperacion(self, token: str, permission: str, solicitud: str) -> str:
+        registro = self.recovery.find(solicitud)
+        if registro is None:
+            self.guard.record_denied(
+                token, permission, f"solicitud de recuperación no existe: {solicitud}"
+            )
+            raise AuthorizationError(RECOVERY_NOT_AVAILABLE)
+        try:
+            self.guard.check_scope(token, registro.company_id, permission)
+        except AuthorizationError:
+            raise AuthorizationError(RECOVERY_NOT_AVAILABLE) from None
+        return registro.company_id
 
     def _empresa_de_solicitud(self, token: str, permission: str, grant_id: int) -> str:
         """Empresa de la solicitud si la cuenta puede verla.
