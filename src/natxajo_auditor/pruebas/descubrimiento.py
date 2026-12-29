@@ -117,7 +117,8 @@ def separar_url(texto: str) -> tuple[Origen, str]:
     # haber escrito: se rechaza en lugar de descartarlo en silencio.
     if partes.query or partes.fragment or "?" in valor or "#" in valor:
         raise ValidationError(
-            "indique la página sin consulta ni fragmento; los parámetros se configuran"
+            "indique la página sin consulta ni fragmento: quite lo que va desde el signo ? o #; "
+            "los parámetros se configuran aparte"
         )
     if not partes.scheme:
         raise ValidationError("falta el esquema: escriba la URL con http:// o https://")

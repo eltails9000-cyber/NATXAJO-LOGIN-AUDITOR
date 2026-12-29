@@ -265,6 +265,15 @@ def test_el_panel_explica_los_errores_y_los_desafios_sin_enviar_nada(
             sesion.entrar()
             pagina = sesion.pagina
 
+            # Sin formularios ni dirección no hay nada que enviar: se avisa sin pedir confirmación.
+            assert pagina.get_by_role("button", name="Validar", exact=True).is_disabled()
+            assert pagina.get_by_role("button", name="Abrir editor", exact=True).is_disabled()
+            pagina.get_by_role("button", name="Leer página (crítica)", exact=True).click()
+            pagina.get_by_text("Escriba la dirección de la página").wait_for(timeout=15_000)
+            pagina.get_by_role("button", name="Registrar (crítica)", exact=True).click()
+            pagina.get_by_text("Escriba la dirección del objetivo").wait_for(timeout=15_000)
+            assert pagina.get_by_role("dialog").count() == 0
+
             # Página de un origen que no está registrado: se rechaza sin ninguna petición al objetivo.
             pagina.locator("#descubrir-url").fill(f"{lab.origen}/login")
             _accion_critica(
@@ -272,7 +281,9 @@ def test_el_panel_explica_los_errores_y_los_desafios_sin_enviar_nada(
                 pagina.get_by_role("button", name="Leer página (crítica)", exact=True),
                 "Leer página",
             )
-            pagina.get_by_text("no está registrado como permitido").wait_for(timeout=15_000)
+            pagina.get_by_text(
+                f"no está registrado como permitido: registre antes {lab.origen} "
+            ).wait_for(timeout=15_000)
             assert lab.peticiones == 0
             pagina.screenshot(path=str(capturas / "06-origen-no-registrado.png"), full_page=True)
 

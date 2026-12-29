@@ -12,7 +12,7 @@
   --borde-fuerte: #2b3d62;
   --texto: #e6edf8;
   --texto-2: #9aaac4;
-  --texto-3: #6a7a94;
+  --texto-3: #8292ad;
   --acento: #3b82f6;
   --acento-claro: #7fb2ff;
   --acento-fondo: rgba(59, 130, 246, 0.14);
@@ -47,7 +47,7 @@
   --borde-fuerte: #c3cfe3;
   --texto: #0f1b2d;
   --texto-2: #4a5a74;
-  --texto-3: #74839d;
+  --texto-3: #5b6a84;
   --acento: #1d63d8;
   --acento-claro: #1d63d8;
   --acento-fondo: rgba(29, 99, 216, 0.1);
@@ -512,7 +512,10 @@ textarea {
   background: var(--info);
 }
 
+/* Deja libre el hueco del icono, que va en la esquina superior derecha. */
 .kpi .etiqueta-kpi {
+  padding-right: 24px;
+  overflow-wrap: anywhere;
   font-size: 11.5px;
   color: var(--texto-2);
   text-transform: uppercase;
@@ -733,6 +736,20 @@ textarea {
 .btn-fantasma {
   background: transparent;
   border-color: transparent;
+}
+
+/* El menú lateral es oscuro en los dos temas: sus botones no pueden usar el texto ni el fondo del tema. */
+.pie-lateral .btn-fantasma {
+  color: var(--lateral-texto);
+}
+
+.pie-lateral .btn-fantasma:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+:root[data-tema="claro"] .btn-peligro {
+  color: #b91c1c;
 }
 
 .btn-pequeno {

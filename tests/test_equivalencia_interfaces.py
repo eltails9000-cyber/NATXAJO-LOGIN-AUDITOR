@@ -49,7 +49,10 @@ FORMULARIO: Final = "login"
 CUENTA: Final = "a"
 CONTRASENA_INCORRECTA: Final = "contraseña-equivocada-1"
 OBJETIVO_NO_REGISTRADO: Final = "http://127.0.0.1:9"
-MENSAJE_OBJETIVO: Final = "el objetivo no está registrado como permitido"
+MENSAJE_OBJETIVO: Final = (
+    f"el objetivo no está registrado como permitido: registre antes {OBJETIVO_NO_REGISTRADO} "
+    "en los objetivos autorizados"
+)
 MENSAJE_CREDENCIALES: Final = "credenciales no válidas"
 CASOS_VALIDATION: Final = 6
 COMANDO_PROCEDIMIENTO: Final[dict[str, tuple[str, ...]]] = {

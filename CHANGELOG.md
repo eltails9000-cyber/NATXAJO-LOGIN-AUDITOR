@@ -20,6 +20,12 @@
 
 ### Changed
 
+- Pruebas HTTP: el rechazo de un objetivo sin registrar dice qué origen falta, con su puerto, y dónde se registra.
+- GUI: contraste suficiente del texto secundario en los dos temas, y de los botones del menú lateral y de las acciones
+  de riesgo en el tema claro.
+- GUI: «Pruebas HTTP» tiene icono en el menú y los iconos de las tarjetas ya no tapan su título.
+- GUI: sin formularios guardados, «Validar» y «Abrir editor» quedan desactivados; una dirección vacía se avisa sin
+  pedir confirmación.
 - Reversión de migraciones: se niega si borraría empresas, la cola de eventos o la trazabilidad de auditoría,
   salvo con `discard_data=True`.
 - GUI: cada ruta declara los campos que admite y rechaza con 422 cualquier otro.
