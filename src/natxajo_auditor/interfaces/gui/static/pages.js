@@ -1668,6 +1668,11 @@
     const resultado = N.el("div", { class: "columna", role: "status" });
     const leer = () => {
       const valor = url.value.trim();
+      if (!valor) {
+        N.pintar(resultado, [N.alerta("peligro", "Escriba la dirección de la página que quiere leer.")]);
+        url.focus();
+        return;
+      }
       N.accionCritica((confirmado) => N.api("POST", "/api/acciones/pruebas/formulario/descubrir", { cuerpo: { url: valor, confirmado } }), {
         titulo: "Leer los formularios de una página",
         texto: "Se envía una única petición GET a la página, que debe pertenecer a un objetivo registrado. No se envían credenciales ni valores de campos.",
@@ -1688,7 +1693,12 @@
   }
 
   function vistaFormularios(ctx, datos) {
-    const elegido = N.el("select", { id: "validar-formulario" }, datos.formularios.map((f) => opcion(f.id, f.id)));
+    // Sin formularios no hay nada que validar ni editar: se dice en la lista y no se ofrece el botón.
+    const sinFormularios = datos.formularios.length === 0;
+    const lista = (id) => N.el("select", { id, disabled: sinFormularios }, sinFormularios
+      ? [N.el("option", { value: "", text: "Cree un formulario primero" })]
+      : datos.formularios.map((f) => opcion(f.id, f.id)));
+    const elegido = lista("validar-formulario");
     const resultado = N.el("div", { class: "columna", role: "status" });
     const validar = async () => {
       try {
@@ -1709,18 +1719,18 @@
         if (!esSesionCaducada(fallo)) N.pintar(resultado, [N.alerta("peligro", fallo.message)]);
       }
     };
-    const elegidoEditar = N.el("select", { id: "editar-formulario" }, datos.formularios.map((f) => opcion(f.id, f.id)));
+    const elegidoEditar = lista("editar-formulario");
     const editor = N.el("div", { class: "filtros" },
       N.el("button", { class: "btn btn-primario", type: "button", text: "Nuevo formulario", onclick: () => N.editorFormulario.abrir({ modo: "crear", alGuardar: ctx.refrescar }) }),
       N.el("div", { class: "campo" }, N.el("label", { for: "editar-formulario", text: "Formulario a editar" }), elegidoEditar),
-      N.el("button", { class: "btn", type: "button", text: "Abrir editor", onclick: () => N.editorFormulario.abrir({ modo: "editar", id: elegidoEditar.value, alGuardar: ctx.refrescar }) }));
+      N.el("button", { class: "btn", type: "button", text: "Abrir editor", disabled: sinFormularios, onclick: () => N.editorFormulario.abrir({ modo: "editar", id: elegidoEditar.value, alGuardar: ctx.refrescar }) }));
     return N.el("div", { class: "columna" },
       tablaFormularios(datos),
       editor,
       bloqueDescubrimiento(),
       N.el("div", { class: "filtros" },
         N.el("div", { class: "campo" }, N.el("label", { for: "validar-formulario", text: "Validar sin enviar peticiones" }), elegido),
-        N.el("button", { class: "btn", type: "button", text: "Validar", onclick: validar })),
+        N.el("button", { class: "btn", type: "button", text: "Validar", disabled: sinFormularios, onclick: validar })),
       resultado);
   }
 
@@ -1796,6 +1806,11 @@
 
     const registrar = () => {
       const valor = origen.value.trim();
+      if (!valor || !autorizacion.value.trim()) {
+        N.aviso("error", "No se pudo registrar el objetivo", "Escriba la dirección del objetivo y quién autoriza la prueba.");
+        (valor ? autorizacion : origen).focus();
+        return;
+      }
       const cuerpo = { origen: valor, autorizacion: autorizacion.value.trim(), ...declaracion() };
       N.accionCritica((confirmado) => N.api("POST", "/api/acciones/pruebas/objetivo", { cuerpo: { ...cuerpo, confirmado } }), {
         titulo: "Registrar objetivo autorizado",

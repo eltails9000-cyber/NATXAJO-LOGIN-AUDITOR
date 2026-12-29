@@ -262,6 +262,14 @@ def _resultado_no_registrado(caso: Caso, motivo: str) -> ResultadoCaso:
 _ESTADOS_VERIFICABLES: Final = frozenset({"sin_verificacion", ESTADO_VIGENTE})
 
 
+def _texto_no_registrado(origen: Origen) -> str:
+    """Motivo del rechazo con el origen exacto, puerto incluido, que falta por registrar."""
+    return (
+        f"el objetivo no está registrado como permitido: registre antes {origen.texto} "
+        "en los objetivos autorizados"
+    )
+
+
 class PruebasService:
     def __init__(
         self,
@@ -770,7 +778,7 @@ class PruebasService:
         def operacion() -> dict[str, object]:
             origen, ruta = separar_url(url)
             if not esta_permitido(origen, self._repo.objetivos_registrados()):
-                raise AuthorizationError("el objetivo no está registrado como permitido")
+                raise AuthorizationError(_texto_no_registrado(origen))
             cliente = self._cliente(origen, cargar_limites(self._config_dir), usuario)
             cliente.fijar_direcciones()
             respuesta = cliente.enviar("GET", ruta, None, Sesion())
@@ -1022,7 +1030,7 @@ class PruebasService:
         def operacion() -> None:
             origen = normalizar_origen(objetivo)
             if not esta_permitido(origen, self._repo.objetivos_registrados()):
-                raise AuthorizationError("el objetivo no está registrado como permitido")
+                raise AuthorizationError(_texto_no_registrado(origen))
             validar_peticion(
                 origen,
                 ruta=ruta,
@@ -1055,7 +1063,7 @@ class PruebasService:
         def operacion() -> SesionInteractiva:
             origen = normalizar_origen(objetivo)
             if not esta_permitido(origen, self._repo.objetivos_registrados()):
-                raise AuthorizationError("el objetivo no está registrado como permitido")
+                raise AuthorizationError(_texto_no_registrado(origen))
             peticion = validar_peticion(
                 origen,
                 ruta=ruta,
@@ -1342,7 +1350,7 @@ class PruebasService:
             suites_que_componen(nombre)
         origen = normalizar_origen(objetivo)
         if not esta_permitido(origen, self._repo.objetivos_registrados()):
-            raise AuthorizationError("el objetivo no está registrado como permitido")
+            raise AuthorizationError(_texto_no_registrado(origen))
         formulario = self._formulario(formulario_id)
         limites = cargar_limites(self._config_dir)
         seleccion = self._seleccion(cuentas, limites)
